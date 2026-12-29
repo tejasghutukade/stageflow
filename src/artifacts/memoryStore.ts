@@ -791,10 +791,16 @@ export class MemoryArtifactStore implements ArtifactStorePort {
     return this.all(owner).filter(({ artifact }) => artifact.deleted_at === null).length;
   }
 
+  async countIndexedArtifacts(owner: OwnerScope): Promise<number> {
+    return this.all(owner).filter(
+      ({ artifact }) => artifact.deleted_at === null && artifact.origin === "indexed",
+    ).length;
+  }
+
   async listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]> {
     return this.all(owner).flatMap(({ artifact, versions }) =>
       versions
-        .filter((version) => (version.storage ?? "store") === "store")
+        .filter((version) => version.storage === "store")
         .map((version) => ({
           key: artifact.key,
           version: version.version,

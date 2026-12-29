@@ -30,6 +30,18 @@ describe("placeGuideWriteArgs", () => {
     ).toEqual({ ok: true, args: { mode: "create", id: "policy-check", directory: "pipelines/policy-check" } });
   });
 
+  it("uses pipeline.id when top-level id is omitted on create", () => {
+    expect(
+      placeGuideWriteArgs("write_pipeline", {
+        mode: "create",
+        pipeline: { id: "from-pipeline" },
+      }),
+    ).toEqual({
+      ok: true,
+      args: { mode: "create", pipeline: { id: "from-pipeline" }, directory: "pipelines/from-pipeline" },
+    });
+  });
+
   it("points a missing pipeline path at that same folder", () => {
     expect(
       placeGuideWriteArgs(

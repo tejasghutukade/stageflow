@@ -106,6 +106,20 @@ describe("bootProviderConfig", () => {
     });
   });
 
+  it("skips a blank or whitespace-only API key without a failure", async () => {
+    const runtime = createFakeRuntime();
+    const cwd = mkdtempSync(path.join(tmpdir(), "sf-boot-blank-"));
+    for (const value of ["", "   \t"]) {
+      const result = await bootProviderConfig({
+        cwd,
+        env: { STAGEFLOW_PROVIDER_KEY_PROVIDER_API_KEY: value },
+        authContext: makeTestContext(runtime),
+      });
+      expect(result.configured).toEqual([]);
+      expect(result.failures).toEqual([]);
+    }
+  });
+
   it("configures from _FILE with trailing newline", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "sf-boot-file-"));
     temps.push(dir);

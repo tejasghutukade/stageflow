@@ -661,7 +661,12 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
             ...(deps.modelCatalog ? { catalog: deps.modelCatalog } : {}),
           }));
           audit("eval_sample_install", "ok");
-          return textResult({ eval_id: result.evalId });
+          return textResult({
+            eval_id: result.evalId,
+            ...(result.warnings !== undefined && result.warnings.length > 0
+              ? { warnings: result.warnings }
+              : {}),
+          });
         }
         if (input.mode === "create") {
           const file = input.definition! as unknown as EvalFile;

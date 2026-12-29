@@ -136,8 +136,10 @@ import { emptyStageUsage, type StageUsage } from "../types/usage.js";
 import {
   TIMEOUT_ABORT_TOOL_RESULT,
   composeTimeoutResumePrompt,
+  stageStallReason,
   stageTimeoutReason,
 } from "./stageTimeout.js";
+import { createStallWatchdog, DEFAULT_STALL_SECONDS } from "./stallWatchdog.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import {
   isUsableAuthFile,
@@ -1288,6 +1290,7 @@ async function prepareStageSessionWiring(
   sessionManager: SessionManager,
   modelAccess: ModelAccess,
   existingAskWaitChannel?: AskOperatorWaitChannel,
+  openRouterMaxTokens?: number,
 ): Promise<StageSessionWiring | StageWiringFailure> {
   const { roots } = input;
   if (stageMcpAllowlistRestricts(input.stage) && isCursorModelRef(input.stage.model ?? "")) {
@@ -1436,6 +1439,7 @@ async function prepareStageSessionWiring(
       owner: input.owner,
       purpose: "stage",
       modelAccess,
+      ...(openRouterMaxTokens !== undefined ? { openRouterMaxTokens } : {}),
       // The run and stage attempt this model runtime serves, for model access that records usage.
       attribution: {
         ...(input.runId !== undefined ? { runId: input.runId } : {}),
@@ -1782,6 +1786,7 @@ export async function reconstructStageSessionForAnswer(
   input: StageRunInput,
   answer: OpaqueAnswer,
   modelAccess: ModelAccess,
+  openRouterMaxTokens?: number,
 ): Promise<ReconstructedStageSession> {
   const sessionManager = await openStageSessionManager(
     input.roots,
@@ -1801,7 +1806,7 @@ export async function reconstructStageSessionForAnswer(
 
   let wiring: StageSessionWiring | StageRunResult;
   try {
-    wiring = await prepareStageSessionWiring(input, sessionManager, modelAccess);
+    wiring = await prepareStageSessionWiring(input, sessionManager, modelAccess, undefined, openRouterMaxTokens);
   } catch (err) {
     throw new StageSessionReconstructError(
       `failed to reconstruct stage session: ${
@@ -1852,10 +1857,14 @@ export function createStageModelAccess(): ModelAccess {
 }
 
 export class PiAgentAdapter implements StagePort {
-  constructor(private readonly modelAccess: ModelAccess = createStageModelAccess()) {}
+  constructor(
+    private readonly modelAccess: ModelAccess = createStageModelAccess(),
+    private readonly openRouterMaxTokens?: number,
+  ) {}
 
   openStage(input: StageRunInput): StageHandle {
     const timeoutMs = input.timeoutMs;
+    const stallTimeoutMs = input.stallTimeoutMs ?? DEFAULT_STALL_SECONDS * 1000;
     const independence = stageIndependencePolicy(input.stage.independence);
     const askWaitChannel = new AskOperatorWaitChannel();
     const sessionFile = resolveStageSessionFile(input);
@@ -1996,6 +2005,7 @@ export class PiAgentAdapter implements StagePort {
         sessionManager,
         this.modelAccess,
         askWaitChannel,
+        this.openRouterMaxTokens,
       );
       if (isStageRunResult(prepared)) {
         const { sessionStepFailure: _kind, ...failure } = prepared;
@@ -2023,6 +2033,12 @@ export class PiAgentAdapter implements StagePort {
       const controller = new AbortController();
       const timer =
         timeoutMs === undefined ? undefined : setTimeout(() => controller.abort(), timeoutMs);
+      let stalled = false;
+      let watchdog: ReturnType<typeof createStallWatchdog> | undefined;
+      let unsubscribeStall: (() => void) | undefined;
+      const toolHolds = new Map<string, () => void>();
+      let releaseCompaction: (() => void) | undefined;
+      let releaseRetry: (() => void) | undefined;
       try {
         const live = session;
         const capture = wiring.capture;
@@ -2033,21 +2049,56 @@ export class PiAgentAdapter implements StagePort {
             return live.messages ?? live.agent?.state?.messages ?? [];
           },
         };
-        const workPromise = (async () => {
-          await work();
-          return remindUntilEmitted(turns, capture, {
-            emitToolName,
-            shouldStop: () => closing || controller.signal.aborted,
-            policy: independence,
-          });
-        })();
         const abortPromise = new Promise<never>((_, reject) => {
           controller.signal.addEventListener("abort", () => {
             void session?.abort();
             reject(new Error(stageTimeoutReason(timeoutMs ?? 0)));
           });
         });
-        const outcome = await Promise.race([workPromise, abortPromise]);
+        const stallPromise =
+          stallTimeoutMs > 0
+            ? new Promise<never>((_, reject) => {
+                watchdog = createStallWatchdog({
+                  ms: stallTimeoutMs,
+                  onStall: () => {
+                    stalled = true;
+                    void session?.abort();
+                    reject(new Error(stageStallReason(stallTimeoutMs)));
+                  },
+                });
+                unsubscribeStall = live.subscribe((event) => {
+                  watchdog?.touch();
+                  const raw = event as unknown as { type?: string; toolCallId?: string };
+                  if (raw.type === "tool_execution_start" && raw.toolCallId && watchdog) {
+                    toolHolds.set(raw.toolCallId, watchdog.hold());
+                  } else if (raw.type === "tool_execution_end" && raw.toolCallId) {
+                    toolHolds.get(raw.toolCallId)?.();
+                    toolHolds.delete(raw.toolCallId);
+                  } else if (raw.type === "compaction_start" && watchdog && releaseCompaction === undefined) {
+                    releaseCompaction = watchdog.hold();
+                  } else if (raw.type === "compaction_end") {
+                    releaseCompaction?.();
+                    releaseCompaction = undefined;
+                  } else if (raw.type === "auto_retry_start" && watchdog && releaseRetry === undefined) {
+                    releaseRetry = watchdog.hold();
+                  } else if (raw.type === "auto_retry_end") {
+                    releaseRetry?.();
+                    releaseRetry = undefined;
+                  }
+                });
+              })
+            : undefined;
+        const workPromise = (async () => {
+          await work();
+          return remindUntilEmitted(turns, capture, {
+            emitToolName,
+            shouldStop: () => closing || stalled || controller.signal.aborted,
+            policy: independence,
+          });
+        })();
+        const outcome = await Promise.race(
+          stallPromise === undefined ? [workPromise, abortPromise] : [workPromise, abortPromise, stallPromise],
+        );
         return { ...resultFromCapture(capture, outcome.providerError), usage: wiring.usage };
       } catch (err) {
         if (sessionManager) {
@@ -2064,6 +2115,11 @@ export class PiAgentAdapter implements StagePort {
         };
       } finally {
         if (timer !== undefined) clearTimeout(timer);
+        for (const release of toolHolds.values()) release();
+        releaseCompaction?.();
+        releaseRetry?.();
+        unsubscribeStall?.();
+        watchdog?.dispose();
       }
     };
 

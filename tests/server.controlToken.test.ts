@@ -696,6 +696,16 @@ describe("control token reuse edges", () => {
     });
   });
 
+  it("tells any caller that a token is not in a file, and names no file for tokens an embedder passed", () => {
+    expect(authHintBody("172.17.0.1", { STAGEFLOW_CONTROL_TOKEN: DRIVE, STAGEFLOW_HOME: "/data" })).toEqual({
+      tokenFile: null,
+      source: "env",
+    });
+    const fileEnv = { STAGEFLOW_HOME: "/data", STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" };
+    expect(authHintBody("127.0.0.1", fileEnv, { tokensInjected: true })).toEqual({ tokenFile: null, source: "operator" });
+    expect(authHintBody("172.17.0.1", fileEnv, { tokensInjected: true })).toEqual({ tokenFile: null, source: "operator" });
+  });
+
   it("tightens an existing home directory to 0700", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "sf-home-mode-"));
     await chmod(home, 0o755);
@@ -715,7 +725,13 @@ describe("control token reuse edges", () => {
 
 describe("docker-compose.yml control token modes", () => {
   const compose = parseYaml(readFileSync("docker-compose.yml", "utf8")) as {
-    services: { stageflow: { environment: Record<string, string>; ports: string[] } };
+    services: {
+      stageflow: {
+        build: { args: Record<string, string> };
+        environment: Record<string, string>;
+        ports: string[];
+      };
+    };
   };
 
   function containerEnv(dotenv: Record<string, string>, dir: string): NodeJS.ProcessEnv {
@@ -733,6 +749,18 @@ describe("docker-compose.yml control token modes", () => {
 
   it("publishes on loopback only", () => {
     expect(compose.services.stageflow.ports).toEqual(["127.0.0.1:3847:3847"]);
+  });
+
+  it("passes STAGEFLOW_BUILD_SHA as a build arg with an unknown default", () => {
+    expect(compose.services.stageflow.build.args.STAGEFLOW_BUILD_SHA).toBe(
+      "${STAGEFLOW_BUILD_SHA:-unknown}",
+    );
+    const policy = parseYaml(readFileSync("docker-compose.policy-review.yml", "utf8")) as {
+      services: { stageflow: { build: { args: Record<string, string> } } };
+    };
+    expect(policy.services.stageflow.build.args.STAGEFLOW_BUILD_SHA).toBe(
+      "${STAGEFLOW_BUILD_SHA:-unknown}",
+    );
   });
 
   it("starts with no token by default and allows the 0.0.0.0 bind", async () => {

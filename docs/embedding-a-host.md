@@ -46,7 +46,7 @@ await host.close();
 | `rootDir` | Project root that runs default to | The project that contains `cwd` |
 | `cwd` | Where the Host resolves its Stageflow context | `process.cwd()` |
 | `allowedHosts` | Host-header allow list | Read from the environment, as `sf ui` does |
-| `controlTokens` | Bearer tokens the API and `/mcp` accept | Read from the environment and `$STAGEFLOW_HOME` |
+| `controlTokens` | Bearer tokens the API and `/mcp` accept. With them, `/api/auth-hint` names no token file (`source: "operator"`), and the console's token prompt asks the user to get the token from the operator of this Host | Read from the environment and `$STAGEFLOW_HOME` |
 | `uiDistDir` | Built console assets | The package's `dist/ui` |
 | `resolveOwner` | Who owns each request and trigger. Not called for public web chat (`/api/public/chat/`), which runs as the owner of the agent its slug names. See [Several owners](#several-owners) | Every request belongs to the local owner |
 | `agentRoots` | `() => Promise<Array<{ owner, projectRoot }>>`: the project roots whose agents run on schedules and answer public web chat, with the owner of each. It replaces the default list. See [Agents of several owners](#agents-of-several-owners) | The Host owner's default agent root, then every owner's registered projects (`POST /api/projects`) |
@@ -182,6 +182,14 @@ A Host serving several owners keeps each owner's agents in a project root of the
 | A directory no owner registered | The Host owner, as on a local Host | Nothing |
 
 A **shared catalog** root runs pipelines for every owner that registered it, and its function files run as read-only catalog content under the running owner: a stage that uses one pins and calls it in that owner's store. Nothing there is written for anyone, and no agent or channel file there is read into anyone's store. So keep a shared, read-only catalog of pipelines, tasks and functions in one root every owner registers, and each owner's agents in a root only that owner registers. Registering a root another owner registered alone turns it into a shared catalog: that owner's agents and functions there stop syncing (their files and stored history stay). `POST /api/projects` is open to trusted local clients only, so the embedding Host decides which owner registers which root.
+
+**Removing a registration** (`DELETE /api/projects?project_root=<abs path>`, trusted local clients only, as the request's owner; `RunStore.removeProject`) removes only that owner's registration, and ownership is read again from the registrations left, by the table above:
+
+- A shared catalog root that one registrant is left with becomes that owner's: its agents, functions and channels there start syncing into that owner's store on the next sync, as if the owner had registered it alone.
+- A root no owner registers any more is a directory no owner registered: the Host owner may write there when it names it, and no owner's agents, schedules or triggers are served from it. The removing owner's agents and functions there stop syncing; their files and stored history stay.
+- The removing owner can no longer run pipelines from it; its runs, run events and artifacts stay. A root `createHost({ defaultProjectRoot })` names for that owner is registered again on its next use, and a root in `STAGEFLOW_ENSURE_PROJECT_ROOTS` is registered again for the Host owner at every start: remove it from that list too.
+
+Name the root as `POST /api/projects` returned it or as it is listed: the folder need not still exist. The registration stored under exactly that path is removed when there is one; otherwise every registration of that owner whose folder now resolves to the same place is (a folder replaced by a symlink is listed by where it points). An owner that had not registered it gets `404 project_not_registered`; a client that is not trusted local gets `403 remove_project_not_allowed`.
 
 Requests about agents, functions and channels (`/api/agents`, `/api/functions`, `/api/channels`, the MCP agent, function, `publish_channel` and `validate` tools, the agent toolkit and the Guide) need a root their owner owns:
 

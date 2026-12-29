@@ -119,6 +119,8 @@ describe("runEngine: resume", () => {
     expect(executor.calls).toEqual([]);
     expect(result.events.slice(4).map((e) => e.event)).toEqual([
       { type: "AttemptFailed", stageInstanceId: "clarify", attempt: 1, reason: "run cancelled", code: "CANCELLED" },
+      { type: "StageSkipped", stageInstanceId: "design-doc", reason: "operator", causeStageInstanceId: "clarify" },
+      { type: "StageSkipped", stageInstanceId: "implementation-plan", reason: "operator", causeStageInstanceId: "clarify" },
       { type: "RunFinished", status: "cancelled" },
     ]);
   });
@@ -267,7 +269,8 @@ describe("runEngine: loop behavior", () => {
     expect(executor.aborted).toHaveLength(2);
     const afterCancel = result.events.slice(types.indexOf("RunCancelled"));
     expect(afterCancel.some((e) => e.event.type === "StageScheduled")).toBe(false);
-    expect(summarizeLog(pipeline, result.events).neverStarted).toHaveLength(3);
+    expect(summarizeLog(pipeline, result.events).neverStarted).toHaveLength(0);
+    expect(summarizeLog(pipeline, result.events).skipped).toHaveLength(3);
   });
 
   it("a signal aborted before the first event still records the run as cancelled", async () => {
@@ -277,7 +280,14 @@ describe("runEngine: loop behavior", () => {
     const executor = scriptedExecutor();
     const result = await runScenario({ pipeline, executor, signal: controller.signal });
     expect(result.status).toBe("cancelled");
-    expect(result.events.map((e) => e.event.type)).toEqual(["RunStarted", "RunCancelled", "RunFinished"]);
+    expect(result.events.map((e) => e.event.type)).toEqual([
+      "RunStarted",
+      "RunCancelled",
+      "StageSkipped",
+      "StageSkipped",
+      "StageSkipped",
+      "RunFinished",
+    ]);
     expect(executor.calls).toEqual([]);
   });
 

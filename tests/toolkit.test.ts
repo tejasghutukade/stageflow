@@ -163,6 +163,22 @@ describe("escalation guard", () => {
     expect(grantsBeyond(boss, agent("c", { stageflow: { tools: ["cancel_run"] } }))).toEqual(["stageflow.cancel_run"]);
   });
 
+  it("compares memories by id, not by the memory tool names", () => {
+    const keeper = { ...boss, memories: ["notes"] };
+    expect(grantsBeyond(keeper, { ...agent("c"), memories: ["notes"] })).toEqual([]);
+    expect(grantsBeyond(keeper, { ...agent("c"), memories: ["refunds"] })).toEqual(["memory refunds"]);
+    expect(grantsBeyond(keeper, { ...agent("c"), memories: ["notes", "refunds"] })).toEqual(["memory refunds"]);
+    expect(grantsBeyond(boss, { ...agent("c"), memories: ["notes"] })).toEqual(["memory notes"]);
+  });
+
+  it("refuses saving an agent attached to a memory the caller does not hold", async () => {
+    const keeper = { agentId: "boss", definition: { ...boss, memories: ["notes"] } };
+    const definition = (memories: string[]) => ({ id: "kid", name: "kid", instructions: "x", memories });
+    const refused = await checkAgentCaller("save_agent", { mode: "create", definition: definition(["refunds"]) }, keeper, fakeService as never, "/x");
+    expect(refused?.message).toContain("memory refunds");
+    expect(await checkAgentCaller("save_agent", { mode: "create", definition: definition(["notes"]) }, keeper, fakeService as never, "/x")).toBeNull();
+  });
+
   it("refuses creating or saving an agent with tools the caller lacks", async () => {
     const refused = await checkAgentCaller(
       "save_agent",

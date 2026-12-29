@@ -113,6 +113,187 @@ describe("task HTTP routes", () => {
       expect(listed.tasks.map((task) => task.id)).toContain("my-task");
     }));
 
+  it("POST and PUT /api/tasks round-trip run_branch_template, git_identity and object checkout", () =>
+    withTaskService(async ({ root, baseUrl }) => {
+      const created = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          directory: "tasks",
+          id: "bound-fields-task",
+          goal: "Ship it",
+          checkout: { branch: "feature/task" },
+          run_branch_template: "stageflow/run-<runId>",
+          git_identity: { name: "Bot", email: "bot@example.com" },
+        }),
+      });
+      expect(created.status).toBe(201);
+      const onDisk = await readFile(
+        path.join(workspaceCatalogPath(), "tasks/bound-fields-task.task.yaml"),
+        "utf8",
+      );
+      expect(onDisk).toContain("branch: feature/task");
+      expect(onDisk).toContain("run_branch_template:");
+      expect(onDisk).toContain("git_identity:");
+
+      const updated = await fetch(`${baseUrl}/api/tasks/bound-fields-task`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          goal: "Ship it",
+          run_branch_template: null,
+          git_identity: null,
+        }),
+      });
+      expect(updated.status).toBe(200);
+      const after = await readFile(
+        path.join(workspaceCatalogPath(), "tasks/bound-fields-task.task.yaml"),
+        "utf8",
+      );
+      expect(after).not.toContain("run_branch_template:");
+      expect(after).not.toContain("git_identity:");
+      expect(after).toContain("branch: feature/task");
+      await expect(access(path.join(root, "tasks/bound-fields-task.task.yaml"))).rejects.toThrow();
+    }));
+
+  it("POST /api/tasks rejects bad shapes for checkout, run_branch_template and git_identity", () =>
+    withTaskService(async ({ baseUrl }) => {
+      for (const [label, body] of [
+        [
+          "checkout",
+          {
+            directory: "tasks",
+            id: "bad-checkout",
+            goal: "g",
+            checkout: { branch: 1 },
+          },
+        ],
+        [
+          "run_branch_template",
+          {
+            directory: "tasks",
+            id: "bad-template",
+            goal: "g",
+            run_branch_template: 12,
+          },
+        ],
+        [
+          "git_identity",
+          {
+            directory: "tasks",
+            id: "bad-identity",
+            goal: "g",
+            git_identity: {},
+          },
+        ],
+      ] as const) {
+        const res = await fetch(`${baseUrl}/api/tasks`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(res.status, label).toBe(400);
+      }
+    }));
+
+  it("PUT /api/tasks switches checkout, drops it, and omits without clearing", () =>
+    withTaskService(async ({ rootWire, baseUrl }) => {
+      const pathOnDisk = path.join(workspaceCatalogPath(), "tasks/checkout-morph.task.yaml");
+      const created = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          directory: "tasks",
+          id: "checkout-morph",
+          goal: "Ship it",
+          checkout: "local-path",
+        }),
+      });
+      expect(created.status).toBe(201);
+
+      const toObject = await fetch(`${baseUrl}/api/tasks/checkout-morph`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          goal: "Ship it",
+          checkout: { branch: "feature/morph", base: "main" },
+        }),
+      });
+      expect(toObject.status).toBe(200);
+      let onDisk = await readFile(pathOnDisk, "utf8");
+      expect(onDisk).toContain("branch: feature/morph");
+      expect(onDisk).not.toContain("local-path");
+
+      const goalOnly = await fetch(`${baseUrl}/api/tasks/checkout-morph`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal: "Updated goal" }),
+      });
+      expect(goalOnly.status).toBe(200);
+      onDisk = await readFile(pathOnDisk, "utf8");
+      expect(onDisk).toContain("branch: feature/morph");
+      expect(onDisk).toContain("goal: Updated goal");
+
+      const dropped = await fetch(`${baseUrl}/api/tasks/checkout-morph`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal: "Updated goal", checkout: null }),
+      });
+      expect(dropped.status).toBe(200);
+      onDisk = await readFile(pathOnDisk, "utf8");
+      expect(onDisk).not.toMatch(/^checkout:/m);
+    }));
+
+  it("PUT /api/tasks rolls back when checkout conflicts with repository", () =>
+    withTaskService(async ({ root, rootWire, baseUrl }) => {
+      await writeFile(
+        path.join(root, "tasks/repo-only.task.yaml"),
+        ["id: repo-only", "goal: Clone", "repository: acme/api", "ref: main", ""].join("\n"),
+      );
+      const conflict = await fetch(
+        `${baseUrl}/api/tasks/repo-only?project_root=${encodeURIComponent(rootWire)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            goal: "Clone",
+            checkout: { branch: "feature/x" },
+          }),
+        },
+      );
+      expect(conflict.status).toBe(400);
+      const onDisk = await readFile(path.join(root, "tasks/repo-only.task.yaml"), "utf8");
+      expect(onDisk).not.toContain("branch:");
+      expect(onDisk).toContain("repository: acme/api");
+    }));
+
+  it("POST and PUT /api/tasks round-trip input", () =>
+    withTaskService(async ({ root, rootWire, baseUrl }) => {
+      const created = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          directory: "tasks",
+          id: "input-task",
+          goal: "Ship it",
+          input: { kind: "feature" },
+        }),
+      });
+      expect(created.status).toBe(201);
+      const onDisk = await readFile(path.join(workspaceCatalogPath(), "tasks/input-task.task.yaml"), "utf8");
+      expect(onDisk).toContain("kind: feature");
+
+      const updated = await fetch(`${baseUrl}/api/tasks/input-task`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal: "Ship it", input: null }),
+      });
+      expect(updated.status).toBe(200);
+      const after = await readFile(path.join(workspaceCatalogPath(), "tasks/input-task.task.yaml"), "utf8");
+      expect(after).not.toContain("kind:");
+      await expect(access(path.join(root, "tasks/input-task.task.yaml"))).rejects.toThrow();
+    }));
+
   it("POST /api/tasks rejects an invalid id", () =>
     withTaskService(async ({ root, baseUrl }) => {
       const res = await fetch(`${baseUrl}/api/tasks`, {

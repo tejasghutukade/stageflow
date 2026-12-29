@@ -70,7 +70,7 @@ import { handleA2aRoutes } from "./a2aRoutes.js";
 import { createArchiveSlot, type ArchiveSlot } from "./archiveRoutes.js";
 import { resolveHostInfo } from "./hostInfo.js";
 import { capabilityDisabledBody, isCapabilityDisabledByHost, isCapabilityEnabled } from "./hostCapabilities.js";
-import { consoleOriginsFor, htmlCardsReachable } from "./sandboxPolicy.js";
+import { CONSOLE_PORTS_ENV, consoleOriginsFor, htmlCardsReachable, readConsolePorts } from "./sandboxPolicy.js";
 import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.js";
 import { handleChannelRoutes } from "./channelRoutes.js";
 import { handleTelemetryRoutes } from "./telemetryRoutes.js";
@@ -128,6 +128,8 @@ export type UiServerOptions = {
   runChangeBus?: RunChangeBus;
   allowedHosts?: AllowedHosts;
   controlTokens?: ControlTokens;
+  /** The embedder passed `controlTokens` (see `createHttpHost`). */
+  controlTokensInjected?: boolean;
   browser?: StageBrowserSupport;
   /** Optional AgentPort. Workshop is the caller today; tests inject a fake. */
   workshopOperatorHost?: AgentPort;
@@ -315,6 +317,8 @@ export type OperatorRouteDeps = {
   modelCatalog: ModelCatalog;
   /** Host-owned model access for the operator agent. */
   modelAccess: ModelAccess;
+  /** OpenRouter session output cap from Host config. */
+  openRouterMaxTokens?: number;
 };
 
 /**
@@ -434,6 +438,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
       ...(workshopPin ? { workshopPin } : {}),
       guideHtmlCardsAvailable: () => deps.sandboxAdvertised?.cardsReachable === true,
       modelAccess: deps.modelAccess,
+      ...(deps.openRouterMaxTokens !== undefined ? { openRouterMaxTokens: deps.openRouterMaxTokens } : {}),
       guideDeps: {
         manager,
         store,
@@ -986,6 +991,7 @@ async function launchUiServer(
           ...(boot.agentRoots ? { agentRoots: boot.agentRoots } : {}),
           ...(boot.ownerRoots ? { ownerRoots: boot.ownerRoots } : {}),
           modelAccess: boot.modelAccess,
+          ...(boot.hostConfig !== undefined ? { openRouterMaxTokens: boot.hostConfig.openRouterMaxTokens } : {}),
           modelCatalog: boot.modelCatalog,
           agentAuthorChat: boot.agentAuthorChat,
           guideChat: boot.guideChat,
@@ -998,11 +1004,21 @@ async function launchUiServer(
       port,
       allowedHosts,
       controlTokens,
+      ...(options.controlTokensInjected === true ? { controlTokensInjected: true } : {}),
+      ...(options.env !== undefined ? { env: options.env } : {}),
       routes,
       ...(boot.boundPort !== undefined ? { bound: boot.boundPort } : {}),
     }),
   );
   boot.setEvalCallbackBase?.(envelope.url);
+  const consolePorts = readConsolePorts(options.env ?? process.env);
+  if (consolePorts === "invalid") {
+    rootLogger.child({ component: "sandbox" }).warn(
+      "sandbox.console_ports_invalid",
+      `${CONSOLE_PORTS_ENV} must list ports from 1 to 65535, comma-separated; it is ignored`,
+      {},
+    );
+  }
   const sandbox = await runsGetCall(() =>
     startSandboxListener({
     consoleOrigins: consoleOriginsFor({
@@ -1011,9 +1027,11 @@ async function launchUiServer(
       allowedHosts,
       publicUrl: resolveHostInfo(options.env).publicUrl,
       publicChatUrl: resolveHostInfo(options.env).publicChatUrl,
+      consolePorts: consolePorts === "invalid" ? [] : consolePorts,
     }),
     hostPort: envelope.port,
     listenHost: host,
+    ...(options.env !== undefined ? { env: options.env } : {}),
     }),
   );
   boot.sandboxOrigin = sandbox.origin;

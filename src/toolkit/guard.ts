@@ -5,20 +5,24 @@ import { grantedToolIds, parseAgentDefinition } from "../config/loadAgent.js";
 import type { AgentService } from "../agents/service.js";
 import { guardDeniedByMode } from "./modePolicy.js";
 import { resolveMode } from "./modes.js";
+import { ATTACHED_MEMORY_TOOL_NAMES } from "../tools/memoryTools.js";
+
+const MEMORY_TOOL_IDS: ReadonlySet<string> = new Set(ATTACHED_MEMORY_TOOL_NAMES);
 
 /** The running agent on whose behalf a toolkit tool is called. Absent for operators (MCP, CLI, console). */
 export type ToolCaller = { agentId: string; definition: AgentDefinition };
 
 /**
  * Everything `candidate` would be able to do that `caller` cannot: tool grants
- * (builtin, MCP, Stageflow, sub-agents), skills and the browser. An agent may
- * only hand out what it holds itself.
+ * (builtin, MCP, Stageflow, sub-agents), skills, memories and the browser. An agent may
+ * only hand out what it holds itself. Memories are compared by id: the memory tools are the
+ * same six names whichever memory is attached, so holding them for one memory says nothing about another.
  */
 export function grantsBeyond(caller: AgentDefinition, candidate: AgentDefinition): string[] {
   const held = grantedToolIds(caller);
   const beyond: string[] = [];
   for (const id of grantedToolIds(candidate)) {
-    if (held.has(id)) continue;
+    if (held.has(id) || MEMORY_TOOL_IDS.has(id)) continue;
     const [server, tool] = [id.slice(0, id.indexOf(".")), id.slice(id.indexOf(".") + 1)];
     // A wildcard on the caller's MCP server covers every tool of that server.
     if (id.includes(".") && caller.tools.mcp[server]?.includes("*") && candidate.tools.mcp[server]?.includes(tool)) continue;
@@ -28,6 +32,7 @@ export function grantsBeyond(caller: AgentDefinition, candidate: AgentDefinition
     if (candidate.tools.mcp[server]?.includes("*") && !caller.tools.mcp[server]?.includes("*")) beyond.push(`${server}.*`);
   }
   for (const skill of candidate.tools.skills) if (!caller.tools.skills.includes(skill)) beyond.push(`skill ${skill}`);
+  for (const memory of candidate.memories ?? []) if (!(caller.memories ?? []).includes(memory)) beyond.push(`memory ${memory}`);
   if (candidate.tools.browser && !caller.tools.browser) beyond.push("browser");
   return [...new Set(beyond)].sort();
 }

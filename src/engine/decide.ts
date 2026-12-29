@@ -52,7 +52,7 @@ export type Command =
   | {
       type: "SkipStage";
       stageInstanceId: string;
-      reason: "join_stalled" | "upstream_failed" | "route_not_taken" | "superseded";
+      reason: "join_stalled" | "upstream_failed" | "route_not_taken" | "superseded" | "operator";
       causeStageInstanceId?: string;
     }
   | { type: "SelectRoute"; stageInstanceId: string; attempt: number }
@@ -993,6 +993,25 @@ export function decide(input: EnginePipeline, events: readonly StoredRunEvent[])
   }
 
   if (folded.cancelled) {
+    const failedCause = dag.nodes.find((n) => states.get(n.id) === "failed")?.id;
+    const skips: Command[] = [];
+    for (const id of sortCommands(
+      pipeline,
+      dag.nodes
+        .filter((n) => {
+          const state = folded.instances.get(n.id)?.state;
+          return state === undefined || state === "pending";
+        })
+        .map((n) => n.id),
+    )) {
+      skips.push({
+        type: "SkipStage",
+        stageInstanceId: id,
+        reason: "operator",
+        ...(failedCause !== undefined ? { causeStageInstanceId: failedCause } : {}),
+      });
+    }
+    if (skips.length > 0) return skips;
     return active === 0 ? [{ type: "FinishRun", status: "cancelled" }] : [];
   }
 

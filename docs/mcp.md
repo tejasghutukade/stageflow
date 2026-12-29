@@ -117,7 +117,7 @@ export STAGEFLOW_CONTROL_TOKEN_FILE="${STAGEFLOW_HOME:-$HOME/.stageflow}/control
 
 Omit `Authorization` on `/api/*` and `/mcp` when the Host has no control token. That is the default on loopback: `sf ui` and `sf mcp` do not mint one. Turn generation on with `require_control_token: true` in `$STAGEFLOW_HOME/config.yaml` or `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`, or set `STAGEFLOW_CONTROL_TOKEN` / `_FILE` yourself. `/livez` and `/readyz` stay open either way. `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` is what lets a non-loopback bind start with no token.
 
-When control-token generation is on (`require_control_token: true` or `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`) and `STAGEFLOW_CONTROL_TOKEN` and `_FILE` are unset, the Host reuses `$STAGEFLOW_HOME/control-token` when that file is a regular file owned by the current user, mode `0600`, and the token is valid. It mints a new token only when the file is missing or not reusable (for example mode `0644`, a symlink, or another owner), and it writes the file only after listen succeeds. `Control token: <token>` is printed when this process mints a token, including when stdout is not a terminal. A reused file prints `Control token file: <path>` only. The detached service child does not print the value. A second `sf ui` or `sf mcp` that finds this Host already answering the port exits 0 without replacing the file, and `sf ui` opens the console signed in. Another program, a Host using another data directory, or an older Stageflow Host on the port makes it exit 1 with a message that names which. When a token is configured, that bearer is required on `/api/*` and `/mcp`. `/livez` and `/readyz` stay open, as do `/api/auth-hint` (the token file path, loopback callers only) and `/api/console-login` (the one-time code exchange, loopback callers only). The CLI reads the file when generation is on and the env var is unset. A stage does not receive the control token. Its cache, temporary and working directories are inside the data directory (`~/.stageflow` by default, `/data` in Docker), and an unsandboxed stage runs as your user, so it can find and read the token file. Use the stage container sandbox (`STAGEFLOW_STAGE_CONTAINER_IMAGE`) when a stage runs untrusted code. Never put the token in stage `secrets:`. `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` is an explicit opt-in to start a non-loopback bind with no token. The shipped Compose file sets it and leaves generation off; it publishes the port on `127.0.0.1` only and the process inside binds `0.0.0.0`. `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` in the environment wins over the opt-in, so setting it in `.env` turns the token on, and the token file is `/data/control-token` inside the container. Leave the opt-in unset when the port is reachable beyond this machine. An `Origin`, when present, must match the `Host` header's host and port. Prefer `sf mcp` in containers with `STAGEFLOW_BIND=0.0.0.0` and `STAGEFLOW_ALLOWED_HOSTS` set to the public hostname. See [migration-stage-environment.md](migration-stage-environment.md).
+When control-token generation is on (`require_control_token: true` or `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`) and `STAGEFLOW_CONTROL_TOKEN` and `_FILE` are unset, the Host reuses `$STAGEFLOW_HOME/control-token` when that file is a regular file owned by the current user, mode `0600`, and the token is valid. It mints a new token only when the file is missing or not reusable (for example mode `0644`, a symlink, or another owner), and it writes the file only after listen succeeds. `Control token: <token>` is printed when this process mints a token, including when stdout is not a terminal. A reused file prints `Control token file: <path>` only. The detached service child does not print the value. A second `sf ui` or `sf mcp` that finds this Host already answering the port exits 0 without replacing the file, and `sf ui` opens the console signed in. Another program, a Host using another data directory, or an older Stageflow Host on the port makes it exit 1 with a message that names which. When a token is configured, that bearer is required on `/api/*` and `/mcp`. `/livez` and `/readyz` stay open, as do `/api/auth-hint` (the token file path, loopback callers only; any caller learns when the token is not in a file: `source: "env"` for `STAGEFLOW_CONTROL_TOKEN`, `"operator"` for tokens passed to `createHost`) and `/api/console-login` (the one-time code exchange, loopback callers only). The CLI reads the file when generation is on and the env var is unset. A stage does not receive the control token. Its cache, temporary and working directories are inside the data directory (`~/.stageflow` by default, `/data` in Docker), and an unsandboxed stage runs as your user, so it can find and read the token file. Use the stage container sandbox (`STAGEFLOW_STAGE_CONTAINER_IMAGE`) when a stage runs untrusted code. Never put the token in stage `secrets:`. `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` is an explicit opt-in to start a non-loopback bind with no token. The shipped Compose file sets it and leaves generation off; it publishes the port on `127.0.0.1` only and the process inside binds `0.0.0.0`. `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` in the environment wins over the opt-in, so setting it in `.env` turns the token on, and the token file is `/data/control-token` inside the container. Leave the opt-in unset when the port is reachable beyond this machine. An `Origin`, when present, must match the `Host` header's host and port. Prefer `sf mcp` in containers with `STAGEFLOW_BIND=0.0.0.0` and `STAGEFLOW_ALLOWED_HOSTS` set to the public hostname. See [migration-stage-environment.md](migration-stage-environment.md).
 
 ### Stateless escape hatch (test/debug)
 
@@ -205,7 +205,7 @@ There is **no** mandatory `boot` catalog root from Host cwd. Cold Host with an e
 
 **MCP vs CLI paths:** MCP/HTTP require catalog-relative paths under `project_root`. Local CLI may pass absolute paths and auto-registers the project folder.
 
-**Registration:** Trusted local clients (CLI / loopback + control token) call `POST /api/projects` with `{ "project_root": "/abs/path" }` to ensure a folder into the registry. Remote MCP and non-loopback HTTP cannot ensure arbitrary paths (`ensure_project_not_allowed`). After ensure, remotes may `start_run` with that absolute `project_root` and catalog-relative paths. Local `sf run` ensure-then-starts automatically — see [CLI reference](cli-reference.md#sf-run).
+**Registration:** Trusted local clients (CLI / loopback + control token) call `POST /api/projects` with `{ "project_root": "/abs/path" }` to ensure a folder into the registry. Remote MCP and non-loopback HTTP cannot ensure arbitrary paths (`ensure_project_not_allowed`). After ensure, remotes may `start_run` with that absolute `project_root` and catalog-relative paths. `DELETE /api/projects?project_root=/abs/path` removes the request owner's registration under the same rule (`remove_project_not_allowed` otherwise, `project_not_registered` when it had none); the folder need not still exist. A registered folder this Host cannot read is listed in `GET /api/catalog/roots` with `available: false` and `unavailable_reason`, and the console never picks it as its default project. Local `sf run` ensure-then-starts automatically — see [CLI reference](cli-reference.md#sf-run).
 
 **Browse requirements:** `list_catalog` with `kind: pipelines` / `list_catalog` with `kind: tasks` need a **registered or seeded** root with a readable `stageflow.yaml` at that root. Git is **not** required for discovery — a non-git folder with a manifest browses the same way after ensure.
 
@@ -281,7 +281,7 @@ See [Agents](agents.md) and [Agent API — CLI, MCP and REST](agent-api.md#cli-m
 |------|-------|-------|
 | `get_function` | `functions.read` | No `id` lists the functions; with `id`, optional `view: revisions` \| `revision` (`revision` needs the `revision` number); optional `project_root` |
 | `save_function` | `functions.write` | `mode: create` \| `update`; `copy_from` duplicates |
-| `test_function` | `functions.test` | Mock by default; `real: true` for live resources |
+| `test_function` | `functions.test` | Mock by default; `real: true` for live resources. `input` is the whole context (tool arguments go under `input.input`); for tool-kind functions you can pass `args` instead, wrapped like a real call |
 | `delete_function` | `functions.cleanup` | Refuses while referenced |
 
 Attaching functions still goes through `write_stage`, `write_pipeline`, and `save_agent`. See [Functions](functions.md) and [function-api](function-api.md).
@@ -294,8 +294,8 @@ Eval MCP tools use optional `project_root`. Mocks and graders keyed on tool name
 |------|-------|
 | `get_eval` | `list: true` or `eval_id` + `view` (`definition`, `calibrations`) |
 | `validate` | `kind: eval` or inline `yaml` |
-| `save_eval` | `mode: create` \| `update`; `source: sample` installs the sample |
-| `save_dataset` | `action: create` \| `ops` \| `convert` |
+| `save_eval` | `mode: create` \| `update`; `source: sample` installs the sample. On create, optional `directory` is added to `catalog.evals` when not already scanned. |
+| `save_dataset` | `action: create` \| `ops` \| `convert`. On create, optional `directory` is added to `catalog.datasets` when not already scanned. |
 | `get_eval_run` | list or `eval_run_id`; `view: export` for export |
 | `get_eval_results` | table or `case_id` for one row |
 | `review_eval_results` | `action: label` \| `accept` \| `dismiss` on failure suggestions |
@@ -311,9 +311,9 @@ Eval MCP tools use optional `project_root`. Mocks and graders keyed on tool name
 | `list_catalog` | `kind`: `pipelines`, `tasks`, `skills`, `models`, `providers`, `mcp_servers`, `health` |
 | `validate` | `kind`: catalog paths, `draft`, `agent`, `eval`, `connection_recipient`; `preflight: true` for live checks |
 | `read_pipeline` | `view: package` (default) or `dag` |
-| `write_pipeline` | `mode: create` \| `update` |
-| `write_stage` | `mode: create`, `patch: true`, `no_pipeline: true`, or `form: content` update |
-| `write_task` | `mode: create` \| `update`; `no_pipeline: true` for standalone tasks |
+| `write_pipeline` | `mode: create` \| `update`. Create fills inline stage defaults (`io`, `model`, `entry`, route `on:` aliases) that hand-written YAML and inline `start_run` must declare yourself — see [YAML catalog](yaml-catalog.md). |
+| `write_stage` | `mode: create` (`path` or `pipeline_directory` for standalone), `patch: true`, or `form: content` update |
+| `write_task` | `mode: create` \| `update`; omit `path` for standalone tasks (`directory` + `id` on create). Standalone `body` / `patch` accept `goal`, `context`, `constraints`, `checkout` (string or `{ branch, base }` — only `branch` and `base`; other keys error), `repository`, `ref`, `run_branch_template`, `git_identity` (object with `name` and/or `email` only; `{}` errors), and `input`; unknown keys error. `patch` null drops a field. REST `POST`/`PUT /api/tasks` uses the same keys at the top level. |
 | `import_task` | GitHub issue → task (external) |
 | `probe_project_mcp` | Connect probe (external) |
 
@@ -329,8 +329,9 @@ Workshop Author profile tools keep names like `write_pipeline` with `mode: creat
 | `get_stage` | `view`: `events`, `log`, `envelope`, `verification` |
 | `run_files` | `view`: `artifact`, `changes`, `diff`, `file` |
 | `wait_run` | Long-poll until terminal (`succeeded`, `failed`, `cancelled`) or waiting. A client disconnect aborts the wait, not the run. When the Host shuts down during the wait the call returns `status: 503`, `code: host_shutting_down` |
-| `stage_action` | `action`: `retry`, `resume`, `recover`, `stop_recovery` |
-| `cancel_run`, `abandon_stage` | Destructive cleanup |
+| `stage_action` | `action`: `retry`, `resume`, `recover`, `stop_recovery`. `retry` and `recover` return once the new attempt is scheduled; follow with `wait_run` or `list_waiting`. |
+| `cancel_run` | `runId`, `reason` (required, stored as `cancel_reason`). Never-started stages end `skipped`; stages that had started end `failed` with the cancel reason. |
+| `abandon_stage` | Destructive cleanup |
 | `delete_runs` | One `runId` or `gc: true` (+ `execute` to apply GC) |
 | `list_waiting` | `detail: full` (default) or `summary` |
 
@@ -349,7 +350,7 @@ Compose with `wait_run`: when `waiting_kind` is `feedback_loop_decision`, call `
 | Tool | Notes |
 |------|-------|
 | `get_trigger` | list or `id` |
-| `save_trigger` | `mode: create` \| `update`; `enabled_only` toggles enablement |
+| `save_trigger` | `mode: create` \| `update`; `enabled_only` toggles enablement. On create, `directory` defaults to `triggers` and is added to `catalog.triggers` when not already scanned (not `.` unless `.` is already a root). Responses may include `warnings` when the manifest could not be updated. |
 | `fire_trigger` | External |
 | `publish_channel` | `target` (`pipeline:<path>` or `agent:<id>`), `channel`, optional `revision` (pipeline hash or agent revision number) and `project_root`. Without `revision`, compiles the pipeline's files or takes the agent's current revision. Returns `{ target, channel, revision, updated_at, compiled }`. Codes: `channel.reserved`, `channel.invalid_name`, `revision.not_found` (404), `agent.not_found`, `agent.invalid` (the agent file has an invalid edit), `agent.sync_failed`. See [Revisions and channels](yaml-catalog.md#revisions-and-channels) |
 | `get_connection` | Lists connections |
@@ -455,9 +456,9 @@ There is no MCP `exec`, web terminal, or shell tool — `docker exec` is the sup
 - `start_run` with `stage` access is unrestricted for any authenticated caller of this host (no publish/allowlist step); it has no `start_run` with `from_run` support (no stored `pipeline_path`, the same constraint an inline `start_run` pipeline has)
 - REST `POST /api/runs` is path-pipeline-only; inline pipelines are MCP-only (see `start_run` REST asymmetry)
 - No catalog listing resource in v1 (use `list_catalog` with `kind: pipelines` / `list_catalog` with `kind: tasks` / `list_catalog` with `kind: models`)
-- No provider login/logout/OAuth, settings-write, or Stage MCP attach MCP tools (`list_catalog` with `kind: providers`, `list_catalog` with `kind: models`, and `list_catalog` with `kind: mcp_servers` are read-only catalog inspect; `probe_project_mcp` connects outbound and carries `external` annotations). Catalog writes are `write_task` with `mode: create` and `no_pipeline: true`, `write_task` with `mode: update` and `no_pipeline: true`, `import_task`, `write_stage` with `mode: create` and `no_pipeline: true`, `write_stage` with `mode: update`, `form: content`, and `validate` with `kind: draft`, plus the pipeline package tools. See [CLI-only capabilities](#cli-only-capabilities-decision-table)
+- No provider login/logout/OAuth, settings-write, or Stage MCP attach MCP tools (`list_catalog` with `kind: providers`, `list_catalog` with `kind: models`, and `list_catalog` with `kind: mcp_servers` are read-only catalog inspect; `probe_project_mcp` connects outbound and carries `external` annotations). Catalog writes are standalone `write_task` (omit `path`), pipeline-package `write_task`, `import_task`, standalone `write_stage` (`pipeline_directory`), `write_stage` with `mode: update`, `form: content`, and `validate` with `kind: draft`, plus the pipeline package tools. See [CLI-only capabilities](#cli-only-capabilities-decision-table)
 - No MCP tool for debug-bundle / `sf debug-run` (use HTTP `GET /api/runs/<id>/debug-bundle` or CLI)
-- Default `get_run` / run resource read stay lean (no stage event streams or verification evidence) and include `total_cost_usd` plus per-stage `cost_usd` / `definition_id` when the store has them; use `get_stage` with `view: events`, `log`, `envelope`, or `verification` for detail
+- Default `get_run` / run resource read stay lean (no stage event streams or verification evidence) and include `total_cost_usd` and `total_tokens` plus per-stage `cost_usd` / `definition_id` when the store has them; use `get_stage` with `view: events`, `log`, `envelope`, or `verification` for detail
 - Tools return JSON text content blocks, except `run_files` with `view: artifact`, which may return an MCP image content block for known image extensions
 - One MCP/UI host per project root (do not run `sf ui` and `sf mcp` as peer writers)
 

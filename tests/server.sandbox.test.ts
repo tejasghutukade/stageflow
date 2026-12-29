@@ -2,7 +2,8 @@ import { createServer, type Server } from "node:http";
 import { connect as connectNet } from "node:net";
 import { spawn } from "node:child_process";
 import vm from "node:vm";
-import { rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,10 +11,14 @@ import { BRIDGE_ERROR, MAX_FRAME_WIDTH_PX, parseBridgeMessage, parseSandboxLoadP
 import { buildHtmlCsp, libraryCspSources } from "../src/artifacts/htmlManifest.js";
 import { HTML_LIBRARIES } from "../src/artifacts/library/htmlLibraries.js";
 import { ShutdownController } from "../src/server/shutdown.js";
+import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
+import { createRunStore } from "../src/runstore/createStore.js";
+import { startUiServer } from "../src/server/http.js";
 import {
   consoleHostIsIpv6,
   advertisedSandboxOrigins,
   consoleOriginsFor,
+  readConsolePorts,
   parseSandboxPublicOrigin,
   parseSandboxOrigin,
   sandboxPublicOriginMisconfigured,
@@ -1003,6 +1008,26 @@ describe("sandbox host fixes", () => {
     ).toContain("different host");
   });
 
+  it("lets a console opened on a published loopback port frame the shell (STAGEFLOW_CONSOLE_PORTS)", () => {
+    expect(readConsolePorts({})).toEqual([]);
+    expect(readConsolePorts({ STAGEFLOW_CONSOLE_PORTS: " 8080, 3847,8080 " })).toEqual([8080, 3847]);
+    expect(readConsolePorts({ STAGEFLOW_CONSOLE_PORTS: "8080,abc" })).toBe("invalid");
+    expect(readConsolePorts({ STAGEFLOW_CONSOLE_PORTS: "70000" })).toBe("invalid");
+    const origins = consoleOriginsFor({
+      listenHost: "0.0.0.0",
+      port: 3847,
+      allowedHosts: { entries: [] },
+      consolePorts: [8080],
+    });
+    expect(origins).toEqual(
+      expect.arrayContaining(["http://127.0.0.1:3847", "http://localhost:3847", "http://127.0.0.1:8080", "http://localhost:8080"]),
+    );
+    const policy = shellContentSecurityPolicy(origins);
+    expect(policy).toContain("http://localhost:8080");
+    expect(policy).toContain("http://127.0.0.1:8080");
+    expect(consoleOriginsFor({ listenHost: "0.0.0.0", port: 3847, allowedHosts: { entries: [] } })).not.toContain("http://localhost:8080");
+  });
+
   it("returns a null origin when bind fails for a reason other than EADDRINUSE", async () => {
     const denied = await start({}, "127.0.0.1", 33000, ["http://127.0.0.1:1"], async () => {
       const err = new Error("denied") as NodeJS.ErrnoException;
@@ -1301,6 +1326,32 @@ describe("sandbox host fixes", () => {
       if (shellOk !== parsedOk) {
         throw new Error(`corpus mismatch at ${index}: shell=${shellOk} parser=${parsedOk}`);
       }
+    }
+  });
+});
+
+describe("startUiServer with STAGEFLOW_CONSOLE_PORTS in its env", () => {
+  it("lets the published console port frame the shell, reading the env the Host was given", async () => {
+    expect(process.env.STAGEFLOW_CONSOLE_PORTS).toBeUndefined();
+    const root = await mkdtemp(path.join(tmpdir(), "sf-console-ports-"));
+    const started = await startUiServer({
+      agent: scriptedFakeAgent([]),
+      cwd: root,
+      rootDir: root,
+      store: createRunStore({ rootDir: root }),
+      port: 0,
+      uiDistDir: path.join(root, "missing-ui"),
+      env: { ...process.env, STAGEFLOW_CONSOLE_PORTS: "18080" },
+    });
+    try {
+      const health = (await (await fetch(`${started.url}/api/health`)).json()) as { sandbox_origin?: string | null };
+      expect(typeof health.sandbox_origin).toBe("string");
+      const shell = await fetch(`${health.sandbox_origin}/shell.html`);
+      const policy = shell.headers.get("content-security-policy") ?? "";
+      expect(policy).toContain("http://localhost:18080");
+      expect(policy).toContain("http://127.0.0.1:18080");
+    } finally {
+      await new Promise<void>((resolve, reject) => started.server.close((err) => (err ? reject(err) : resolve())));
     }
   });
 });

@@ -5,8 +5,10 @@ import {
   createTaskWithDetails,
   importTaskFromIssue,
   updateTask,
+  type TaskCheckoutDescriptor,
   type TaskDetailFile,
 } from "../../api";
+import { formatObjectCheckoutLabel, isObjectCheckout } from "./taskViews";
 
 export type TaskFormMode = "create" | "edit" | "duplicate" | "import";
 
@@ -16,7 +18,7 @@ export type TaskFormInitial = {
   goal?: string;
   context?: string;
   constraints?: string;
-  checkout?: string;
+  checkout?: TaskCheckoutDescriptor;
   repository?: string;
   ref?: string;
   project_root?: string;
@@ -29,6 +31,7 @@ type TaskFormState = {
   context: string;
   constraints: string;
   checkout: string;
+  checkoutIsObject: boolean;
   repository: string;
   ref: string;
   repo: string;
@@ -58,13 +61,20 @@ const SUBMIT_LABELS: Record<TaskFormMode, string> = {
 };
 
 function formFrom(initial: TaskFormInitial | null | undefined): TaskFormState {
+  const rawCheckout = initial?.checkout;
+  const checkoutIsObject = isObjectCheckout(rawCheckout);
   return {
     directory: initial?.directory ?? "tasks",
     id: initial?.id ?? "",
     goal: initial?.goal ?? "",
     context: initial?.context ?? "",
     constraints: initial?.constraints ?? "",
-    checkout: initial?.checkout ?? "",
+    checkout: checkoutIsObject
+      ? formatObjectCheckoutLabel(rawCheckout)
+      : typeof rawCheckout === "string"
+        ? rawCheckout
+        : "",
+    checkoutIsObject,
     repository: initial?.repository ?? "",
     ref: initial?.ref ?? "",
     repo: "",
@@ -88,7 +98,7 @@ function validate(mode: TaskFormMode, form: TaskFormState): string | null {
   }
   if (!form.id.trim()) return "Task id is required.";
   if (!form.goal.trim()) return "Goal is required.";
-  if (form.checkout.trim() && form.repository.trim()) {
+  if (!form.checkoutIsObject && form.checkout.trim() && form.repository.trim()) {
     return "Set checkout or repository, not both.";
   }
   return null;
@@ -151,7 +161,7 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
       goal: form.goal.trim(),
       context: optional(form.context),
       constraints: optional(form.constraints),
-      checkout: optional(form.checkout),
+      ...(form.checkoutIsObject ? {} : { checkout: optional(form.checkout) }),
       repository: optional(form.repository),
       ref: optional(form.ref),
     };
@@ -319,6 +329,7 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
                     value={form.checkout}
                     onChange={(e) => set("checkout", e.target.value)}
                     placeholder="../path/to/repo"
+                    readOnly={form.checkoutIsObject}
                     autoComplete="off"
                     spellCheck={false}
                   />
@@ -345,9 +356,16 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
                   />
                 </label>
               </div>
-              <p className="text-[11px] text-[#8b8f98]">
-                Checkout and repository cannot both be set.
-              </p>
+              {form.checkoutIsObject ? (
+                <p className="text-[11px] text-[#8b8f98]" data-testid="task-form-object-checkout-note">
+                  Worktree checkout (branch/base) is set in the task file. Edit it with MCP or the API;
+                  saving here keeps it unchanged.
+                </p>
+              ) : (
+                <p className="text-[11px] text-[#8b8f98]">
+                  Checkout and repository cannot both be set.
+                </p>
+              )}
             </>
           )}
           {error ? <p className={ERROR_TEXT}>{error}</p> : null}

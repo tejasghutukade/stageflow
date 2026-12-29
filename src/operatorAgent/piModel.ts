@@ -97,6 +97,8 @@ export type PiOperatorAgentModelOptions = {
   ) => Promise<PiOperatorSessionHandle>;
   /** Test seam: skip live auth / model resolution. */
   resolveModelId?: () => string;
+  /** OpenRouter session output cap. Default: Host env, else 32768. `0` leaves Pi's catalog limit. */
+  openRouterMaxTokens?: number;
 };
 
 export type PiOperatorOpenSessionInput = {
@@ -111,6 +113,7 @@ export type PiOperatorOpenSessionInput = {
   /** Set only when the caller pinned an auth.json; otherwise model access resolves it. */
   binding?: { authPath: string };
   piSessionDir?: string;
+  openRouterMaxTokens?: number;
 };
 
 export type PiOperatorSessionHandle = {
@@ -429,6 +432,7 @@ async function openDefaultPiSessionWork(
       context: { workingState: true },
       extensionPaths: additionalExtensionPaths,
       onModelRuntime: (runtime) => applyCursorRuntimeKey(runtime, input.modelId, input.owner),
+      ...(input.openRouterMaxTokens !== undefined ? { openRouterMaxTokens: input.openRouterMaxTokens } : {}),
       tools: () => ({
         names: input.toolNames,
         custom: input.customTools,
@@ -513,7 +517,15 @@ export function createPiOperatorAgentModel(
   const agentDir = options.agentDir ?? workshopAgentDir();
   const modelAccess = options.modelAccess ?? createHostModelAccess();
   const openPiSession =
-    options.openPiSession ?? ((input: PiOperatorOpenSessionInput) => openDefaultPiSession(input, modelAccess));
+    options.openPiSession ??
+    ((input: PiOperatorOpenSessionInput) =>
+      openDefaultPiSession(
+        {
+          ...input,
+          ...(options.openRouterMaxTokens !== undefined ? { openRouterMaxTokens: options.openRouterMaxTokens } : {}),
+        },
+        modelAccess,
+      ));
   const bindings = new WeakMap<OperatorAgentToolContext, BoundPiState>();
   const activeTools = new Set<OperatorAgentToolContext>();
 
@@ -819,6 +831,7 @@ export function createLiveWorkshopOperatorHost(
       ...(piSessionDir !== undefined ? { piSessionDir } : {}),
       ...(openPiSession !== undefined ? { openPiSession } : {}),
       ...(resolveModelId !== undefined ? { resolveModelId } : {}),
+      ...(options.openRouterMaxTokens !== undefined ? { openRouterMaxTokens: options.openRouterMaxTokens } : {}),
     }),
     [
       createWorkshopAuthorProfile({

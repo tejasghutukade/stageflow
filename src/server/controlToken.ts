@@ -202,13 +202,24 @@ export function controlTokenFilePath(env: NodeJS.ProcessEnv = process.env): stri
   return path.join(controlTokenDirectory(env), CONTROL_TOKEN_FILENAME);
 }
 
-/** Path only, and only for a loopback caller. Never the token. */
+/**
+ * What `/api/auth-hint` answers: where the token lives, so the console can say how to find it.
+ * `source: "env"` is `STAGEFLOW_CONTROL_TOKEN`; `"operator"` is tokens the embedder passed to `createHost`.
+ */
+export type AuthHint = { tokenFile: string | null; source?: "env" | "operator" };
+
+/**
+ * The token file path only for a loopback caller, never the token. Any caller learns that the token is not in a file
+ * (`source`), so the console does not send it looking for one.
+ */
 export function authHintBody(
   remoteAddress: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
-): { tokenFile: string | null; source?: "env" } {
-  if (!isLoopbackRemoteAddress(remoteAddress)) return { tokenFile: null };
-  return activeControlTokenSource(env);
+  options: { tokensInjected?: boolean } = {},
+): AuthHint {
+  const active: AuthHint = options.tokensInjected === true ? { tokenFile: null, source: "operator" } : activeControlTokenSource(env);
+  if (isLoopbackRemoteAddress(remoteAddress)) return active;
+  return active.source !== undefined ? { tokenFile: null, source: active.source } : { tokenFile: null };
 }
 
 /**

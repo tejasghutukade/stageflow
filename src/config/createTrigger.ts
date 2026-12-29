@@ -4,7 +4,7 @@ import { Cron } from "croner";
 import { stringify as stringifyYaml } from "yaml";
 import type { TriggerEvent, TriggerSchedule } from "../types/trigger.js";
 import { STAGE_ID_PATTERN } from "./createStage.js";
-import { getCatalogScanPaths } from "./browseCatalog.js";
+import { catalogScanListingWarning, getCatalogScanPaths } from "./browseCatalog.js";
 import { catalogContextFromStageflow } from "./resolveCatalogContext.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { secretRefError, triggerSourceTakesSecret } from "./triggerSecret.js";
@@ -12,7 +12,14 @@ import { githubMatchActionError } from "./githubTriggerAction.js";
 import { loadTriggerOutcome } from "./loadTrigger.js";
 import { collectPipelineIdsFromPaths, collectTaskIdsFromPaths } from "./validateCatalog.js";
 import { findCatalogPathById } from "../runtime/triggerCatalog.js";
+import {
+  DEFAULT_TRIGGER_SAVE_DIRECTORY,
+  ensureCatalogScanRoot,
+  normalizeCatalogDir,
+  triggerDirectoryRejected,
+} from "./ensureCatalogScanRoot.js";
 import type { TriggerListItem } from "./triggerCatalog.js";
+import type { ValidationFinding } from "./validateCatalog.js";
 
 export type CreateTriggerInput = {
   directory: string;
@@ -32,7 +39,7 @@ export type CreateTriggerParseError = {
 };
 
 export type CreateTriggerResult =
-  | { ok: true; trigger: TriggerListItem }
+  | { ok: true; trigger: TriggerListItem; warnings?: ValidationFinding[] }
   | { ok: false; status: 400 | 409 | 422 | 500; error: string };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -111,10 +118,10 @@ export function parseCreateTriggerBody(
     return { ok: false, status: 400, error: "Request body must be an object" };
   }
 
-  if (typeof body.directory !== "string" || !body.directory.trim()) {
-    return { ok: false, status: 400, error: "directory is required" };
-  }
-  const directory = body.directory.trim().replace(/\\/g, "/");
+  const directory =
+    typeof body.directory === "string" && body.directory.trim()
+      ? body.directory.trim().replace(/\\/g, "/")
+      : DEFAULT_TRIGGER_SAVE_DIRECTORY;
 
   if (typeof body.id !== "string") {
     return { ok: false, status: 400, error: "id is required" };
@@ -244,7 +251,18 @@ export async function createTrigger(
     return { ok: false, status: 400, error: "directory must be inside the project root" };
   }
 
-  const ctx = catalogContextFromStageflow(await resolveStageflowContext(projectRoot));
+  const stageflowCtx = await resolveStageflowContext(projectRoot);
+  const relDirForCheck = normalizeCatalogDir(path.relative(projectRoot, directory).replace(/\\/g, "/"));
+  const triggerRoots =
+    stageflowCtx.manifestStatus === "ok" && stageflowCtx.manifest !== null
+      ? stageflowCtx.manifest.manifest.catalog.triggers
+      : undefined;
+  const dirReject = triggerDirectoryRejected(relDirForCheck, triggerRoots);
+  if (dirReject) {
+    return { ok: false, status: 422, error: dirReject };
+  }
+
+  const ctx = catalogContextFromStageflow(stageflowCtx);
   const scanPaths = await getCatalogScanPaths(ctx);
   if (!scanPaths) {
     return {
@@ -253,6 +271,9 @@ export async function createTrigger(
       error: "Catalog manifest not found; cannot validate trigger references",
     };
   }
+
+  const filePath = path.join(directory, `${input.id}.trigger.yaml`);
+  const relPath = path.relative(projectRoot, filePath).replace(/\\/g, "/");
 
   const collisionPath = await findCatalogPathById(scanPaths.triggerPaths, input.id);
   if (collisionPath) {
@@ -278,14 +299,20 @@ export async function createTrigger(
     }
   }
 
-  const filePath = path.join(directory, `${input.id}.trigger.yaml`);
-  const relPath = path.relative(projectRoot, filePath).replace(/\\/g, "/");
   const enabled = input.enabled ?? true;
 
   try {
     await mkdir(directory, { recursive: true });
-    await writeFile(filePath, triggerInputToYaml(input, enabled), "utf8");
+    await writeFile(filePath, triggerInputToYaml(input, enabled), { encoding: "utf8", flag: "wx" });
   } catch (err) {
+    const code = err !== null && typeof err === "object" && "code" in err ? err.code : undefined;
+    if (code === "EEXIST") {
+      return {
+        ok: false,
+        status: 409,
+        error: `Trigger id already exists (${relPath})`,
+      };
+    }
     const message = err instanceof Error ? err.message : String(err);
     return { ok: false, status: 500, error: message };
   }
@@ -300,6 +327,23 @@ export async function createTrigger(
     };
   }
 
+  const relDir = normalizeCatalogDir(path.relative(projectRoot, directory).replace(/\\/g, "/"));
+  const catalog = await ensureCatalogScanRoot(projectRoot, relDir, ["triggers"]);
+
+  const warnings: ValidationFinding[] = [];
+  if (catalog.warning !== undefined) {
+    warnings.push(catalog.warning);
+  }
+  if (stageflowCtx.manifestStatus === "ok" && stageflowCtx.manifest !== null) {
+    const listing = await catalogScanListingWarning(stageflowCtx.manifest, "trigger", filePath);
+    if (
+      listing !== undefined &&
+      !warnings.some((finding) => finding.code === listing.code && finding.path === listing.path)
+    ) {
+      warnings.push(listing);
+    }
+  }
+
   return {
     ok: true,
     trigger: {
@@ -307,5 +351,6 @@ export async function createTrigger(
       definition_ref: relPath,
       project_root: projectRoot,
     },
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }

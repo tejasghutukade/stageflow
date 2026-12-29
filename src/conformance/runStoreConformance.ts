@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -758,6 +758,34 @@ export function defineRunStoreConformance(
         ]);
       });
 
+      it("carries a run's token total in its summary and detail, summed over attempts and stages", async () => {
+        const usage = (input: number, output: number, cacheRead: number, cacheWrite: number) => ({
+          costUsd: 0.1,
+          models: {
+            "m/one": {
+              inputTokens: input,
+              outputTokens: output,
+              cacheReadInputTokens: cacheRead,
+              cacheCreationInputTokens: cacheWrite,
+              costUsd: 0.1,
+            },
+          },
+        });
+        await create({ runId: "r1", pipelineDag: linearCompatDagSnapshot(["a", "b", "c"]) });
+        await store.createStageExecution(owner, "r1", "a");
+        await store.updateStageExecution(owner, "r1", "a", 1, { cost_usd: 0.1, usage: usage(100, 20, 5, 1) });
+        await store.createStageExecution(owner, "r1", "a");
+        await store.updateStageExecution(owner, "r1", "a", 2, { cost_usd: 0.1, usage: usage(10, 2, 0, 0) });
+        await store.createStageExecution(owner, "r1", "b");
+        await store.updateStageExecution(owner, "r1", "b", 1, { cost_usd: 0.1, usage: usage(1000, 300, 0, 0) });
+        await store.createStageExecution(owner, "r1", "c");
+        await create({ runId: "r2" });
+        const rows = await store.listRuns(owner);
+        expect(rows.find((r) => r.run_id === "r1")?.total_tokens).toBe(1438);
+        expect(rows.find((r) => r.run_id === "r2")?.total_tokens).toBeUndefined();
+        expect((await store.readRun(owner, "r1")).total_tokens).toBe(1438);
+      });
+
       it("returns stat rows oldest first inside an inclusive window, without eval runs", async () => {
         await create({ runId: "r1", pipelineId: "p1" });
         await tick();
@@ -1288,8 +1316,43 @@ export function defineRunStoreConformance(
             .filter(({ row }) => row === key)
             .map(({ owner: o, row }) => [o.id, row]);
           expect(all).toEqual([[owner.id, key], [other.id, key]].sort((a, b) => a[0]!.localeCompare(b[0]!)));
+
+          // Removing one owner's registration keeps the other's, and a folder gone from disk can still be removed.
+          expect(await store.removeProject(owner, key)).toBe(true);
+          expect(await store.removeProject(owner, key)).toBe(false);
+          expect(await store.listRegisteredProjects(owner)).toEqual([]);
+          expect(await store.listRegisteredProjects(other)).toEqual([key]);
+          await rm(dir, { recursive: true, force: true });
+          expect(await store.removeProject(other, key)).toBe(true);
+          expect((await store.listRegisteredProjectsAllOwners()).filter(({ row }) => row === key)).toEqual([]);
         } finally {
           await rm(dir, { recursive: true, force: true });
+        }
+      });
+
+      it("removes only the registration named, when a registered folder was replaced by a symlink", async () => {
+        const base = await realpath(await mkdtemp(path.join(tmpdir(), "sf-runstore-conf-alias-")));
+        try {
+          const a = path.join(base, "a");
+          const b = path.join(base, "b");
+          const c = path.join(base, "c");
+          const d = path.join(base, "d");
+          for (const dir of [a, b, c, d]) await mkdir(dir);
+          const keyA = await store.ensureProject(owner, a);
+          const keyB = await store.ensureProject(owner, b);
+          const keyC = await store.ensureProject(owner, c);
+          await rm(a, { recursive: true });
+          await symlink(b, a);
+          await rm(c, { recursive: true });
+          await symlink(d, c);
+          // Named exactly as stored: only that one goes, not the folder it now points to.
+          expect(await store.removeProject(owner, keyA)).toBe(true);
+          expect(await store.listRegisteredProjects(owner)).toEqual([keyB, keyC].sort());
+          // Named by where it now points (as the catalog lists it), with nothing stored there: the stored one goes.
+          expect(await store.removeProject(owner, d)).toBe(true);
+          expect(await store.listRegisteredProjects(owner)).toEqual([keyB]);
+        } finally {
+          await rm(base, { recursive: true, force: true });
         }
       });
     });

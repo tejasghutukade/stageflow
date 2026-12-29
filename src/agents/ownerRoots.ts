@@ -73,7 +73,7 @@ export type RootAccess =
 export class OwnerRoots {
   readonly hostOwner: OwnerScope;
   private readonly cwd: string;
-  private readonly store: Pick<RunStore, "listRegisteredProjectsAllOwners" | "ensureProject">;
+  private readonly store: Pick<RunStore, "listRegisteredProjectsAllOwners" | "ensureProject" | "removeProject">;
   private readonly namedDefault: DefaultProjectRootFor | undefined;
   private readonly cacheMs: number;
   private cached: { at: number; owners: Promise<Map<string, Map<string, OwnerScope>>> } | undefined;
@@ -81,7 +81,7 @@ export class OwnerRoots {
   constructor(options: {
     hostOwner: OwnerScope;
     cwd: string;
-    store: Pick<RunStore, "listRegisteredProjectsAllOwners" | "ensureProject">;
+    store: Pick<RunStore, "listRegisteredProjectsAllOwners" | "ensureProject" | "removeProject">;
     defaultProjectRoot?: DefaultProjectRootFor;
     /** How long a read of every owner's registrations is reused (default 1 s). */
     cacheMs?: number;
@@ -181,6 +181,20 @@ export class OwnerRoots {
   async register(owner: OwnerScope, projectRoot: string): Promise<string> {
     try {
       return await this.store.ensureProject(owner, projectRoot);
+    } finally {
+      this.forget();
+    }
+  }
+
+  /**
+   * Removes `owner`'s registration of `projectRoot` (`RunStore.removeProject`). Who owns the root's files is read again
+   * from the registrations left: a root that was shared becomes the sole remaining registrant's, and a root no owner
+   * registers any more is nobody's but the Host owner's. Files on disk are not touched. False when `owner` had not
+   * registered it.
+   */
+  async unregister(owner: OwnerScope, projectRoot: string): Promise<boolean> {
+    try {
+      return await this.store.removeProject(owner, projectRoot);
     } finally {
       this.forget();
     }

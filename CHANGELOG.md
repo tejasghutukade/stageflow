@@ -7,10 +7,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.73.50] - 2026-12-22
+## [0.73.62] - 2026-12-28
 
 ### Docs
 - Engine events: the `ContinueLoop` row and the harness's feedback-loop notes no longer read as if a loop source may succeed without `feedback_loop`. The envelope tool rejects such a success on both engines; `decide` treats any action other than `send_back` as continue, and the dual-engine harness adds `continue` itself (#309).
+
+## [0.73.61] - 2026-12-28
+
+### Fixed
+- Standalone MCP `write_task` (omit `path`) and REST `POST`/`PUT /api/tasks` now read and write `run_branch_template`, `git_identity`, and object-form `checkout`, matching task YAML the loader already accepts. ([#340](https://github.com/tejasghutukade/stageflow/issues/340))
+
+## [0.73.60] - 2026-12-28
+
+### Changed
+- `/api/health` `disk.published_artifact_count`, the published-artifact store report `artifact_count`, and `sf doctor`'s published-artifact store line count distinct store-backed artifact keys from `listStoredVersions` (matching `published_version_count` after #328). `disk.indexed_artifact_count` and the doctor line's optional indexed suffix expose indexed stage catalog rows separately when the store implements `countIndexedArtifacts`; otherwise the indexed count is zero. Not a breaking change for `ArtifactStorePort`. ([#337](https://github.com/tejasghutukade/stageflow/issues/337))
+- **`ArtifactStorePort`**: optional `countIndexedArtifacts` for indexed-artifact inventory. `defineArtifactStoreConformance` checks it on Core implementations. `countArtifacts` is unchanged and unused by Core for published inventory. ([#337](https://github.com/tejasghutukade/stageflow/issues/337))
+
+## [0.73.59] - 2026-12-28
+
+### Changed
+- OpenRouter stage, agent, Workshop and Guide sessions now cap the model's output at 32768 tokens by default, so a low OpenRouter balance is not reserved against the catalog's full output limit. `STAGEFLOW_OPENROUTER_MAX_TOKENS` raises or lowers the cap; `0` restores Pi's catalog limit. A lower catalog or `models.json` `maxTokens` still wins, and an explicit `providers.openrouter.modelOverrides["<model>"].maxTokens` is kept. Process-mode stage workers receive the same env. Other providers are unchanged. ([#320](https://github.com/tejasghutukade/stageflow/issues/320))
+
+## [0.73.58] - 2026-12-28
+
+### Added
+- Pi stages now fail when the model sends nothing for 180 seconds (`STAGEFLOW_STAGE_STALL_SECONDS`; `0` turns the watchdog off). The budget is independent of `timeout_ms` and of `STAGEFLOW_AGENT_STALL_SECONDS`. A stall is treated as a timeout: the session is kept and Resume continues the same attempt. Time spent in a running tool, including `ask_operator`, compaction, and Pi auto-retry backoff, is not counted. Invalid values stop Host boot. The Claude backend has no stall watchdog. ([#322](https://github.com/tejasghutukade/stageflow/issues/322))
+
+## [0.73.57] - 2026-12-28
+
+### Fixed
+- MCP `stage_action` with `action: retry` or `recover` waited until the new attempt finished, so a retried `ask_operator` stage held the call until the gate was answered or 30 minutes passed. Both now return as soon as the attempt is scheduled, matching REST retry. REST recover does the same. Follow with `wait_run` or `list_waiting`. A wait timeout on an in-process retry no longer rolls the run status back while the attempt is still live. ([#323](https://github.com/tejasghutukade/stageflow/issues/323))
+- Cancelling a run left never-started stages in mixed `failed`/`skipped` states, and the next engine left them `pending`. Never-started stages now end `skipped`; stages that had started end `failed` with the cancel reason. The cancelled gate is recorded failed once. `docs/mcp.md` now lists `cancel_run`'s required `reason`. ([#330](https://github.com/tejasghutukade/stageflow/issues/330))
+- Retrying a failed stage from a manager that did not start the run could return `run_not_retryable` while the original start was still writing the run to `failed`. Retry now waits up to 5 seconds for that persisted status to leave `running` when no stage is still active, then returns the usual eligibility result.
+
+## [0.73.56] - 2026-12-28
+
+### Fixed
+- Creating a trigger, eval, or dataset outside the catalog roots configured in `stageflow.yaml` (`save_trigger`, `POST /api/triggers`, `save_eval`, `POST /api/evals`, datasets, and sample install) now registers the exact save folder in `catalog.triggers`, `catalog.evals`, or `catalog.datasets` when a readable `stageflow.yaml` exists and the folder is not already scanned (pipeline/task writes still collapse `workshop/*` and `pipelines/*` to shared roots). Missing or unreadable manifests are left unchanged; pipeline creation still succeeds without creating `stageflow.yaml`, while trigger creation returns `422` when the manifest is missing (same as before). Manifest updates are serialized and written atomically; pipeline creation rolls back and returns `500` when the manifest write fails after the pipeline file was saved. When the manifest write fails after a trigger/eval/dataset save, the answer is success with a `warnings` entry; when the file would still not appear in the catalog scan (`catalog.exclude`, filename pattern, and similar), a listing warning is included too. Saving a trigger to the project root (`.`) is refused unless `.` is already a trigger root. `save_trigger` and `POST /api/triggers` default the directory to `triggers`. Duplicate trigger ids at the target path return `409` instead of overwriting. **Note:** registering a folder also lists any `*.trigger.yaml` already under that folder with `enabled: true`, so schedules in that folder can start firing. `POST /api/triggers` still defaults new triggers to `enabled: true`. ([#321](https://github.com/tejasghutukade/stageflow/issues/321))
+
+## [0.73.55] - 2026-12-28
+
+### Fixed
+- Docker Compose local builds now pass `STAGEFLOW_BUILD_SHA` as a build arg (default `unknown`; set with `STAGEFLOW_BUILD_SHA=$(git rev-parse HEAD)` so `/api/health` `build_sha` matches your checkout). ([#326](https://github.com/tejasghutukade/stageflow/issues/326))
+- `sf doctor`, `sf restore` integrity, and `/api/health` `published_version_count` no longer treat indexed stage artifacts (NULL `storage`) as missing store-backed content; `defineArtifactStoreConformance` checks `listStoredVersions` for this. ([#328](https://github.com/tejasghutukade/stageflow/issues/328))
+- `sf doctor` credentials checks now match Host boot: only non-empty `STAGEFLOW_PROVIDER_*_API_KEY` / `_FILE` values count; whitespace-only env values are ignored at boot and for eval judge env keys. Doctor now fails when both `_API_KEY` and `_API_KEY_FILE` are set for a provider and warns when a `_FILE` path is unreadable (provider ids only, never key material). ([#329](https://github.com/tejasghutukade/stageflow/issues/329))
+
+## [0.73.54] - 2026-12-28
+
+### Added
+- `test_function` and `POST /api/functions/<id>/test` accept `args` for tool-kind functions; the value is wrapped like a real tool call and `input_schema` is validated. `input` still means the whole execution context. ([#327](https://github.com/tejasghutukade/stageflow/issues/327))
+
+### Fixed
+- Host MCP tools with a required enum field now say `<field> is required: …` when the field is missing, instead of the misleading "Invalid option" message. ([#331](https://github.com/tejasghutukade/stageflow/issues/331))
+- `write_stage_artifact` accepts this attempt's run-relative path and no longer nests a doubled `stages/.../artifacts/` prefix; foreign stage or attempt prefixes are rejected. ([#332](https://github.com/tejasghutukade/stageflow/issues/332))
+
+## [0.73.53] - 2026-12-28
+
+### Fixed
+- Standalone MCP `write_task` (omit `path`) and REST `POST`/`PUT /api/tasks` now read and write task `input`; unknown standalone `body`/`patch` keys return an error instead of being dropped. Docs and tool renames no longer tell callers to pass `no_pipeline: true`. ([#319](https://github.com/tejasghutukade/stageflow/issues/319))
+- MCP `write_pipeline` with `mode: create` accepts `pipeline.id` without a top-level `id`, and returns an error when both ids are present but differ. ([#325](https://github.com/tejasghutukade/stageflow/issues/325))
+
+### Changed
+- Documented that `io` stays required on hand-written and inline `start_run` pipelines while `write_pipeline` `mode: create` fills `io`, `model`, `entry`, and route `on:` defaults; `stage.invalid_io` points at the YAML catalog docs. ([#324](https://github.com/tejasghutukade/stageflow/issues/324))
+
+## [0.73.52] - 2026-12-28
+
+### Fixed
+- A stage that failed after it had already succeeded on attempt 2 or later (a send-back past `max_replays` with `on_max_replays: require_continue`, a rejected send-back (another loop already active), a failed feedback decision, a `fork_choice` that drops the replay source, or a Clone Array that cannot be minted) had its `failed` event filed under attempt 1 and its execution row left `succeeded`. `readRun`, `sf runs show`, MCP `get_run` and `wait_run` and the console then reported the stage and the run `succeeded`, with no `failed_stage_id` or `failed_reason`, although the run had failed; a CI `sf run` against a Host reported success. The failure is now recorded on the latest attempt, which is marked `failed`, so readers see the run failed. The current and next engines now agree on a send-back past `max_replays`. ([#316](https://github.com/tejasghutukade/stageflow/issues/316))
+
+## [0.73.51] - 2026-12-23
+
+### Added
+- `DELETE /api/projects?project_root=<abs path>` removes the request owner's registration of a project root, under the same trusted-local-client rule as `POST /api/projects` (`403 remove_project_not_allowed`; `404 project_not_registered` when that owner had not registered it; the folder need not still exist). Other owners' registrations stay, and who owns the root's agents, functions and channels is read again from the registrations left: a shared catalog root with one registrant left becomes that owner's, and a root nobody registers any more is a directory no owner registered. Files on disk, runs and stored history are not touched. See [Embedding a Host: Agents of several owners](docs/embedding-a-host.md#agents-of-several-owners).
+- `RunStore.removeProject(owner, absPath)`: removes one owner's registration and returns whether one was removed: the one stored under exactly that path when there is one, else every one whose folder now resolves to the same place (`registrationsToRemove`, exported from `stageflow/kernel`), so a folder replaced by a symlink is removed by its listed path and never takes another registration with it. This is a breaking change for `RunStore` implementations outside Core, which must add it; `defineRunStoreConformance` checks it.
+- `STAGEFLOW_CONSOLE_PORTS` names the loopback ports a browser opens the console on when they differ from the Host's listen port, such as a container's published port. Both `localhost` and `127.0.0.1` of each become console origins of the live-HTML shell (`frame-ancestors` and its allowed parents), without changing public links as `STAGEFLOW_PUBLIC_URL` would. Before, live HTML behind a published port other than the listen port could not be shown. See [Live HTML artifacts: the sandbox origin](docs/artifacts.md#live-html-sandbox).
+
+### Fixed
+- A registered project root whose folder this Host cannot read (deleted, or never on this machine) was listed as available in `GET /api/catalog/roots`, so the console could pick it as its default project and show no tasks. It is now `available: false` with `unavailable_reason: "This folder is not on this Host"`, and the console never chooses it.
+- A Host started with `createHost({ env })` now reads the sandbox listener's settings (`STAGEFLOW_SANDBOX_PORT`, `STAGEFLOW_IN_DOCKER`, `STAGEFLOW_SANDBOX_PUBLIC_ORIGIN` and the rest) from that `env`, as it already did for control tokens and allowed hosts; it read them from the process environment.
+- The console called `/api/providers/detect` and every provider's `/api/providers/<id>/auth` on each page load before it knew what the Host offers, so on a Host with `provider_setup` off each of them answered `403` and filled the browser console with errors. The rail's provider summary, Settings and the connect page now wait for `/api/host-info` and call no provider-setup route when `provider_setup` is off.
+- The console's control-token prompt told every user to read `~/.stageflow/control-token` or run `docker exec <container> cat /data/control-token`, also on a Host whose token comes from `STAGEFLOW_CONTROL_TOKEN` or from `createHost({ controlTokens })`. It now shows a file only when `/api/auth-hint` names one, says "Ask the operator of this Host for its control token." when the token is not in a file, and keeps the data-directory note, after that line, only when the Host says neither. `/api/auth-hint` now tells any caller, not only a loopback one, that the token is not in a file (`source: "env"`), never the path; a Host started with `createHost({ controlTokens })` answers `source: "operator"`, and one started with `createHost({ env })` reads that `env` for the hint.
+- The runs list's Tokens column was always `—`. A run summary now carries `total_tokens`, every input, output, cache read and cache write token its stages' usage counts (omitted when no stage reported usage), built by `projectRunSummary` like `total_cost_usd`; `listRuns`, `readRun`, `GET /api/runs`, `sf runs list --json`, `sf runs show --json` and MCP `get_run` include it, and the list shows it. `defineRunStoreConformance` checks it: a `RunStore` outside Core that builds its summaries with `projectRunSummary` from `stageflow/kernel` gets it, one that builds its own must add it (a new required behaviour for `RunStore` implementations).
+- An agent with `memories:` was offered the six memory tools (`read_memory`, `replace_memory`, `add_memory_card`, `update_memory_card`, `read_memory_card`, `search_memory_cards`), but every call was refused with "Tool read_memory is not granted to this agent." (#315). Attaching a memory now grants them in the console, MCP `agent_chat`, schedules, allow-list channels and evals, and `approvals.ask_first` can name them. Agents without `memories` are still refused. Anonymous visitors on a public link never get them, even with `web_chat.public_tools: true`, and their sessions no longer get the memory prompt; saving such an agent warns `agent.public_tools_identity_only` naming the memory tools, and a sub-agent with memories is withheld from visitors. Evals rate `read_memory`, `read_memory_card` and `search_memory_cards` as read and the other three as write, so a `read_only` eval stubs the writes.
+- An agent that manages agents (`save_agent`, `set_agent_enabled`) may now attach only memories it holds itself, compared by id: an agent attached to `notes` cannot create or enable an agent attached to `refunds`, and an agent with no memories cannot attach any (`... would grant tools this agent does not hold: memory refunds.`).
+
+## [0.73.50] - 2026-12-22
+
+### Fixed
+- On a Host with `provider_setup` switched off (`STAGEFLOW_DISABLED_CAPABILITIES=provider_setup`, as on a Host whose model access is injected), the console's Start a run dialog listed no tasks or pipelines, showed "Provider checking…" forever and kept **Start run** disabled: it asked `GET /api/providers/detect`, which such a Host refuses with `403`, and needed providers connected in the console even though the Host supplies every model. The dialog now reads the Host's capabilities first and, with `provider_setup` off, counts the provider check as met ("Provider: set up by the Host") without calling any provider-setup route; the console's start-up provider check does the same. If the Host's capabilities cannot be read, a `403 capability_disabled` from `/api/providers/detect` counts the same way. On any Host, tasks and pipelines now load even when the provider check fails, which shows as "not ready" with its reason.
 
 ## [0.73.49] - 2026-12-22
 

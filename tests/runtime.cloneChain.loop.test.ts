@@ -186,4 +186,89 @@ describe("Clone Chain Join Loop pipeline run", () => {
       "gather",
     ]);
   });
+  it("a Clone Array mint error on a replayed emitter fails that attempt (#316)", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-clone-chain-loop-mint-"));
+    const agent = cloneChainLoopAgent({
+      behaviorsByStage: {
+        prepare: [
+          { type: "emit", envelope: okEnvelope("prepare-1") },
+          { type: "emit", envelope: okEnvelope("prepare-2") },
+        ],
+        "emit-items": [
+          {
+            type: "emit",
+            envelope: okEnvelope("emitted-1", {
+              payload: { items: [issue0, issue1], summary: "meta" },
+            }),
+          },
+          {
+            type: "emit",
+            envelope: okEnvelope("emitted-2", {
+              payload: { items: [], summary: "meta" },
+            }),
+          },
+        ],
+        "handle-item~1": [
+          { type: "emit", envelope: okEnvelope("item-1", { payload: { id: "i-1" } }) },
+        ],
+        "handle-item~2": [
+          { type: "emit", envelope: okEnvelope("item-2", { payload: { id: "i-2" } }) },
+        ],
+        gather: [
+          {
+            type: "emit",
+            envelope: okEnvelope("send-back", {
+              feedback_loop: { action: "send_back", target: "prepare" },
+            }),
+          },
+        ],
+      },
+    });
+
+    const store = createRunStore({ rootDir: root });
+    const taskYaml = await readFile(SAMPLE_TASK, "utf8");
+    const task = loadTaskFromYaml(taskYaml, SAMPLE_TASK);
+    const loaded = await loadPipeline(pipelinePath("clone-chain-loop-from-join"), {
+      cwd: fixtures,
+    });
+    const run = await store.createRun({
+      owner: LOCAL_OWNER,
+      pipelineId: loaded.pipeline.id,
+      taskYaml,
+      taskId: task.id,
+      pipelineDag: buildPipelineDagSnapshotFromLoaded(loaded),
+    });
+
+    const result = await runPipelineDag({
+      prepared: {
+        entryOwner: LOCAL_OWNER,
+        task,
+        loaded,
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
+        agent,
+        store,
+        cwd: fixtures,
+      },
+      maxActiveStagesPerRun: 4,
+      executionMode: "inprocess",
+    });
+
+    expect(result.outcome).toBe("failed");
+    expect(agent.openCounts.get("emit-items")).toBe(2);
+    expect(agent.openCounts.get("handle-item~3") ?? 0).toBe(0);
+
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
+    expect(detail.status).toBe("failed");
+    expect(detail.failed_stage_id).toBe("emit-items");
+    const emitter = detail.stages.find((s) => s.stage_id === "emit-items")!;
+    expect(emitter.attempt_count).toBe(2);
+    expect(emitter.status).toBe("failed");
+    const attempt2 = await store.listStageEvents(LOCAL_OWNER, run.runId, "emit-items", 2);
+    expect(attempt2.map((e) => e.event)).toContain("succeeded");
+    expect(attempt2.at(-1)?.event).toBe("failed");
+    const attempt1 = await store.listStageEvents(LOCAL_OWNER, run.runId, "emit-items", 1);
+    expect(attempt1.map((e) => e.event)).not.toContain("failed");
+    const exec2 = await store.getStageExecution(LOCAL_OWNER, run.runId, "emit-items", 2);
+    expect(exec2.status).toBe("failed");
+  });
 });

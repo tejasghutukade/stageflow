@@ -391,6 +391,75 @@ describe("trigger HTTP routes", () => {
     );
   });
 
+  it("POST /api/triggers then GET lists a trigger created outside trigger roots", async () => {
+    await withTriggerService(
+      {
+        ensureProject: true,
+        agent: scriptedFakeAgent([]),
+      },
+      async ({ root, service }) => {
+        const manifestPath = path.join(root, "stageflow.yaml");
+        await writeFile(
+          manifestPath,
+          "version: 1\ncatalog:\n  pipelines:\n    - pipelines\n  tasks:\n    - tasks\n",
+        );
+
+        const createdRes = await fetch(`${service.baseUrl}/api/triggers`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: triggerJson(root, {
+            directory: "e2e",
+            id: "listed-trigger",
+            pipeline: "hello",
+            task: "my-task",
+            kind: "manual",
+          }),
+        });
+        expect(createdRes.status).toBe(201);
+
+        const listRes = await fetch(`${service.baseUrl}/api/triggers`);
+        expect(listRes.status).toBe(200);
+        const listed = (await listRes.json()) as { triggers: Array<{ id: string }> };
+        expect(listed.triggers.map((t) => t.id)).toContain("listed-trigger");
+        const manifest = await readFile(manifestPath, "utf8");
+        expect(manifest).toMatch(/triggers:\s*\n\s*- e2e/);
+      },
+    );
+  });
+
+  it("POST /api/triggers without directory defaults to triggers/", async () => {
+    await withTriggerService(
+      {
+        ensureProject: true,
+        agent: scriptedFakeAgent([]),
+      },
+      async ({ root, service }) => {
+        const manifestPath = path.join(root, "stageflow.yaml");
+        await writeFile(
+          manifestPath,
+          "version: 1\ncatalog:\n  pipelines:\n    - pipelines\n  tasks:\n    - tasks\n",
+        );
+
+        const createdRes = await fetch(`${service.baseUrl}/api/triggers`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: triggerJson(root, {
+            id: "default-dir",
+            pipeline: "hello",
+            task: "my-task",
+            kind: "manual",
+          }),
+        });
+        expect(createdRes.status).toBe(201);
+        expect(await readFile(path.join(root, "triggers", "default-dir.trigger.yaml"), "utf8")).toContain(
+          "id: default-dir",
+        );
+        const manifest = await readFile(manifestPath, "utf8");
+        expect(manifest).toMatch(/triggers:\s*\n\s*- triggers/);
+      },
+    );
+  });
+
   it("POST /api/triggers/:id/fire on a disabled trigger returns 409 and does not create a run", async () => {
     await withTriggerService(
       {

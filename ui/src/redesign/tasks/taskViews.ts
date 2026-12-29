@@ -524,20 +524,51 @@ export function runDurationMs(run: RunSummary): number | undefined {
   return Math.max(0, end - start);
 }
 
-export type TaskCheckoutView = { target?: string; repository?: string };
+export type TaskCheckoutView = {
+  target?: string;
+  repository?: string;
+  worktreeBranch?: string;
+  worktreeBase?: string;
+};
+
+export function formatObjectCheckoutLabel(checkout: { branch?: string; base?: string }): string {
+  const branch = checkout.branch?.trim();
+  const base = checkout.base?.trim();
+  if (branch && base) return `${branch} (from ${base})`;
+  if (branch) return branch;
+  if (base) return `worktree from ${base}`;
+  return "worktree checkout";
+}
+
+export function isObjectCheckout(
+  checkout: TaskDetailFile["checkout"],
+): checkout is { branch?: string; base?: string } {
+  return checkout !== undefined && typeof checkout === "object";
+}
 
 export function taskCheckoutView(
   detail: Pick<TaskDetailFile, "checkout" | "repository" | "ref"> | null | undefined,
 ): TaskCheckoutView | null {
   if (!detail) return null;
-  const checkout = detail.checkout?.trim();
   const repository = detail.repository?.trim();
-  if (!checkout && !repository) return null;
+  let pathCheckout: string | undefined;
+  let worktreeBranch: string | undefined;
+  let worktreeBase: string | undefined;
+  if (typeof detail.checkout === "string") {
+    pathCheckout = detail.checkout.trim() || undefined;
+  } else if (isObjectCheckout(detail.checkout)) {
+    worktreeBranch = detail.checkout.branch?.trim() || undefined;
+    worktreeBase = detail.checkout.base?.trim() || undefined;
+    pathCheckout = formatObjectCheckoutLabel(detail.checkout);
+  }
+  if (!pathCheckout && !repository) return null;
   const ref = detail.ref?.trim();
-  const target = checkout || ref || undefined;
+  const target = pathCheckout || ref || undefined;
   return {
     ...(target ? { target } : {}),
     ...(repository ? { repository } : {}),
+    ...(worktreeBranch ? { worktreeBranch } : {}),
+    ...(worktreeBase ? { worktreeBase } : {}),
   };
 }
 

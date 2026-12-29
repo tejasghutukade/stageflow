@@ -6,6 +6,11 @@ import { validateProfileName, validateProfileScope } from "../browser/profileSto
 import { readSecretFromEnvOrFile } from "./secretFromEnvOrFile.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { parseDisabledCapabilities, type HostCapabilityId } from "../server/hostCapabilities.js";
+import {
+  OPENROUTER_MAX_TOKENS_ENV,
+  parseOpenRouterMaxTokens,
+} from "../agent/openRouterOutputCap.js";
+import { parseStageStallSeconds, STAGEFLOW_STAGE_STALL_SECONDS } from "../agent/stallWatchdog.js";
 
 export class HostConfigError extends Error {
   declare readonly _tag: "HostConfigError";
@@ -33,6 +38,7 @@ export const KNOWN_STAGEFLOW_ENV_KEYS = new Set<string>([
   "STAGEFLOW_CONNECTIONS_FILE",
   "STAGEFLOW_BIND",
   "STAGEFLOW_SANDBOX_PORT",
+  "STAGEFLOW_CONSOLE_PORTS",
   "STAGEFLOW_SANDBOX_DISABLED",
   "STAGEFLOW_SANDBOX_PUBLIC_ORIGIN",
   "STAGEFLOW_ARTIFACT_ALLOW_EVAL_LIBS",
@@ -121,6 +127,7 @@ export const KNOWN_STAGEFLOW_ENV_KEYS = new Set<string>([
   "STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS",
   "STAGEFLOW_AGENT_SESSION_IDLE_MINUTES",
   "STAGEFLOW_AGENT_STALL_SECONDS",
+  "STAGEFLOW_STAGE_STALL_SECONDS",
   "STAGEFLOW_AGENT_CHANNEL_LISTENERS",
   "STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS",
   "STAGEFLOW_PUBLIC_CHAT_ORIGINS",
@@ -139,6 +146,7 @@ export const KNOWN_STAGEFLOW_ENV_KEYS = new Set<string>([
   "STAGEFLOW_TELEMETRY",
   "STAGEFLOW_TELEMETRY_ENDPOINT",
   "STAGEFLOW_TELEMETRY_KEY",
+  "STAGEFLOW_OPENROUTER_MAX_TOKENS",
 ]);
 
 const KNOWN_ENV_PREFIXES = [
@@ -226,6 +234,10 @@ export type HostConfig = {
   warnings: string[];
   /** True when maxConcurrentRuns came from override, env, or file (not bare default). */
   maxConcurrentRunsExplicit: boolean;
+  /**
+   * OpenRouter session output cap (`STAGEFLOW_OPENROUTER_MAX_TOKENS`). Default 32768; `0` disables capping.
+   */
+  openRouterMaxTokens: number;
 };
 
 export type HostConfigOverrides = {
@@ -262,6 +274,20 @@ const DEFAULT_MAX_QUEUED = 32;
 export function isKnownStageflowEnvKey(key: string): boolean {
   if (KNOWN_STAGEFLOW_ENV_KEYS.has(key)) return true;
   return KNOWN_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+/** Parse `STAGEFLOW_OPENROUTER_MAX_TOKENS`. Invalid values throw `HostConfigError` (`config_invalid`). */
+export function readOpenRouterMaxTokens(env: NodeJS.ProcessEnv): number {
+  const raw = env[OPENROUTER_MAX_TOKENS_ENV];
+  try {
+    return parseOpenRouterMaxTokens(raw);
+  } catch {
+    throw new HostConfigError(
+      `Invalid value for ${OPENROUTER_MAX_TOKENS_ENV}: ${JSON.stringify(raw)}`,
+      "config_invalid",
+      OPENROUTER_MAX_TOKENS_ENV,
+    );
+  }
 }
 
 function parsePositiveInt(
@@ -493,6 +519,16 @@ export function loadHostConfig(options?: {
 
   assertUnknownEnvKeys(env, allowUnknownConfig, warnings);
 
+  if (env[STAGEFLOW_STAGE_STALL_SECONDS] !== undefined) {
+    if (parseStageStallSeconds(env[STAGEFLOW_STAGE_STALL_SECONDS]!) === undefined) {
+      throw new HostConfigError(
+        `Invalid value for ${STAGEFLOW_STAGE_STALL_SECONDS}: ${JSON.stringify(env[STAGEFLOW_STAGE_STALL_SECONDS])}`,
+        "config_invalid",
+        STAGEFLOW_STAGE_STALL_SECONDS,
+      );
+    }
+  }
+
   const file = loadFileLayers(
     configFilePath !== undefined && existsSync(configFilePath)
       ? configFilePath
@@ -568,6 +604,8 @@ export function loadHostConfig(options?: {
       allowZero: true,
     });
   }
+
+  const openRouterMaxTokens = readOpenRouterMaxTokens(env);
 
   let requireProviders: string[] = [];
   if (file.values.requireProviders !== undefined) {
@@ -901,6 +939,7 @@ export function loadHostConfig(options?: {
         : undefined,
     warnings,
     maxConcurrentRunsExplicit,
+    openRouterMaxTokens,
   };
 }
 

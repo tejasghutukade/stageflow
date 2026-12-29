@@ -361,6 +361,22 @@ describe("task inspector helpers", () => {
     expect(taskCheckoutView({ repository: "o/r" })).toEqual({ repository: "o/r" });
   });
 
+  it("formats object checkout with branch and optional base", () => {
+    expect(taskCheckoutView({ checkout: { branch: "feature/task" } })).toEqual({
+      target: "feature/task",
+      worktreeBranch: "feature/task",
+    });
+    expect(taskCheckoutView({ checkout: { branch: "feature/x", base: "main" } })).toEqual({
+      target: "feature/x (from main)",
+      worktreeBranch: "feature/x",
+      worktreeBase: "main",
+    });
+    expect(taskCheckoutView({ checkout: { base: "main" } })).toEqual({
+      target: "worktree from main",
+      worktreeBase: "main",
+    });
+  });
+
   it("shortens long run ids", () => {
     expect(shortRunId("run_abc")).toBe("run_abc");
     expect(shortRunId("20260101-123456-7f3a9c")).toBe("run_7f3a9c");

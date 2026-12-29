@@ -590,7 +590,7 @@ export function TasksRedesign({
     goal: source?.goal ?? task.goal,
     ...(source?.context ? { context: source.context } : {}),
     ...(source?.constraints ? { constraints: source.constraints } : {}),
-    ...(source?.checkout ? { checkout: source.checkout } : {}),
+    ...(source?.checkout !== undefined ? { checkout: source.checkout } : {}),
     ...(source?.repository ? { repository: source.repository } : {}),
     ...(source?.ref ? { ref: source.ref } : {}),
     ...(task.project_root ? { project_root: task.project_root } : {}),

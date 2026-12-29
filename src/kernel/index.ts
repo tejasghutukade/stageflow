@@ -256,7 +256,7 @@ export {
   type StatusRetentionWindow,
 } from "../runstore/retention.js";
 export { parsePipelineDagSnapshot, linearCompatDagSnapshot } from "../runstore/pipelineDagSnapshot.js";
-export { normalizeCatalogPath, normalizeProjectRoot } from "../runstore/normalizeCatalogPath.js";
+export { normalizeCatalogPath, normalizeProjectRoot, registrationsToRemove } from "../runstore/normalizeCatalogPath.js";
 export { newRunId } from "../runstore/runId.js";
 
 export type { EvalStorePort, EvalScope } from "../evals/storePort.js";

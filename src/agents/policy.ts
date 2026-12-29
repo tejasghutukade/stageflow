@@ -5,9 +5,9 @@ import { functionToolAsksFirst } from "../functions/toolPolicy.js";
 
 export type { ApprovalActor };
 
-type Grants = Pick<AgentDefinition, "tools" | "sub_agents">;
+type Grants = Pick<AgentDefinition, "tools" | "sub_agents"> & { memories?: AgentDefinition["memories"] };
 
-/** True when the revision grants this tool id (builtin name, `<server>.<tool>`, or `agent:<id>`). */
+/** True when the revision grants this tool id (builtin name, `<server>.<tool>`, `agent:<id>`, or a memory tool). */
 export function isToolGranted(definition: Grants, tool: string): boolean {
   if (grantedToolIds(definition).has(tool)) return true;
   const dot = tool.indexOf(".");

@@ -478,13 +478,24 @@ export class SqliteArtifactStore implements ArtifactStorePort {
     return row.c;
   }
 
+  async countIndexedArtifacts(owner: OwnerScope): Promise<number> {
+    if (!this.hasTable("artifacts")) return 0;
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS c FROM artifacts
+         WHERE owner_scope = ? AND deleted_at IS NULL AND origin = 'indexed'`,
+      )
+      .get(owner.id) as { c: number };
+    return row.c;
+  }
+
   async listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]> {
     if (!this.hasTable("artifact_versions")) return [];
     return this.db
       .prepare(
         `SELECT key, version, content_hash, relative_path, manifest_json
          FROM artifact_versions
-         WHERE owner_scope = ? AND COALESCE(storage, 'store') = 'store'`,
+         WHERE owner_scope = ? AND storage = 'store'`,
       )
       .all(owner.id) as StoredVersionRow[];
   }

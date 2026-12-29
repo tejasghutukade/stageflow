@@ -156,6 +156,28 @@ function totalCostUsd(stages: StageSnapshot[]): number | undefined {
   return costs.reduce((sum, c) => sum + c, 0);
 }
 
+/** Every token a stage's usage counts (input, output, cache read and cache write), summed over the run's stages. */
+function totalTokens(stages: StageSnapshot[]): number | undefined {
+  let reported = false;
+  let total = 0;
+  for (const stage of stages) {
+    if (stage.usage === undefined) continue;
+    reported = true;
+    for (const model of Object.values(stage.usage.models)) {
+      total +=
+        finiteCount(model.inputTokens) +
+        finiteCount(model.outputTokens) +
+        finiteCount(model.cacheReadInputTokens) +
+        finiteCount(model.cacheCreationInputTokens);
+    }
+  }
+  return reported ? total : undefined;
+}
+
+function finiteCount(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 function waitingSummaryFromPrompt(
   prompt: AskOperatorPrompt | undefined,
 ): string {
@@ -242,6 +264,7 @@ export function projectRunSummary(
   const dag = meta.pipeline_dag;
   const waiting = waitingFieldsFromStages(stages);
   const cost = totalCostUsd(stages);
+  const tokens = totalTokens(stages);
   if (
     feedback?.active_feedback_loop?.state === "waiting_for_human" &&
     waiting.waiting_stage_id !== undefined &&
@@ -274,6 +297,7 @@ export function projectRunSummary(
       ? { active_feedback_loop: feedback.active_feedback_loop }
       : {}),
     ...(cost !== undefined ? { total_cost_usd: cost } : {}),
+    ...(tokens !== undefined ? { total_tokens: tokens } : {}),
     ...(meta.cancel_reason !== undefined
       ? { cancel_reason: meta.cancel_reason }
       : {}),

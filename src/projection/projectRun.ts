@@ -56,6 +56,7 @@ export type RunProjection = {
   active_feedback_loop?: FeedbackLoopRecord;
   feedback_loops: FeedbackLoopHistory[];
   total_cost_usd?: number;
+  total_tokens?: number;
 };
 
 export function projectRun(detail: RunDetail): RunProjection {
@@ -109,6 +110,7 @@ export function projectRun(detail: RunDetail): RunProjection {
     ...(detail.total_cost_usd !== undefined
       ? { total_cost_usd: detail.total_cost_usd }
       : {}),
+    ...(detail.total_tokens !== undefined ? { total_tokens: detail.total_tokens } : {}),
     feedback_loops: detail.feedback_loops ?? [],
     stages: detail.stages.map((stage) => ({
       stage_id: stage.stage_id,

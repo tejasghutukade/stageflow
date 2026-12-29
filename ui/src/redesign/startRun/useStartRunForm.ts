@@ -90,6 +90,7 @@ export function useStartRunForm({
   > | null>(null);
   const [authGateMessage, setAuthGateMessage] = useState<string | null>(null);
   const [providerReady, setProviderReady] = useState<boolean | null>(null);
+  const [providerSetByHost, setProviderSetByHost] = useState(false);
   const [pipelineValidation, setPipelineValidation] =
     useState<PipelineValidationState>("idle");
   const [pipelineValidationDetail, setPipelineValidationDetail] = useState<
@@ -104,24 +105,31 @@ export function useStartRunForm({
     let cancelled = false;
     setCatalogLoading(true);
     void (async () => {
+      void loadProviderAuthReadiness().then(
+        (readiness) => {
+          if (cancelled) return;
+          setProviderReady(readiness.ready);
+          setProviderSetByHost(readiness.setByHost === true);
+          setAuthGateMessage(
+            readiness.ready
+              ? null
+              : (readiness.message ?? "Connect providers before starting a run."),
+          );
+        },
+        (err: unknown) => {
+          if (cancelled) return;
+          setProviderReady(false);
+          setProviderSetByHost(false);
+          setAuthGateMessage(
+            `Could not check providers: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        },
+      );
       try {
-        const [t, p, readiness] = await Promise.all([
-          fetchTasks(),
-          fetchPipelines(),
-          loadProviderAuthReadiness(),
-        ]);
+        const [t, p] = await Promise.all([fetchTasks(), fetchPipelines()]);
         if (cancelled) return;
         setTasks(t.tasks);
         setPipelines(p.pipelines);
-        setProviderReady(readiness.ready);
-        if (!readiness.ready) {
-          setAuthGateMessage(
-            readiness.message ??
-              "Connect providers before starting a run.",
-          );
-        } else {
-          setAuthGateMessage(null);
-        }
         const preferredTask = preferCatalogRow(
           t.tasks,
           initialTaskPath,
@@ -312,6 +320,7 @@ export function useStartRunForm({
     startFailure,
     authGateMessage,
     providerReady,
+    providerSetByHost,
     pipelineValidation,
     pipelineValidationDetail,
     catalogLoading,

@@ -61,6 +61,7 @@ import {
 import {
   deriveStatusFromStages,
   findUnhandledFailedStage,
+  stageStatusFromEvents,
   type RunMeta,
   type RunOrigin,
   type RunStore,
@@ -766,6 +767,7 @@ export class RunManager {
           a2a_artifacts_bytes: 0,
           artifacts_bytes: 0,
           published_artifact_count: 0,
+          indexed_artifact_count: 0,
           published_version_count: 0,
           cache_bytes: 0,
           free_bytes: 0,
@@ -1050,14 +1052,20 @@ export class RunManager {
             continue;
           }
           try {
-            await markStageInterrupted({
-              owner,
-              store: this.options.store,
-              runId,
-              stageId: stage.stage_id,
-              reason: OPERATOR_CANCEL_REASON,
-              status: "failed",
-            });
+            if (stage.status === "pending") {
+              await this.options.store.appendStageEvent(owner, runId, stage.stage_id, {
+                event: "skipped",
+              });
+            } else {
+              await markStageInterrupted({
+                owner,
+                store: this.options.store,
+                runId,
+                stageId: stage.stage_id,
+                reason: OPERATOR_CANCEL_REASON,
+                status: "failed",
+              });
+            }
             reconciled.push({
               runId,
               stageId: stage.stage_id,
@@ -1068,7 +1076,7 @@ export class RunManager {
               .child({ run_id: runId, stage_id: stage.stage_id })
               .error(
                 "reconcile.orphaned_stage",
-                `reconcileOrphanedStages: failed orphaned stage ${runId}/${stage.stage_id}: ${OPERATOR_CANCEL_REASON}`,
+                `reconcileOrphanedStages: terminalized orphaned stage ${runId}/${stage.stage_id}: ${OPERATOR_CANCEL_REASON}`,
                 { reason: OPERATOR_CANCEL_REASON },
               );
           } catch (err) {
@@ -1599,6 +1607,7 @@ export class RunManager {
     if (this.stageProcessLauncher !== undefined) {
       await this.stageProcessLauncher.cancelRun(runId);
     }
+    await this.terminalizeCancelledStages(owner, runId);
     await teardownRunBrowsers(
       this.browserSupport(),
       {
@@ -1608,29 +1617,6 @@ export class RunManager {
         },
     );
 
-    const detail = await this.options.store.readRun(owner, runId);
-    for (const stage of detail.stages) {
-      if (
-        stage.status !== "pending" &&
-        stage.status !== "running" &&
-        stage.status !== "waiting_for_input"
-      ) {
-        continue;
-      }
-      const wasWaiting = stage.status === "waiting_for_input";
-      await markStageInterrupted({
-        owner,
-        store: this.options.store,
-        runId,
-        stageId: stage.stage_id,
-        reason: OPERATOR_CANCEL_REASON,
-        status: "failed",
-      });
-      if (wasWaiting) {
-        this.hitl.clearLiveWait(runId, stage.stage_id);
-      }
-    }
-
     if (this.active.has(runId)) {
       this.removeActiveEntry(runId, false);
     }
@@ -1638,21 +1624,19 @@ export class RunManager {
     return { ok: true, runId };
   }
 
-  private async interruptLiveStages(owner: OwnerScope, runId: string): Promise<void> {
-    const halt = this.workGate.haltFor(runId);
-    if (halt !== undefined) {
-      halt.halted = true;
-      for (const abort of halt.stageAborts?.values() ?? []) abort.abort(OPERATOR_CANCEL_REASON);
-    }
-    if (this.stageProcessLauncher !== undefined) {
-      await this.stageProcessLauncher.cancelRun(runId);
-    }
+  private async terminalizeCancelledStages(owner: OwnerScope, runId: string): Promise<void> {
     const detail = await this.options.store.readRun(owner, runId);
     for (const stage of detail.stages) {
-      if (stage.status !== "running" && stage.status !== "waiting_for_input") {
+      const events = await this.options.store.listStageEvents(owner, runId, stage.stage_id);
+      const status = stageStatusFromEvents(events);
+      if (status === "pending") {
+        await this.options.store.appendStageEvent(owner, runId, stage.stage_id, { event: "skipped" });
         continue;
       }
-      const wasWaiting = stage.status === "waiting_for_input";
+      if (status !== "running" && status !== "waiting_for_input") {
+        continue;
+      }
+      const wasWaiting = status === "waiting_for_input";
       await markStageInterrupted({
         owner,
         store: this.options.store,
@@ -1671,6 +1655,18 @@ export class RunManager {
         this.hitl.clearLiveWait(runId, stage.stage_id);
       }
     }
+  }
+
+  private async interruptLiveStages(owner: OwnerScope, runId: string): Promise<void> {
+    const halt = this.workGate.haltFor(runId);
+    if (halt !== undefined) {
+      halt.halted = true;
+      for (const abort of halt.stageAborts?.values() ?? []) abort.abort(OPERATOR_CANCEL_REASON);
+    }
+    if (this.stageProcessLauncher !== undefined) {
+      await this.stageProcessLauncher.cancelRun(runId);
+    }
+    await this.terminalizeCancelledStages(owner, runId);
     if (this.active.has(runId)) {
       this.removeActiveEntry(runId, false);
     }
@@ -2197,9 +2193,16 @@ export class RunManager {
     runId: string,
     stageId: string,
     guidance?: string,
+    options?: { awaitRoot?: boolean },
   ): Promise<RetryStageResult> {
     const owner = this.callerOwner();
-    return this.recoverManualStageInternal(owner, runId, stageId, guidance, true);
+    return this.recoverManualStageInternal(
+      owner,
+      runId,
+      stageId,
+      guidance,
+      options?.awaitRoot !== false,
+    );
   }
 
   async recoverManualStageUntilStop(

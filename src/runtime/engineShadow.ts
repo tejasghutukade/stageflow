@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Effect, Fiber } from "effect";
 import type { StageLogLine } from "../agent/activity.js";
-import { STAGE_TIMEOUT_REASON_PREFIX } from "../agent/stageTimeout.js";
+import { isStageTimeoutReason } from "../agent/stageTimeout.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { STAGE_ABANDONED_REASON, type AttemptCarry, type EnginePipeline } from "../engine/decide.js";
@@ -720,7 +720,7 @@ class Session {
 
   private async pushFailure(stageId: string, attempt: number, reason: string): Promise<void> {
     const slot = this.slot(stageId, attempt);
-    if (reason.startsWith(STAGE_TIMEOUT_REASON_PREFIX) || reason === STAGE_ABANDONED_REASON) {
+    if (isStageTimeoutReason(reason) || reason === STAGE_ABANDONED_REASON) {
       this.pushOutcome(slot, { status: "failed", reason });
       return;
     }

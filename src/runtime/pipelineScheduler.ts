@@ -1530,10 +1530,22 @@ async function runPipelineDagAsOwner(
   const handlePostSuccessError = async (stageId: string, reason: string) => {
     if (states.get(stageId) === "succeeded") {
       completedEnvelopes.delete(stageId);
-      await store.appendStageEvent(owner, run.runId, stageId, {
-        event: "failed",
-        reason,
-      });
+      // File the failure on the attempt that succeeded. Readers derive the
+      // stage (and run) status from the latest attempt only.
+      const latest = await store.getLatestStageExecution(owner, run.runId, stageId);
+      const attempt = latest?.attempt ?? 1;
+      await store.appendStageEvent(
+        owner,
+        run.runId,
+        stageId,
+        { event: "failed", reason },
+        { attempt },
+      );
+      if (latest) {
+        await store.updateStageExecution(owner, run.runId, stageId, attempt, {
+          status: "failed",
+        });
+      }
     }
     await onStageFailure(stageId, reason);
   };

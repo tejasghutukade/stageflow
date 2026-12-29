@@ -13,6 +13,7 @@ import type { MemoryStorePort } from "../memory/store.js";
 import type { StagePort } from "../agent/port.js";
 import type { AgentStorePort } from "../agents/storePort.js";
 import { createPiStagePort } from "../agent/resolveStagePort.js";
+import { readOpenRouterMaxTokens } from "../config/hostConfig.js";
 import { ARTIFACT_BLOBS_CONFLICT, claimArtifactBlobStore } from "../artifacts/store.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { BlobStore } from "../blobs/blobStore.js";
@@ -206,8 +207,13 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
   const cwd = options.cwd ?? process.cwd();
   // Only Pi stages run their loop in the Host: a Claude or Cursor stage goes to the stage worker whatever the manifest
   // selects, so the Host's own port is always Pi, even under a global `agent: claude` that a pipeline overrides.
+  const openRouterMaxTokens = readOpenRouterMaxTokens(env);
   const agent =
-    options.agent ?? createPiStagePort(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {});
+    options.agent ??
+    createPiStagePort({
+      ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
+      openRouterMaxTokens,
+    });
   let uninstallBlobs: () => void;
   try {
     uninstallBlobs = claimArtifactBlobStore(options.blobs);
@@ -248,7 +254,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.agentDefinitions !== undefined ? { agentDefinitions: options.agentDefinitions } : {}),
       ...(options.functionDefinitions !== undefined ? { functionDefinitions: options.functionDefinitions } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
-      ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens } : {}),
+      ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens, controlTokensInjected: true } : {}),
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),
     });
   } catch (error) {

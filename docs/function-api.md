@@ -135,6 +135,7 @@ curl -s -X POST http://127.0.0.1:3847/api/functions/report_gate/test \
 | Field | Meaning |
 |-------|---------|
 | `input` | The whole `context` the function receives. A tool needs `{ "input": { ... } }`, a routing function `{ "envelope": ..., "children": [...] }` |
+| `args` | Tool-kind only: model arguments, wrapped like a real tool call. Do not combine with `input` |
 | `source` | Run this code instead of the saved source. Nothing is saved |
 | `mocks.files` | Files to place in the test's artifacts or workspace: `{ root, path, text }` |
 | `mocks.env` | Environment values for the names the function declares |

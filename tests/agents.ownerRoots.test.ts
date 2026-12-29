@@ -69,6 +69,27 @@ describe("OwnerRoots", () => {
     expect(await roots.owners()).toEqual([HOST, ALICE]);
   });
 
+  it("reads ownership again when a registration is removed", async () => {
+    const { roots } = await setup();
+    const shared = await dir("sf-owner-roots-unreg-");
+    await roots.register(ALICE, shared);
+    await roots.register(BOB, shared);
+    expect(await roots.ownerOf(shared)).toBeUndefined();
+    // The one registrant left owns it.
+    expect(await roots.unregister(BOB, shared)).toBe(true);
+    expect(await roots.access(ALICE, shared)).toBe("owner");
+    expect(await roots.access(BOB, shared)).toBe("none");
+    expect(await roots.owners()).toEqual([HOST, ALICE]);
+    // Removing a registration the owner does not have changes nothing.
+    expect(await roots.unregister(BOB, shared)).toBe(false);
+    expect(await roots.ownerOf(shared)).toEqual(ALICE);
+    // With no registrant left, it is the Host owner's, as any unregistered folder.
+    expect(await roots.unregister(ALICE, shared)).toBe(true);
+    expect(await roots.access(ALICE, shared)).toBe("none");
+    expect(await roots.ownerOf(shared)).toEqual(HOST);
+    expect(await roots.owners()).toEqual([HOST]);
+  });
+
   it("refuses a named default root another owner registered", async () => {
     const base = await dir("sf-owner-roots-named-");
     const { roots } = await setup((owner) => path.join(base, owner.id === BOB.id ? "alice" : owner.id));

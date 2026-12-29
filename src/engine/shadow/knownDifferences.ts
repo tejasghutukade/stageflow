@@ -14,27 +14,9 @@ export type ShadowHistories = {
   diffs: readonly Difference[];
 };
 
-const SEND_BACK_PAST_MAX = "send_back_past_max_replays";
 const REPLAYED_STAGE_RETRIED = "replayed_stage_retried";
 const PARKED_LOOP_ABANDONED = "parked_loop_abandoned";
 const REPLAY_NEW_CLONE_COHORT = "replay_new_clone_cohort";
-
-function sendBackPastMax(history: ShadowHistories): string[] {
-  const rejected = new Set<string>();
-  for (const { event } of history.nextEvents) {
-    if (event.type === "AttemptRejectedAfterSuccess") rejected.add(event.stageInstanceId);
-  }
-  if (rejected.size === 0) return [];
-  const fields: string[] = [];
-  for (const id of rejected) {
-    const final = history.diffs.find((diff) => diff.field === `stages.${id}.final`);
-    if (final?.current !== "succeeded" || final.next !== "failed") continue;
-    fields.push(`stages.${id}.final`, `stages.${id}.envelope`);
-  }
-  const status = history.diffs.find((diff) => diff.field === "status");
-  if (status?.current === "succeeded" && status.next === "failed") fields.push("status");
-  return fields;
-}
 
 function replayedStageRetried(history: ShadowHistories): string[] {
   const retried = history.nextEvents.some(({ event }) => event.type === "RetryRequested");
@@ -81,14 +63,13 @@ function replayNewCloneCohort(history: ShadowHistories): string[] {
 }
 
 const MATCHERS: Array<{ id: string; fields: (history: ShadowHistories) => string[] }> = [
-  { id: SEND_BACK_PAST_MAX, fields: sendBackPastMax },
   { id: REPLAYED_STAGE_RETRIED, fields: replayedStageRetried },
   { id: PARKED_LOOP_ABANDONED, fields: parkedLoopAbandoned },
   { id: REPLAY_NEW_CLONE_COHORT, fields: replayNewCloneCohort },
 ];
 
 /**
- * When every difference is one of the intentional #161 / #162 cases, the matcher ids.
+ * When every difference is one of the intentional #161 / #162 cases that remain, the matcher ids.
  * A difference the matchers do not name keeps the run a disagreement.
  */
 export function knownMatchers(history: ShadowHistories): string[] | undefined {
