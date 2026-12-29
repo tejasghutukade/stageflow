@@ -344,8 +344,18 @@ export interface ArtifactStorePort {
   /** When the origins with this hash were approved for the key, if they were. */
   getOriginApproval(owner: OwnerScope, storageKey: string, hash: string): Promise<{ approvedAt: string } | undefined>;
 
-  /** Artifacts that are not deleted. Zero when the store has no artifact tables yet. */
+  /**
+   * Non-deleted artifact rows. Zero when the store has no artifact tables yet. Core does not use this for
+   * published-artifact inventory; that uses `listStoredVersions` instead.
+   * @deprecated Prefer `listStoredVersions` for store-backed counts.
+   */
   countArtifacts(owner: OwnerScope): Promise<number>;
+
+  /**
+   * Non-deleted indexed stage artifacts (`origin = 'indexed'`). When omitted, Core reports zero indexed
+   * artifacts in inventory and health.
+   */
+  countIndexedArtifacts?(owner: OwnerScope): Promise<number>;
 
   /** Every version whose content lives in the artifact store (not in a run workspace). */
   listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]>;

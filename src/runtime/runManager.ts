@@ -767,6 +767,7 @@ export class RunManager {
           a2a_artifacts_bytes: 0,
           artifacts_bytes: 0,
           published_artifact_count: 0,
+          indexed_artifact_count: 0,
           published_version_count: 0,
           cache_bytes: 0,
           free_bytes: 0,

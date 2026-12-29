@@ -129,6 +129,15 @@ async function walkBackupTree(
 
 export type PublishedArtifactVersionRow = StoredVersionRow;
 
+export function publishedArtifactCountFromStoredVersions(rows: StoredVersionRow[]): number {
+  return new Set(rows.map((row) => row.key)).size;
+}
+
+async function readIndexedArtifactCount(store: ArtifactStorePort, owner: OwnerScope): Promise<number> {
+  if (store.countIndexedArtifacts === undefined) return 0;
+  return store.countIndexedArtifacts(owner);
+}
+
 export type PublishedArtifactDriftIssue =
   | { kind: "missing_content"; key: string; version: number; path: string }
   | { kind: "hash_mismatch"; key: string; version: number; path: string; expected: string; actual: string }
@@ -137,6 +146,7 @@ export type PublishedArtifactDriftIssue =
 
 export type PublishedArtifactStoreReport = {
   artifact_count: number;
+  indexed_artifact_count: number;
   version_count: number;
   bytes: number;
   missing_content: PublishedArtifactDriftIssue[];
@@ -154,6 +164,7 @@ export async function readPublishedArtifactStoreReport(
   const root = path.join(homeDir, "artifacts");
   const empty: PublishedArtifactStoreReport = {
     artifact_count: 0,
+    indexed_artifact_count: 0,
     version_count: 0,
     bytes: 0,
     missing_content: [],
@@ -161,9 +172,12 @@ export async function readPublishedArtifactStoreReport(
     orphan_directories: [],
     stale_staging: [],
   };
-  const artifact_count = await store.countArtifacts(owner);
-  const versionRows = await store.listStoredVersions(owner);
+  const [indexed_artifact_count, versionRows] = await Promise.all([
+    readIndexedArtifactCount(store, owner),
+    store.listStoredVersions(owner),
+  ]);
 
+  const artifact_count = publishedArtifactCountFromStoredVersions(versionRows);
   const version_count = versionRows.length;
   const keyedVersions = new Map<string, Set<number>>();
   const hashToKey = new Map<string, string>();
@@ -228,7 +242,7 @@ export async function readPublishedArtifactStoreReport(
   }
 
   await scanOrphansAndStaging(root, versionsByHash, empty, now);
-  return { ...empty, artifact_count, version_count, bytes };
+  return { ...empty, artifact_count, indexed_artifact_count, version_count, bytes };
 }
 
 async function scanOrphansAndStaging(
@@ -328,6 +342,7 @@ export function enrichDiskBreakdownWithPublishedArtifactCounts(
   return {
     ...breakdown,
     published_artifact_count: report.artifact_count,
+    indexed_artifact_count: report.indexed_artifact_count,
     published_version_count: report.version_count,
     artifacts_bytes: Math.max(breakdown.artifacts_bytes, report.bytes),
   };
