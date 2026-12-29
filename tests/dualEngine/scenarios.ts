@@ -383,7 +383,7 @@ export function feedbackLoopScenarios(pipeline: EnginePipeline): Scenario[] {
 export function scenariosFor(fixture: string, pipeline: EnginePipeline): Scenario[] {
   const { nodes } = pipeline.dag;
   const base = basePayloads(pipeline);
-  /** Every success from a loop source carries `feedback_loop`; the current engine fails the stage without it. */
+  /** Every success from a loop source carries `feedback_loop`; the emit tool rejects one without it on both engines. */
   const loopSources = new Set(nodes.filter((n) => n.feedback_loop !== undefined).map((n) => n.id));
   const successFor = (id: string, payload: Record<string, unknown>): ScriptedAttempt => ({
     status: "succeeded",
