@@ -1,3 +1,4 @@
+import { RETRY_STAGE_TITLE, START_FRESH_CONFIRM, START_FRESH_TITLE } from "../../runActionCopy";
 import { useEffect, useRef, useState } from "react";
 import { fetchRun, type RunDetail, type RunSummary } from "../../api";
 import { runLocatorSubtitle, runTaskLabel } from "../../catalog/displayCatalogPath";
@@ -24,13 +25,6 @@ import {
 } from "react-icons/lu";
 
 const detailCache = new Map<string, RunDetail>();
-
-const START_FRESH_CONFIRM =
-  "Start a new run from the current pipeline file with the same task and run skills? The failed run stays in history.";
-const START_FRESH_TITLE =
-  "Start a new run from the current pipeline file with the same task and run skills (inline pipelines reuse the stored body)";
-const RETRY_STAGE_TITLE =
-  "Retry this stage on the same run using the run's pinned pipeline revision";
 
 export type FailedFocusPaneProps = {
   run: RunSummary | null;

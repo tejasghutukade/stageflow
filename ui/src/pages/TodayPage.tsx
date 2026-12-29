@@ -1,3 +1,4 @@
+import { START_FRESH_TITLE } from "../runActionCopy";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   fetchRunArtifact,
@@ -366,7 +367,7 @@ export function TodayPage({
                     <button
                       className="btn btn--sm"
                       disabled={rerunningId === run.run_id}
-                      title="Start a new run from the current pipeline file with the same task and run skills (inline pipelines reuse the stored body)"
+                      title={START_FRESH_TITLE}
                       onClick={e => { e.stopPropagation(); void onRerun(run.run_id); }}
                     >
                       {rerunningId === run.run_id ? "Starting fresh…" : "Start fresh"}
