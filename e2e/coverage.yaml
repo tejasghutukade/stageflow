@@ -1,0 +1,35 @@
+# What checks each feature: a list of scenario ids, `agent`, or `none`.
+# tests/e2e.scenarios.test.ts keeps the ids real. Add a line when a feature ships.
+image-boot-and-token-modes: [boot]
+catalog-validation: [catalog-validation]
+host-api-auth-backup-cli: [host-api]
+pipeline-runs-and-handoff: [canary, fan-out-fan-in]
+route-conditions: [route-conditions]
+routing-functions: [route-function]
+clone-chain: [clone-chain]
+feedback-loops: [feedback-loop]
+verify-checks: [verify-checks]
+retry-and-recovery: [retry-and-recovery]
+operator-gates: [operator-gate]
+memories: [memory-across-runs, memory-cards, agent-memory]
+artifacts: [artifacts]
+tool-functions: [function-tool]
+verification-functions: [function-verify]
+stage-mcp: [stage-mcp, stage-mcp-dead-server]
+triggers: [trigger-manual, trigger-webhook, trigger-schedule]
+evals: [eval-run, eval-budget]
+project-agents: [agent-memory, agent-approval]
+a2a: [a2a]
+restart-recovery: [restart-while-waiting]
+cancel: [cancel-running]
+console-pages: agent
+pipeline-editor: agent
+workshop-and-guide: agent
+new-pipeline-authoring-over-mcp: agent
+browser-stages: agent
+stage-sandbox: agent
+public-web-chat: agent
+channels-and-email: none
+connections: none
+consumer-identity: none
+github-and-repository-bound-runs: none

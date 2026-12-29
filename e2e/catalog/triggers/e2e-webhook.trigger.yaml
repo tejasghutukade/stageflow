@@ -1,0 +1,11 @@
+id: e2e-webhook
+pipeline: e2e-ack
+task: e2e-ack-task
+kind: event
+enabled: true
+event:
+  source: webhook
+  config:
+    secretRef: E2E_WEBHOOK_SECRET
+    header: x-hub-signature-256
+    scheme: hex
