@@ -402,13 +402,15 @@ export type TaskListing = {
   project_root?: string;
 };
 
+export type TaskCheckoutDescriptor = string | { branch?: string; base?: string };
+
 export type TaskDetailFile = {
   path: string;
   id: string;
   goal: string;
   context?: string;
   constraints?: string;
-  checkout?: string;
+  checkout?: TaskCheckoutDescriptor;
   repository?: string;
   ref?: string;
   run_branch_template?: string;

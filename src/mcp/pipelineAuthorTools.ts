@@ -50,6 +50,8 @@ const STANDALONE_TASK_BODY_KEYS = [
   "checkout",
   "repository",
   "ref",
+  "run_branch_template",
+  "git_identity",
   "input",
 ] as const;
 

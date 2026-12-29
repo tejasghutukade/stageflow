@@ -12,14 +12,19 @@ import {
   resolveCatalogRoots,
   type ResolveCatalogRootsOptions,
 } from "./resolveCatalogRoots.js";
+import { parseTaskCheckoutBody, parseTaskGitIdentityBody } from "./createTask.js";
+import type { CheckoutDescriptor, TaskGitIdentity } from "../types/task.js";
 
-const OPTIONAL_KEYS = ["context", "constraints", "checkout", "repository", "ref"] as const;
+const OPTIONAL_STRING_KEYS = ["context", "constraints", "repository", "ref"] as const;
 
-type OptionalKey = (typeof OPTIONAL_KEYS)[number];
+type OptionalStringKey = (typeof OPTIONAL_STRING_KEYS)[number];
 
 export type UpdateTaskInput = {
   goal: string;
-  optional: Partial<Record<OptionalKey, string | null>>;
+  optional: Partial<Record<OptionalStringKey, string | null>>;
+  checkout?: CheckoutDescriptor | null;
+  run_branch_template?: string | null;
+  git_identity?: TaskGitIdentity | null;
   input?: Record<string, unknown> | null;
 };
 
@@ -51,7 +56,7 @@ export function parseUpdateTaskBody(body: unknown): UpdateTaskInput | UpdateTask
     return { ok: false, status: 400, error: "goal is required" };
   }
   const optional: UpdateTaskInput["optional"] = {};
-  for (const key of OPTIONAL_KEYS) {
+  for (const key of OPTIONAL_STRING_KEYS) {
     if (!Object.hasOwn(body, key)) continue;
     const value = body[key];
     if (value === null || value === "") {
@@ -64,6 +69,40 @@ export function parseUpdateTaskBody(body: unknown): UpdateTaskInput | UpdateTask
     optional[key] = value;
   }
   const result: UpdateTaskInput = { goal: body.goal, optional };
+  if (Object.hasOwn(body, "checkout")) {
+    const checkout = body.checkout;
+    if (checkout === null || checkout === "") {
+      result.checkout = null;
+    } else {
+      const parsed = parseTaskCheckoutBody(checkout);
+      if (!parsed.ok) {
+        return { ok: false, status: 400, error: parsed.error };
+      }
+      result.checkout = parsed.value;
+    }
+  }
+  if (Object.hasOwn(body, "run_branch_template")) {
+    const template = body.run_branch_template;
+    if (template === null || template === "") {
+      result.run_branch_template = null;
+    } else if (typeof template !== "string") {
+      return { ok: false, status: 400, error: "run_branch_template must be a string" };
+    } else {
+      result.run_branch_template = template;
+    }
+  }
+  if (Object.hasOwn(body, "git_identity")) {
+    const identity = body.git_identity;
+    if (identity === null) {
+      result.git_identity = null;
+    } else {
+      const parsed = parseTaskGitIdentityBody(identity);
+      if (!parsed.ok) {
+        return { ok: false, status: 400, error: parsed.error };
+      }
+      result.git_identity = parsed.value;
+    }
+  }
   if (Object.hasOwn(body, "input")) {
     const taskInput = body.input;
     if (taskInput === null) result.input = null;
@@ -125,11 +164,26 @@ export async function updateTask(
     return { ok: false, status: 500, error: "Task YAML must be an object" };
   }
   doc.set("goal", options.input.goal);
-  for (const key of OPTIONAL_KEYS) {
+  for (const key of OPTIONAL_STRING_KEYS) {
     if (!Object.hasOwn(options.input.optional, key)) continue;
     const value = options.input.optional[key];
     if (value === null || value === "") doc.delete(key);
     else doc.set(key, value);
+  }
+  if (Object.hasOwn(options.input, "checkout")) {
+    const checkout = options.input.checkout;
+    if (checkout === null) doc.delete("checkout");
+    else if (checkout !== undefined) doc.set("checkout", checkout);
+  }
+  if (Object.hasOwn(options.input, "run_branch_template")) {
+    const template = options.input.run_branch_template;
+    if (template === null || template === "") doc.delete("run_branch_template");
+    else if (template !== undefined) doc.set("run_branch_template", template);
+  }
+  if (Object.hasOwn(options.input, "git_identity")) {
+    const identity = options.input.git_identity;
+    if (identity === null) doc.delete("git_identity");
+    else if (identity !== undefined) doc.set("git_identity", identity);
   }
   if (Object.hasOwn(options.input, "input")) {
     const taskInput = options.input.input;
