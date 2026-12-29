@@ -17,6 +17,7 @@ import { readOpenRouterMaxTokens } from "../config/hostConfig.js";
 import { ARTIFACT_BLOBS_CONFLICT, claimArtifactBlobStore } from "../artifacts/store.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { BlobStore } from "../blobs/blobStore.js";
+import type { EmailTriggerStorePort } from "../email/triggerStorePort.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
 import type { RunEventStore } from "../engine/eventStore.js";
 import type { InboundEventStore } from "../inbound/inboundEventStore.js";
@@ -50,6 +51,11 @@ export type HostStores = {
   timers?: TimerStore;
   /** Webhook and agent delivery dedupe. Default: SQLite, or memory with an injected run store. */
   inboundEvents?: InboundEventStore;
+  /**
+   * Email trigger rules, evaluation receipts and dispatches of the Host's project. Default: SQLite under
+   * `$STAGEFLOW_HOME/email-triggers`, or memory with an injected run store.
+   */
+  emailTriggers?: EmailTriggerStorePort;
   /**
    * Artifact rows: every publish, list, read, refresh and delete, and the index stages write. Content goes to `blobs`.
    * Default: SQLite, or memory with an injected run store that has none (logged once at start; artifacts do not
@@ -240,6 +246,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(stores.revisions !== undefined ? { revisions: stores.revisions } : {}),
       ...(stores.timers !== undefined ? { timerStore: stores.timers } : {}),
       ...(stores.inboundEvents !== undefined ? { inboundEvents: stores.inboundEvents } : {}),
+      ...(stores.emailTriggers !== undefined ? { emailTriggerStore: stores.emailTriggers } : {}),
       ...(stores.artifacts !== undefined ? { artifactStore: stores.artifacts } : {}),
       ...(stores.agents !== undefined ? { agentStore: stores.agents } : {}),
       ...(stores.authorSessions !== undefined ? { authorSessions: stores.authorSessions } : {}),

@@ -145,6 +145,7 @@ export type UiServerOptions = {
   revisions?: StageflowHostOptions["revisions"];
   timerStore?: StageflowHostOptions["timerStore"];
   inboundEvents?: StageflowHostOptions["inboundEvents"];
+  emailTriggerStore?: StageflowHostOptions["emailTriggerStore"];
   artifactStore?: StageflowHostOptions["artifactStore"];
   agentStore?: StageflowHostOptions["agentStore"];
   agentRoots?: StageflowHostOptions["agentRoots"];

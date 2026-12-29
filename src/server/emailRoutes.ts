@@ -48,24 +48,24 @@ export async function handleEmailRoutes(
         json(res, 200, await emailCall(async () => triggers.replay(await body(req), pathname.endsWith("execute")))); return;
       }
       const triggerMatch = pathname.match(/^\/api\/email\/triggers\/([^/]+)$/);
-      if (pathname === "/api/email/triggers" && method === "GET") { json(res, 200, { triggers: triggers.list() }); return; }
+      if (pathname === "/api/email/triggers" && method === "GET") { json(res, 200, { triggers: await triggers.list() }); return; }
       if (pathname === "/api/email/triggers" && method === "POST") { json(res, 201, await emailCall(async () => triggers.create(await body(req)))); return; }
-      if (pathname === "/api/email/dispatches" && method === "GET") { json(res, 200, { dispatches: triggers.history() }); return; }
-      if (pathname === "/api/email/dispatches/health" && method === "GET") { json(res, 200, triggers.health()); return; }
+      if (pathname === "/api/email/dispatches" && method === "GET") { json(res, 200, { dispatches: await triggers.history() }); return; }
+      if (pathname === "/api/email/dispatches/health" && method === "GET") { json(res, 200, await triggers.health()); return; }
       const dispatchMatch = pathname.match(/^\/api\/email\/dispatches\/([^/]+)\/(resume|cancel)$/);
       if (dispatchMatch && method === "POST") {
         const input = await body(req);
         if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length) throw new EmailError("EMAIL_INVALID_INPUT");
         const key = decodePathSegment(dispatchMatch[1]);
-        if (dispatchMatch[2] === "resume") json(res, 200, triggers.resume(key));
-        else { triggers.cancel(key); json(res, 200, { cancelled: true }); }
+        if (dispatchMatch[2] === "resume") json(res, 200, await triggers.resume(key));
+        else { await triggers.cancel(key); json(res, 200, { cancelled: true }); }
         return;
       }
       if (triggerMatch) {
         const id = decodePathSegment(triggerMatch[1]);
-        if (method === "GET") { json(res, 200, triggers.get(id)); return; }
+        if (method === "GET") { json(res, 200, await triggers.get(id)); return; }
         if (method === "PATCH") { json(res, 200, await emailCall(async () => triggers.update(id, await body(req)))); return; }
-        if (method === "DELETE") { triggers.remove(id); json(res, 200, { removed: true }); return; }
+        if (method === "DELETE") { await triggers.remove(id); json(res, 200, { removed: true }); return; }
       }
     }
     if (["/api/email/events", "/api/email/watchers"].includes(pathname) && method === "GET") {

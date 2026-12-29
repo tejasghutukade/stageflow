@@ -23,6 +23,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |
 | `RunQueue` | `LocalRunQueue` | `QueueEntry`, `ClaimedEntry`, `ReleaseOutcome` |
 | `SecretSource` | none | `SecretNamespace`, `SecretSourceError` |
+| `EmailTriggerStorePort` | `MemoryEmailTriggerStore` | `EmailTriggerRule`, `EmailDispatch`, `StoredEmailDispatch`, `EmailEvaluation`, `EmailReceivedEvent` |
 | `ModelAccess` | none | `OpenModelRuntimeInput` (with optional `attribution`), `ModelAttribution`, `ModelPurpose`, `ModelAccessError` |
 | `ToolExecutor` | `createRefusingToolExecutor` (refuses every call) | `ToolWorkspace`, `ToolExecInput`, `ToolProcess`, `toolExecTimeoutError` |
 | `WorkspaceSnapshots` | `MemoryWorkspaceSnapshots` | `WorkspaceSnapshotError` |
@@ -180,6 +181,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineAgentStoreConformance` | `AgentStorePort` |
 | `defineArtifactStoreConformance` | `ArtifactStoreHarness`: the store plus `seed`, which puts rows in exactly as given, and `markEvalSession`, which tells the store a session is an eval session. Either may return a promise; the suite awaits it (since 0.73.39) |
 | `defineBlobStoreConformance` | `BlobStore` (optional third argument: the namespace to test, default `artifacts`) |
+| `defineEmailTriggerStoreConformance` | `EmailTriggerStorePort`: rules, an evaluation recorded once with its dispatches, handled keys and owner isolation (since 0.73.63) |
 | `defineEvalStoreConformance` | `EvalStoreFixture`: the store plus an optional `dispose`. Covers run numbering, progress and finish, results with grades, reviews and tags, grader versions, labels and calibrations, failure suggestions, the delete cascade, owner isolation and the owner listing Host maintenance uses |
 | `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
