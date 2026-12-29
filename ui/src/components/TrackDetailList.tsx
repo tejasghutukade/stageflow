@@ -1,3 +1,4 @@
+import { RETRY_STAGE_TITLE } from "../runActionCopy";
 import type { StageGateKind, StageReadiness, StageSnapshot } from "../api";
 import { canAbandon, canRetry, isStageActionBusy } from "../stageAction";
 import { StatusLabel } from "../StatusLabel";
@@ -260,6 +261,7 @@ export function TrackDetailList({
                   { retryingStageIds: retrying, abandoningStageId },
                   row.stageId,
                 )}
+                title={RETRY_STAGE_TITLE}
                 onClick={(e) => {
                   e.stopPropagation();
                   onRetryStage(row.stageId);

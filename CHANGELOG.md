@@ -8,7 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- Runs pin a complete snapshot: inline and single-stage runs record a catalog revision, skills are stored with their contents, and retry or resume reuses the resolved model and MCP setup. Editing or deleting a function or skill after a run starts does not change that run. A revoked MCP server or a rotated credential is respected, and a retry refuses a server whose command or url changed. Secrets and credentials are still never stored; MCP header values are no longer written to the run manifest. ([#347](https://github.com/tejasghutukade/stageflow/issues/347))
+- Runs pin a complete snapshot: inline and single-stage runs record a catalog revision, skills are stored with their contents, and retry or resume reuses the resolved model and MCP setup. Editing or deleting a function or skill after a run starts does not change that run. A revoked MCP server or a rotated credential is respected, and a retry fails with `mcp_setup_changed` when a server's command, url or `args` changed. Secrets and credentials are still never stored; MCP header values are no longer written to the run manifest. ([#347](https://github.com/tejasghutukade/stageflow/issues/347))
+
+### Fixed
+- **Start fresh / `from_run`** copies run-supplied skills from the source run workspace into the new run and returns `run_skills_unavailable` when they are missing or no longer match what was sent. A stage that uses a run-supplied skill no longer cuts its run manifest entry down to `SKILL.md`. Console tooltips and MCP/docs clarify that stage **retry** keeps the run's pinned revision while **Start fresh** uses the current pipeline file (stored inline body when applicable). ([#346](https://github.com/tejasghutukade/stageflow/issues/346))
 
 ## [0.73.64] - 2026-12-29
 
