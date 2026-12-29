@@ -1449,6 +1449,9 @@ async function prepareStageSessionWiring(
         ? { binding: { authPath: roots.authPath } }
         : {}),
       modelRef: input.stage.model ?? "",
+      ...(input.frozenThinkingLevel !== undefined
+        ? { defaultThinkingLevel: input.frozenThinkingLevel as Parameters<typeof openSessionStep>[0]["defaultThinkingLevel"] }
+        : {}),
       cwd: roots.cwd,
       agentDir: roots.agentDir,
       sessionManager,

@@ -425,6 +425,7 @@ Network errors from `/mcp` and `/api/*` include a stable snake_case `code` along
 | `provider_not_configured` | Boot/provider credential failure |
 | `a2a_configuration_error` | A2A registry/config failed |
 | `untrusted_config_origin` | Workspace config refused |
+| `mcp_setup_changed` | Stage failure on retry: an MCP server's command, url or `args` differ from when the run started. See [catalog revisions](catalog-revisions.md) |
 | `command_not_on_path` | Doctor / MCP command missing |
 | `not_ready` | `/readyz` failing check |
 | `busy_capacity` / `busy_checkout` / `aborted` | Unchanged admission codes |

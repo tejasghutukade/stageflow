@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Effect } from "effect";
-import { compilePipelineRevision } from "../catalog/revision.js";
+import { compileInlinePipelineRevision, compilePipelineRevision } from "../catalog/revision.js";
+import type { InlinePipelineDefinition } from "../types/pipeline.js";
 import { LATEST_CHANNEL } from "../catalog/revisionStore.js";
 import { catalogPath, CatalogSourceError, type CatalogPath } from "../config/catalogSource.js";
 import { createFileCatalogSource } from "../config/fileCatalogSource.js";
@@ -105,6 +106,26 @@ export async function resolvePipelineRevision(input: {
   };
 }
 
+async function storeCompiled(
+  input: { store: RunStore; owner: OwnerScope },
+  compile: () => ReturnType<typeof compilePipelineRevision>,
+): Promise<PinnedRevision> {
+  const asError = (cause: unknown): Error => (cause instanceof Error ? cause : new Error(String(cause)));
+  const outcome = await runEffect(Effect.tryPromise({ try: compile, catch: asError }));
+  if (!outcome.ok) {
+    const detail = outcome.issues.map((issue) => issue.message).join("; ");
+    throw new Error(`Could not compile the pipeline into a catalog revision: ${detail}`);
+  }
+  const { revision, sources } = outcome.value;
+  await runEffect(
+    Effect.tryPromise({
+      try: () => input.store.revisions.putPipelineRevision(input.owner, revision, sources),
+      catch: asError,
+    }),
+  );
+  return { hash: revision.hash, dag: revision.compiled.dag };
+}
+
 /**
  * Compile the pipeline file into a revision, store it and return what a new run records.
  * Returns undefined when the pipeline file is outside the project root: such a run
@@ -118,22 +139,25 @@ export async function pinPipelineRevision(input: {
 }): Promise<PinnedRevision | undefined> {
   const entry = pipelineCatalogEntry(input.projectRoot, input.pipelineFile);
   if (entry === undefined) return undefined;
-  const outcome = await runEffect(
-    Effect.tryPromise({
-      try: () => compilePipelineRevision(createFileCatalogSource(input.projectRoot), entry),
-      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-    }),
+  return storeCompiled(input, () =>
+    compilePipelineRevision(createFileCatalogSource(input.projectRoot), entry),
   );
-  if (!outcome.ok) {
-    const detail = outcome.issues.map((issue) => issue.message).join("; ");
-    throw new Error(`Could not compile the pipeline into a catalog revision: ${detail}`);
+}
+
+/** Pin what a new run was started with: a pipeline body as given, else its file. */
+export async function pinRunRevision(input: {
+  store: RunStore;
+  owner: OwnerScope;
+  projectRoot: string;
+  pipeline: string | InlinePipelineDefinition;
+  pipelineFile?: string;
+}): Promise<PinnedRevision | undefined> {
+  const { pipeline, pipelineFile } = input;
+  if (typeof pipeline !== "string") {
+    return storeCompiled(input, () =>
+      compileInlinePipelineRevision(createFileCatalogSource(input.projectRoot), pipeline),
+    );
   }
-  const { revision, sources } = outcome.value;
-  await runEffect(
-    Effect.tryPromise({
-      try: () => input.store.revisions.putPipelineRevision(input.owner, revision, sources),
-      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-    }),
-  );
-  return { hash: revision.hash, dag: revision.compiled.dag };
+  if (pipelineFile === undefined) return undefined;
+  return pinPipelineRevision({ ...input, pipelineFile });
 }

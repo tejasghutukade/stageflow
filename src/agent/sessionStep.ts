@@ -95,7 +95,7 @@ export type SessionStepInput = {
   onModelRuntime?: (runtime: ModelRuntime) => Promise<void> | void;
   /** Called after the session exists and before extensions bind. */
   onSessionCreated?: (session: AgentSession) => void;
-  onResolvedModel?: (resolved: { model: string; thinkingLevel?: string }) => Promise<void> | void;
+  onResolvedModel?: (resolved: { model: string; ref?: string; thinkingLevel?: string }) => Promise<void> | void;
   /** Thinking level when the model ref names none. */
   defaultThinkingLevel?: Parameters<AgentSession["setThinkingLevel"]>[0];
   /**
@@ -349,7 +349,8 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       if (thinkingLevel) live.setThinkingLevel(thinkingLevel);
       return {
         model: resolved.model.id,
-        ...(resolved.thinkingLevel !== undefined ? { thinkingLevel: resolved.thinkingLevel } : {}),
+        ref: `${resolved.model.provider}/${resolved.model.id}`,
+        ...(thinkingLevel ? { thinkingLevel } : {}),
       };
     };
     const resolved = resolveModel(input.modelRef);

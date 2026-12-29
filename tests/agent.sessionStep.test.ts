@@ -291,6 +291,25 @@ describe("runSessionStep", () => {
     expect(out.messages.at(-1)).toMatchObject({ role: "assistant", model: OTHER_MODEL });
   });
 
+  it("reports the provider with the resolved model, so a retry asks for the same one", async () => {
+    const { faux, base } = await scripted();
+    faux.setResponses([fauxAssistantMessage("ok")]);
+    const seen: { model: string; ref?: string }[] = [];
+    const out = await runSessionStep({
+      ...base({ modelRef: `${PROVIDER}/${OTHER_MODEL}`, onResolvedModel: (info) => void seen.push(info) }),
+      run: { prompt: "hi" },
+    });
+    if (!out.ok) throw new Error(out.failure.message);
+    expect(seen).toMatchObject([{ model: OTHER_MODEL, ref: `${PROVIDER}/${OTHER_MODEL}` }]);
+  });
+
+  it("fails clearly, naming the model, when a recorded model is no longer available", async () => {
+    const { base } = await scripted();
+    const out = await openSessionStep(base({ modelRef: "gone-provider/gone-model" }));
+    expect(out).toMatchObject({ ok: false, failure: { kind: "model_not_found" } });
+    if (!out.ok) expect(out.failure.message).toContain("gone-model");
+  });
+
   it("selectModel switches the session to another model of the same runtime", async () => {
     const { faux, base } = await scripted();
     faux.setResponses([fauxAssistantMessage("from the other model")]);
@@ -300,7 +319,7 @@ describe("runSessionStep", () => {
     try {
       await expect(step.selectModel("no-such-provider/x")).rejects.toThrow();
       expect(step.session.model?.id).toBe(MODEL);
-      await expect(step.selectModel(`${PROVIDER}/${OTHER_MODEL}`)).resolves.toEqual({ model: OTHER_MODEL });
+      await expect(step.selectModel(`${PROVIDER}/${OTHER_MODEL}`)).resolves.toEqual({ model: OTHER_MODEL, ref: `${PROVIDER}/${OTHER_MODEL}` });
       await step.run({ prompt: "hi" });
       const last = step.session.messages.at(-1) as { role?: string; model?: string };
       expect(last).toMatchObject({ role: "assistant", model: OTHER_MODEL });

@@ -50,9 +50,15 @@ import {
   type SkillOrigin,
 } from "../config/listSkills.js";
 import { loadHostConfig } from "../config/hostConfig.js";
-import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { runSkillsDir } from "./runSkills.js";
+import {
+  loadSkillSnapshot,
+  materializeSkillSnapshot,
+  packSkill,
+  saveSkillSnapshot,
+} from "./skillSnapshot.js";
+import { readPinnedRevision } from "./runRevision.js";
 import {
   freezeHostLoginServers,
   hostLoginAttemptKey,
@@ -62,6 +68,7 @@ import {
   MCP_CATALOG_FILENAME,
   STAGEFLOW_STAGE_ARTIFACTS_DIR_ENV,
   StageMcpError,
+  type McpSetup,
   mcpCatalogExists,
   mcpCatalogPath,
   partitionHostLogin,
@@ -84,12 +91,13 @@ import { createAttemptQaTrailReader } from "../hitl/qaTrail.js";
 import type { RunPipelineDagSnapshot, RunStore } from "../runstore/port.js";
 import {
   collectMcpEnvNamedSecrets,
+  parseRunManifest,
   patchRunManifest,
   redactMcpServers,
-  sha256Digest,
   withSkillEntry,
   withStageMcpServers,
   withStageResolvedModel,
+  type RunManifestSkill,
 } from "../runstore/runManifest.js";
 import {
   getNamedSecrets,
@@ -187,79 +195,143 @@ function resolveTrustWorkspaceConfig(explicit?: string[]): string[] {
   }
 }
 
-async function resolveStageSkillForRun(
-  stage: Pick<StageConfig, "skill">,
-  catalog: OperatorCatalog | undefined,
-  options: {
-    bindingKind: DerivedBindingKind;
-    checkoutRoot?: string;
-    factoryCwd?: string;
-    trustWorkspaceConfig: string[];
-    workspaceDir: string;
-  },
-): Promise<
-  | {
-      ok: true;
-      skillFilePath?: string;
-      skillOrigin?: SkillOrigin;
-    }
-  | { ok: false; reason: string }
-> {
-  const name = stage.skill;
-  if (name === undefined) return { ok: true };
-  if (catalog?.agentDir === undefined) {
-    return { ok: false, reason: `Skill "${name}" is not installed` };
-  }
-  const resolved = await resolveSkillByName(name, {
-    cwd: catalog.cwd ?? process.cwd(),
-    agentDir: catalog.agentDir,
-    runSkillsDir: runSkillsDir(options.workspaceDir),
-    ...(options.checkoutRoot !== undefined
-      ? { checkoutRoot: options.checkoutRoot }
-      : {}),
+type SkillResolveOptions = {
+  bindingKind: DerivedBindingKind;
+  checkoutRoot?: string;
+  factoryCwd?: string;
+  trustWorkspaceConfig: string[];
+  workspaceDir: string;
+};
+
+function checkoutSkillRefusal(origin: SkillOrigin, options: SkillResolveOptions): string | undefined {
+  if (origin !== "checkout") return undefined;
+  const decision = decideWorkspaceConfigTrust({
+    bindingKind: bindingKindForOrigin(options.bindingKind),
+    projectRoot: options.factoryCwd ?? options.checkoutRoot ?? "",
+    trustWorkspaceConfig: options.trustWorkspaceConfig,
+    source: "workspace",
   });
-  if (!resolved) {
-    return { ok: false, reason: `Skill "${name}" is not installed` };
-  }
-  if (resolved.origin === "checkout") {
-    const decision = decideWorkspaceConfigTrust({
-      bindingKind: bindingKindForOrigin(options.bindingKind),
-      projectRoot: options.factoryCwd ?? options.checkoutRoot ?? "",
-      trustWorkspaceConfig: options.trustWorkspaceConfig,
-      source: "workspace",
-    });
-    if (!decision.allow) {
-      return {
-        ok: false,
-        reason: decision.code ?? "untrusted_config_origin",
-      };
-    }
-  }
-  return {
-    ok: true,
-    skillFilePath: resolved.filePath,
-    skillOrigin: resolved.origin,
-  };
+  return decision.allow ? undefined : decision.code ?? "untrusted_config_origin";
 }
 
-/** Browser stages get the `browser` skill (run > checkout > host > built-in). A missing skill is not an error. */
-async function resolveBrowserSkillFile(
-  stage: Pick<StageConfig, "skill" | "browser">,
+/** The skill as installed now (run > checkout > host > built-in). */
+async function findInstalledSkill(
+  name: string,
   catalog: OperatorCatalog | undefined,
-  options: Parameters<typeof resolveStageSkillForRun>[2],
-): Promise<string | undefined> {
-  if (stage.browser === undefined || stage.skill === BROWSER_SKILL_NAME) {
-    return undefined;
+  options: SkillResolveOptions,
+): Promise<{ filePath: string; origin: SkillOrigin } | undefined> {
+  const resolved = catalog?.agentDir === undefined
+    ? undefined
+    : await resolveSkillByName(name, {
+        cwd: catalog.cwd ?? process.cwd(),
+        agentDir: catalog.agentDir,
+        runSkillsDir: runSkillsDir(options.workspaceDir),
+        ...(options.checkoutRoot !== undefined ? { checkoutRoot: options.checkoutRoot } : {}),
+      });
+  if (resolved) return { filePath: resolved.filePath, origin: resolved.origin };
+  if (name !== BROWSER_SKILL_NAME) return undefined;
+  const builtin = resolveBuiltinSkillFile(BROWSER_SKILL_NAME);
+  return builtin !== undefined ? { filePath: builtin, origin: "builtin" } : undefined;
+}
+
+function isFrozenEntry(skill: RunManifestSkill): boolean {
+  return skill.snapshot !== undefined || skill.unfrozen !== undefined;
+}
+
+/**
+ * Snapshot every skill the run's stages name, at the first stage that opens, so a later
+ * stage reads what was installed then. Returns the names this call recorded.
+ */
+async function freezeRunSkills(input: {
+  store: RunStore;
+  owner: OwnerScope;
+  runId: string;
+  stage: Pick<StageConfig, "skill" | "browser">;
+  catalog: OperatorCatalog | undefined;
+  options: SkillResolveOptions;
+}): Promise<Set<string>> {
+  const recorded = new Set<string>();
+  const meta = await input.store.readRunMeta(input.owner, input.runId);
+  const manifest = parseRunManifest(meta.run_manifest);
+  if (manifest === null) return recorded;
+  const pinned = await readPinnedRevision(input.store, meta);
+  const names = new Set<string>();
+  for (const stage of [input.stage, ...(pinned?.revision.compiled.loaded.stages ?? [])]) {
+    if (stage.skill !== undefined) names.add(stage.skill);
+    if (stage.browser !== undefined) names.add(BROWSER_SKILL_NAME);
   }
-  const resolved = await resolveStageSkillForRun(
-    { skill: BROWSER_SKILL_NAME },
-    catalog,
-    options,
-  );
-  if (resolved.ok && resolved.skillFilePath !== undefined) {
-    return resolved.skillFilePath;
+  for (const name of names) {
+    const prior = manifest.skills.find((skill) => skill.name === name);
+    // Entries without a snapshot that are not from the start request predate frozen skills.
+    if (prior !== undefined && (isFrozenEntry(prior) || prior.origin !== "run")) continue;
+    const found = await findInstalledSkill(name, input.catalog, input.options);
+    if (found === undefined || checkoutSkillRefusal(found.origin, input.options) !== undefined) continue;
+    const packed = await packSkill(found.filePath, getNamedSecrets());
+    if (prior !== undefined && prior.digest !== packed.fullDigest) continue;
+    const frozen: Partial<RunManifestSkill> = {
+      ...(packed.pack !== undefined
+        ? { snapshot: await saveSkillSnapshot(input.options.workspaceDir, packed.pack) }
+        : { unfrozen: packed.unfrozen! }),
+      ...(packed.omitted.length > 0 ? { omitted: packed.omitted } : {}),
+    };
+    await patchRunManifest(input.store, input.owner, input.runId, (current) => {
+      const existing = current.skills.find((skill) => skill.name === name);
+      if (existing !== undefined && isFrozenEntry(existing)) return current;
+      recorded.add(name);
+      return withSkillEntry(current, {
+        ...(existing ?? { name, origin: found.origin, digest: packed.digest, files: packed.files }),
+        ...frozen,
+      });
+    });
   }
-  return resolveBuiltinSkillFile(BROWSER_SKILL_NAME);
+  return recorded;
+}
+
+async function resolveStageSkillForRun(
+  name: string,
+  catalog: OperatorCatalog | undefined,
+  options: SkillResolveOptions & {
+    frozen?: RunManifestSkill;
+    recordedNow: boolean;
+    scope: string;
+  },
+): Promise<{ ok: true; skillFilePath: string } | { ok: false; reason: string }> {
+  const { frozen } = options;
+  const installed = await findInstalledSkill(name, catalog, options);
+  const useInstalled = (): { ok: true; skillFilePath: string } | { ok: false; reason: string } => {
+    if (installed === undefined) return { ok: false, reason: `Skill "${name}" is not installed` };
+    const refusal = checkoutSkillRefusal(installed.origin, options);
+    return refusal === undefined
+      ? { ok: true, skillFilePath: installed.filePath }
+      : { ok: false, reason: refusal };
+  };
+  if (frozen === undefined || !isFrozenEntry(frozen) || options.recordedNow) return useInstalled();
+  const refusal = checkoutSkillRefusal(frozen.origin, options);
+  if (refusal !== undefined) return { ok: false, reason: refusal };
+  const pack = frozen.snapshot !== undefined
+    ? await loadSkillSnapshot(options.workspaceDir, frozen.snapshot)
+    : undefined;
+  if (pack !== undefined) {
+    return {
+      ok: true,
+      skillFilePath: await materializeSkillSnapshot({
+        workspaceDir: options.workspaceDir,
+        scope: options.scope,
+        name,
+        pack,
+        omitted: frozen.omitted ?? [],
+        ...(installed !== undefined ? { currentSkillFile: installed.filePath } : {}),
+      }),
+    };
+  }
+  if (installed !== undefined) {
+    const current = await packSkill(installed.filePath, getNamedSecrets());
+    if (current.digest === frozen.digest || current.fullDigest === frozen.digest) return useInstalled();
+  }
+  return {
+    ok: false,
+    reason: `Skill "${name}" changed after the run started and has no usable snapshot (${frozen.unfrozen ?? "the snapshot is missing or altered"})`,
+  };
 }
 
 async function resolveAttemptMcpServers(
@@ -273,16 +345,18 @@ async function resolveAttemptMcpServers(
     stageEnv?: Record<string, string>;
     stageId?: string;
     declaredSecrets?: readonly string[];
+    pinnedSetups?: Readonly<Record<string, McpSetup>>;
   },
 ): Promise<{
   servers: ResolvedMcpServers | undefined;
   worker: ResolvedMcpServers | undefined;
   hostLogin: readonly FrozenHostLoginServer[];
   origins: ConfigOriginRecord[];
+  setups: Record<string, McpSetup>;
 }> {
   const names = allowlist ?? [];
   if (names.length === 0) {
-    return { servers: undefined, worker: undefined, hostLogin: [], origins: [] };
+    return { servers: undefined, worker: undefined, hostLogin: [], origins: [], setups: {} };
   }
   const env = {
     ...(options.stageEnv ?? {}),
@@ -302,6 +376,7 @@ async function resolveAttemptMcpServers(
     worker: ResolvedMcpServers | undefined;
     hostLogin: readonly FrozenHostLoginServer[];
     origins: ConfigOriginRecord[];
+    setups: Record<string, McpSetup>;
   }> => {
     await mkdir(artifactsDir, { recursive: true });
     const resolution = await resolveStageMcpServersDetailed({
@@ -317,6 +392,7 @@ async function resolveAttemptMcpServers(
         : { scope: { kind: "stage" as const, secrets: options.declaredSecrets ?? [] } }),
       bindingKind,
       ...stageIdOpt,
+      ...(options.pinnedSetups !== undefined ? { pinnedSetups: options.pinnedSetups } : {}),
     });
     const split = partitionHostLogin(resolution, { bindingKind, workspaceSourced });
     const catalogPath = mcpCatalogPath(projectRoot);
@@ -329,6 +405,7 @@ async function resolveAttemptMcpServers(
         origin,
         path: catalogPath,
       })),
+      setups: resolution.setups ?? {},
     };
   };
 
@@ -401,26 +478,49 @@ async function openStageWithOperatorCatalog(
     workspaceDir: string;
   },
 ): Promise<OpenStageWithOperatorCatalogResult> {
-  const skill = await resolveStageSkillForRun(input.stage, catalog, {
+  const stageIdForManifest = input.stageId ?? input.stage.id;
+  const skillOptions: SkillResolveOptions = {
     bindingKind: resolveOptions.bindingKind,
     checkoutRoot: resolveOptions.checkoutRoot,
     factoryCwd,
     trustWorkspaceConfig: resolveOptions.trustWorkspaceConfig,
     workspaceDir: resolveOptions.workspaceDir,
-  });
-  if (!skill.ok) return skill;
-  const browserSkillFilePath = await resolveBrowserSkillFile(
-    input.stage,
+  };
+  const recordedSkills = await freezeRunSkills({
+    store: resolveOptions.store,
+    owner: resolveOptions.owner,
+    runId: resolveOptions.runId,
+    stage: input.stage,
     catalog,
-    {
-      bindingKind: resolveOptions.bindingKind,
-      checkoutRoot: resolveOptions.checkoutRoot,
-      factoryCwd,
-      trustWorkspaceConfig: resolveOptions.trustWorkspaceConfig,
-      workspaceDir: resolveOptions.workspaceDir,
-    },
+    options: skillOptions,
+  });
+  const manifest = parseRunManifest(
+    (await resolveOptions.store.readRunMeta(resolveOptions.owner, resolveOptions.runId)).run_manifest,
   );
+  const frozenStage = manifest?.stages.find((stage) => stage.stage_id === stageIdForManifest);
+  const openSkill = (name: string) => {
+    const frozen = manifest?.skills.find((skill) => skill.name === name);
+    return resolveStageSkillForRun(name, catalog, {
+      ...skillOptions,
+      ...(frozen !== undefined ? { frozen } : {}),
+      recordedNow: recordedSkills.has(name),
+      scope: `${stageIdForManifest}/${input.roots.attempt ?? 1}`,
+    });
+  };
+  let skillFilePath: string | undefined;
+  if (input.stage.skill !== undefined) {
+    const skill = await openSkill(input.stage.skill);
+    if (!skill.ok) return skill;
+    skillFilePath = skill.skillFilePath;
+  }
+  // Browser stages also get the `browser` skill. A missing one is not an error.
+  let browserSkillFilePath: string | undefined;
+  if (input.stage.browser !== undefined && input.stage.skill !== BROWSER_SKILL_NAME) {
+    const browser = await openSkill(BROWSER_SKILL_NAME);
+    if (browser.ok) browserSkillFilePath = browser.skillFilePath;
+  }
   let resolvedMcpServers: ResolvedMcpServers | undefined;
+  let mcpSetups: Record<string, McpSetup> = {};
   let workerMcpServers: ResolvedMcpServers | undefined;
   let hostLogin: readonly FrozenHostLoginServer[] = [];
   const origins: ConfigOriginRecord[] = [];
@@ -436,18 +536,28 @@ async function openStageWithOperatorCatalog(
         stageEnv: resolveOptions.stageEnv,
         stageId: input.stageId,
         declaredSecrets: (input.stage.secrets ?? []).map((d) => d.name),
+        pinnedSetups: Object.fromEntries(
+          (frozenStage?.mcp_servers ?? []).flatMap((server) =>
+            server.setup !== undefined ? [[server.name, server.setup]] : [],
+          ),
+        ),
       },
     );
     resolvedMcpServers = mcp.servers;
     workerMcpServers = mcp.worker;
     hostLogin = mcp.hostLogin;
+    mcpSetups = mcp.setups;
     origins.push(...mcp.origins);
   } catch (err) {
     if (err instanceof StageMcpError) {
       return {
         ok: false,
         reason:
-          err.code === "untrusted_config_origin" ? err.code : err.message,
+          err.code === "untrusted_config_origin"
+            ? err.code
+            : err.code === "mcp_setup_changed"
+              ? `${err.code}: ${err.message}`
+              : err.message,
       };
     }
     throw err;
@@ -463,7 +573,6 @@ async function openStageWithOperatorCatalog(
   if (origins.length > 0) {
     await resolveOptions.store.appendConfigOrigins(resolveOptions.owner, resolveOptions.runId, origins);
   }
-  const stageIdForManifest = input.stageId ?? input.stage.id;
   if (resolvedMcpServers !== undefined) {
     const mcpSecrets = collectMcpEnvNamedSecrets(resolvedMcpServers);
     if (mcpSecrets.length > 0) {
@@ -478,6 +587,8 @@ async function openStageWithOperatorCatalog(
       resolvedMcpServers,
       [...getNamedSecrets(), ...mcpSecrets],
       originMap,
+    ).map((server) =>
+      mcpSetups[server.name] !== undefined ? { ...server, setup: mcpSetups[server.name] } : server,
     );
     await patchRunManifest(
       resolveOptions.store,
@@ -485,26 +596,7 @@ async function openStageWithOperatorCatalog(
       resolveOptions.runId,
       (m) => withStageMcpServers(m, stageIdForManifest, mcpServers),
       [...getNamedSecrets(), ...mcpSecrets],
-    ).catch(() => null);
-  }
-  if (skill.skillOrigin !== undefined && skill.skillFilePath !== undefined) {
-    const skillName = input.stage.skill;
-    if (skillName !== undefined) {
-      let digest: string;
-      try {
-        digest = sha256Digest(readFileSync(skill.skillFilePath));
-      } catch {
-        digest = sha256Digest(skill.skillFilePath);
-      }
-      await patchRunManifest(resolveOptions.store, resolveOptions.owner, resolveOptions.runId, (m) =>
-        withSkillEntry(m, {
-          name: skillName,
-          origin: skill.skillOrigin!,
-          digest,
-          files: ["SKILL.md"],
-        }),
-      ).catch(() => null);
-    }
+    );
   }
   let loginCheck: Awaited<ReturnType<typeof readStageLoginCheck>>;
   const humanLogin = isHumanLoginStage(
@@ -550,6 +642,7 @@ async function openStageWithOperatorCatalog(
           ...(factoryCwd !== undefined ? { projectRoot: factoryCwd } : {}),
           stage: {
             ...input.stage,
+            ...(frozenStage?.model.ref !== undefined ? { model: frozenStage.model.ref } : {}),
             system_prompt: `${stampStagePromptArtifactsDir(
               input.stage.system_prompt,
               artifactsDir,
@@ -569,11 +662,10 @@ async function openStageWithOperatorCatalog(
                 }
               : {}),
           },
-          ...(skill.skillFilePath !== undefined
-            ? { skillFilePath: skill.skillFilePath }
-            : {}),
-          ...(browserSkillFilePath !== undefined
-            ? { browserSkillFilePath }
+          ...(skillFilePath !== undefined ? { skillFilePath } : {}),
+          ...(browserSkillFilePath !== undefined ? { browserSkillFilePath } : {}),
+          ...(frozenStage?.model.thinking_level !== undefined
+            ? { frozenThinkingLevel: frozenStage.model.thinking_level }
             : {}),
           ...(stageBrowserEnvOf(resolveOptions.stageEnv) !== undefined
             ? { browserEnv: stageBrowserEnvOf(resolveOptions.stageEnv)! }
@@ -590,11 +682,12 @@ async function openStageWithOperatorCatalog(
               (m) =>
                 withStageResolvedModel(m, info.stageId, {
                   model: info.model,
+                  ...(info.ref !== undefined ? { ref: info.ref } : {}),
                   ...(info.thinkingLevel !== undefined
                     ? { thinkingLevel: info.thinkingLevel }
                     : {}),
                 }),
-            ).catch(() => null);
+            );
           },
         });
       }).pipe(Effect.provide(stagePortFromInstance(agent))),
