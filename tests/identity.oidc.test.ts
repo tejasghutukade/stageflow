@@ -134,6 +134,19 @@ describe("OIDC admission through public chat", () => {
     expect(host.reads()).toBe(0);
   });
 
+  it("answers a replayed sign-in like any other failed one", async () => {
+    const host = await fixture();
+    await prepareOidcConnection(host.identities, "directory", true);
+    await host.identities.activateOidc("directory");
+    const started = await host.pub("/oidc/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connectionId: "directory" }) });
+    const authorizationUrl = new URL(((await started.json()) as { authorizationUrl: string }).authorizationUrl);
+    await host.identities.establishSession("directory", "support", "alice", `oidc:${authorizationUrl.searchParams.get("state")}`, Date.now() + 60_000);
+    const authorized = await fetch(authorizationUrl, { redirect: "manual" });
+    const completed = await fetch(authorized.headers.get("location")!, { headers: { Cookie: started.headers.get("set-cookie")!.split(";")[0]! } });
+    expect(completed.status).toBe(401);
+    expect(await completed.json()).toMatchObject({ code: "identity.verification_required" });
+  });
+
   it("rejects a token signed by a key that is not in the provider JWKS", async () => {
     const host = await fixture({ corruptSignature: true });
     await prepareOidcConnection(host.identities, "directory", true);
