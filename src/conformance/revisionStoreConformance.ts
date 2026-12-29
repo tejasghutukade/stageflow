@@ -94,6 +94,16 @@ export function defineRevisionStoreConformance(
       expect(await store.getChannel(owner, pipelineTarget, "missing")).toBeUndefined();
     });
 
+    it("lists channels in byte order", async () => {
+      const one = await compile("one");
+      await store.putPipelineRevision(owner, one.revision, one.sources);
+      const sorted = ["v-1", "v-2", "v.1", "v.2", "v1", "v10", "v2", "v_1", "v_2", "va"];
+      for (const channel of ["v_2", "v2", "v.1", "va", "v-2", "v10", "v_1", "v.2", "v1", "v-1"]) {
+        await store.setChannel(owner, pipelineTarget, channel, one.revision.hash);
+      }
+      expect((await store.listChannels(owner, pipelineTarget)).map((c) => c.channel)).toEqual(sorted);
+    });
+
     it("sets agent channels to a stored revision number", async () => {
       await fixture.seedAgentRevision(owner, "proj", "helper", 1);
       await fixture.seedAgentRevision(owner, "proj", "helper", 2);

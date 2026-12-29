@@ -352,7 +352,7 @@ Compose with `wait_run`: when `waiting_kind` is `feedback_loop_decision`, call `
 | `get_trigger` | list or `id` |
 | `save_trigger` | `mode: create` \| `update`; `enabled_only` toggles enablement. On create, `directory` defaults to `triggers` and is added to `catalog.triggers` when not already scanned (not `.` unless `.` is already a root). Responses may include `warnings` when the manifest could not be updated. |
 | `fire_trigger` | External |
-| `publish_channel` | `target` (`pipeline:<path>` or `agent:<id>`), `channel`, optional `revision` (pipeline hash or agent revision number) and `project_root`. Without `revision`, compiles the pipeline's files or takes the agent's current revision. Returns `{ target, channel, revision, updated_at, compiled }`. Codes: `channel.reserved`, `channel.invalid_name`, `revision.not_found` (404), `agent.not_found`, `agent.invalid` (the agent file has an invalid edit), `agent.sync_failed`. See [Revisions and channels](yaml-catalog.md#revisions-and-channels) |
+| `publish_channel` | `target` (`pipeline:<path>` or `agent:<id>`), `channel`, optional `revision` (pipeline hash or agent revision number) and `project_root`. Without `revision`, compiles the pipeline's files or takes the agent's current revision. Returns `{ target, channel, revision, updated_at, compiled }`. Codes: `channel.reserved`, `channel.invalid_name`, `revision.not_found` (404), `agent.not_found`, `agent.invalid` (the agent file has an invalid edit), `agent.sync_failed`, `revision.storage_failed`. See [Revisions and channels](yaml-catalog.md#revisions-and-channels) |
 | `get_connection` | Lists connections |
 | `save_connection` | `mode: create` \| `update` |
 | `test_connection`, `remove_connection` | |

@@ -21,6 +21,7 @@ export type ChannelFailureCode =
   | "channel.reserved"
   | "channel.invalid_name"
   | "revision.not_found"
+  | "revision.storage_failed"
   | "pipeline.outside_project"
   | "pipeline.invalid"
   | "agent.not_found"
@@ -58,7 +59,7 @@ function failure(code: ChannelFailureCode, message: string): ChannelFailure {
       ? 404
       : code === "agent.invalid"
         ? 422
-        : code === "agent.sync_failed"
+        : code === "agent.sync_failed" || code === "revision.storage_failed"
           ? 500
           : 400;
   return { ok: false, code, message, status };
@@ -134,6 +135,7 @@ export async function publishChannel(
       revision = pinned.hash;
       compiled = true;
     } catch (error) {
+      if (error instanceof CatalogChannelError) return failure(error.code, error.message);
       return failure("pipeline.invalid", error instanceof Error ? error.message : String(error));
     }
   } else if (revision !== undefined) {
@@ -157,5 +159,10 @@ export async function listTargetChannels(
 ): Promise<ChannelListing | ChannelFailure> {
   const target = resolveTarget(input.target);
   if ("ok" in target) return target;
-  return { ok: true, target, channels: await deps.store.revisions.listChannels(input.owner, target) };
+  try {
+    return { ok: true, target, channels: await deps.store.revisions.listChannels(input.owner, target) };
+  } catch (error) {
+    if (error instanceof CatalogChannelError) return failure(error.code, error.message);
+    throw error;
+  }
 }

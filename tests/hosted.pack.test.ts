@@ -104,6 +104,11 @@ describe("packed stageflow package", () => {
           const purge = retentionWindowsFromEnv({}).succeeded.purgeMs;
           if (purge !== DEFAULT_RETENTION_WINDOWS.succeeded.purgeMs) process.exit(5);
           if (indexedExpiresAt("succeeded", "2026-01-01T00:00:00.000Z", {}) !== new Date(Date.parse("2026-01-01T00:00:00.000Z") + purge).toISOString()) process.exit(6);
+          const kernel = await import("stageflow/kernel");
+          if (kernel.revisionStorageFailed().code !== "revision.storage_failed") process.exit(7);
+          if (kernel.compareChannelNames("a-1", "a1") !== -1) process.exit(8);
+          if (new kernel.EvalStoreError("EVAL_RUN_NOT_FOUND", "x").code !== "EVAL_RUN_NOT_FOUND") process.exit(9);
+          if (kernel.BUCKET_TAG_PREFIX !== "bucket:" || kernel.EVAL_LIMITS.repeats.min !== 1) process.exit(10);
         `;
       await execFileAsync("node", ["--input-type=module", "-e", kernelScript], { cwd: consumer });
       await writeFile(
@@ -114,8 +119,12 @@ describe("packed stageflow package", () => {
   retentionWindowsFromEnv,
   stampIndexedExpiresAt,
   type ArtifactStorePort,
+  type EvalErrorCode,
+  type EvalStorePort,
   type OwnerScope,
   type RetentionWindows,
+  type SuggestionInput,
+  type SuggestionRow,
 } from "stageflow/kernel";
 const windows: RetentionWindows = retentionWindowsFromEnv({});
 const purge: number = DEFAULT_RETENTION_WINDOWS.failed.purgeMs + windows.failed.purgeMs;
@@ -123,7 +132,11 @@ const expires: string | null = indexedExpiresAt("failed", "2026-01-01T00:00:00.0
 export async function stamp(store: ArtifactStorePort, owner: OwnerScope): Promise<void> {
   await stampIndexedExpiresAt(store, owner, "r1", "failed", "2026-01-01T00:00:00.000Z", {});
 }
-export { purge, expires };
+export function upsert(store: EvalStorePort, owner: OwnerScope, inputs: SuggestionInput[]): Promise<SuggestionRow[]> {
+  return store.upsertEvalSuggestions(owner, "er_1", inputs);
+}
+const code: EvalErrorCode = "EVAL_RUN_NOT_FOUND";
+export { purge, expires, code };
 `,
       );
       await execFileAsync(

@@ -5,6 +5,8 @@ import {
   CatalogChannelError,
   channelTargetKey,
   describeChannelTarget,
+  logRevisionStorageFailure,
+  revisionStorageFailed,
   type ChannelRecord,
   type ChannelRevision,
   type ChannelTarget,
@@ -23,6 +25,17 @@ function toRecord(target: ChannelTarget, row: ChannelRow): ChannelRecord {
   };
 }
 
+/** Runs one storage step; anything but a CatalogChannelError is logged by code and becomes `revision.storage_failed`. */
+function guarded<T>(step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    if (error instanceof CatalogChannelError) throw error;
+    logRevisionStorageFailure(error);
+    throw revisionStorageFailed();
+  }
+}
+
 export class SqliteRevisionStore implements RevisionStore {
   constructor(private readonly db: Database.Database) {}
 
@@ -31,38 +44,42 @@ export class SqliteRevisionStore implements RevisionStore {
     revision: PipelineRevision,
     sources: RevisionSources,
   ): Promise<void> {
-    this.db
-      .prepare(
-        `INSERT INTO catalog_revisions
-           (owner_scope, hash, kind, pipeline_id, revision_json, sources_json, created_at)
-         VALUES (?, ?, 'pipeline', ?, ?, ?, ?)
-         ON CONFLICT(owner_scope, hash) DO NOTHING`,
-      )
-      .run(
-        owner.id,
-        revision.hash,
-        revision.key.pipeline_id,
-        JSON.stringify(revision),
-        JSON.stringify(sources),
-        new Date().toISOString(),
-      );
+    return guarded(() => {
+      this.db
+        .prepare(
+          `INSERT INTO catalog_revisions
+             (owner_scope, hash, kind, pipeline_id, revision_json, sources_json, created_at)
+           VALUES (?, ?, 'pipeline', ?, ?, ?, ?)
+           ON CONFLICT(owner_scope, hash) DO NOTHING`,
+        )
+        .run(
+          owner.id,
+          revision.hash,
+          revision.key.pipeline_id,
+          JSON.stringify(revision),
+          JSON.stringify(sources),
+          new Date().toISOString(),
+        );
+    });
   }
 
   async getPipelineRevision(
     owner: OwnerScope,
     hash: string,
   ): Promise<{ revision: PipelineRevision; sources: RevisionSources } | undefined> {
-    const row = this.db
-      .prepare(
-        `SELECT revision_json, sources_json FROM catalog_revisions
-         WHERE owner_scope = ? AND hash = ? AND kind = 'pipeline'`,
-      )
-      .get(owner.id, hash) as Row | undefined;
-    if (!row) return undefined;
-    return {
-      revision: JSON.parse(row.revision_json) as PipelineRevision,
-      sources: JSON.parse(row.sources_json) as RevisionSources,
-    };
+    return guarded(() => {
+      const row = this.db
+        .prepare(
+          `SELECT revision_json, sources_json FROM catalog_revisions
+           WHERE owner_scope = ? AND hash = ? AND kind = 'pipeline'`,
+        )
+        .get(owner.id, hash) as Row | undefined;
+      if (!row) return undefined;
+      return {
+        revision: JSON.parse(row.revision_json) as PipelineRevision,
+        sources: JSON.parse(row.sources_json) as RevisionSources,
+      };
+    });
   }
 
   private revisionExists(owner: OwnerScope, target: ChannelTarget, revision: ChannelRevision): boolean {
@@ -93,43 +110,49 @@ export class SqliteRevisionStore implements RevisionStore {
     channel: string,
     revision: ChannelRevision,
   ): Promise<ChannelRecord> {
-    assertSettableChannel(channel);
-    if (!this.revisionExists(owner, target, revision)) {
-      throw new CatalogChannelError(
-        "revision.not_found",
-        `Revision ${String(revision)} is not stored for ${describeChannelTarget(target)}`,
-      );
-    }
-    const row: ChannelRow = { channel, revision: String(revision), updated_at: new Date().toISOString() };
-    this.db
-      .prepare(
-        `INSERT INTO catalog_channels (owner_scope, target_kind, target_key, channel, revision, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(owner_scope, target_kind, target_key, channel)
-         DO UPDATE SET revision = excluded.revision, updated_at = excluded.updated_at`,
-      )
-      .run(owner.id, target.kind, channelTargetKey(target), channel, row.revision, row.updated_at);
-    return toRecord(target, row);
+    return guarded(() => {
+      assertSettableChannel(channel);
+      if (!this.revisionExists(owner, target, revision)) {
+        throw new CatalogChannelError(
+          "revision.not_found",
+          `Revision ${String(revision)} is not stored for ${describeChannelTarget(target)}`,
+        );
+      }
+      const row: ChannelRow = { channel, revision: String(revision), updated_at: new Date().toISOString() };
+      this.db
+        .prepare(
+          `INSERT INTO catalog_channels (owner_scope, target_kind, target_key, channel, revision, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(owner_scope, target_kind, target_key, channel)
+           DO UPDATE SET revision = excluded.revision, updated_at = excluded.updated_at`,
+        )
+        .run(owner.id, target.kind, channelTargetKey(target), channel, row.revision, row.updated_at);
+      return toRecord(target, row);
+    });
   }
 
   async getChannel(owner: OwnerScope, target: ChannelTarget, channel: string): Promise<ChannelRecord | undefined> {
-    const row = this.db
-      .prepare(
-        `SELECT channel, revision, updated_at FROM catalog_channels
-         WHERE owner_scope = ? AND target_kind = ? AND target_key = ? AND channel = ?`,
-      )
-      .get(owner.id, target.kind, channelTargetKey(target), channel) as ChannelRow | undefined;
-    return row ? toRecord(target, row) : undefined;
+    return guarded(() => {
+      const row = this.db
+        .prepare(
+          `SELECT channel, revision, updated_at FROM catalog_channels
+           WHERE owner_scope = ? AND target_kind = ? AND target_key = ? AND channel = ?`,
+        )
+        .get(owner.id, target.kind, channelTargetKey(target), channel) as ChannelRow | undefined;
+      return row ? toRecord(target, row) : undefined;
+    });
   }
 
   async listChannels(owner: OwnerScope, target: ChannelTarget): Promise<ChannelRecord[]> {
-    const rows = this.db
-      .prepare(
-        `SELECT channel, revision, updated_at FROM catalog_channels
-         WHERE owner_scope = ? AND target_kind = ? AND target_key = ?
-         ORDER BY channel`,
-      )
-      .all(owner.id, target.kind, channelTargetKey(target)) as ChannelRow[];
-    return rows.map((row) => toRecord(target, row));
+    return guarded(() => {
+      const rows = this.db
+        .prepare(
+          `SELECT channel, revision, updated_at FROM catalog_channels
+           WHERE owner_scope = ? AND target_kind = ? AND target_key = ?
+           ORDER BY channel`,
+        )
+        .all(owner.id, target.kind, channelTargetKey(target)) as ChannelRow[];
+      return rows.map((row) => toRecord(target, row));
+    });
   }
 }

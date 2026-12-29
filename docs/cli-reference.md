@@ -601,9 +601,9 @@ It writes the run store under `$STAGEFLOW_HOME` directly, with or without a runn
 | Exit | When |
 |------|------|
 | `0` | Published |
-| `1` | Refused: missing arguments, `channel.reserved`, `channel.invalid_name`, `revision.not_found`, `agent.not_found` (no agent file or stored revision), `agent.invalid` (the agent file has an invalid edit), `agent.sync_failed` (the agent file could not be read), `pipeline.invalid` (the files don't compile), `pipeline.outside_project` |
+| `1` | Refused: missing arguments, `channel.reserved`, `channel.invalid_name`, `revision.not_found`, `agent.not_found` (no agent file or stored revision), `agent.invalid` (the agent file has an invalid edit), `agent.sync_failed` (the agent file could not be read), `revision.storage_failed` (the revision store failed), `pipeline.invalid` (the files don't compile), `pipeline.outside_project` |
 
-HTTP: `POST /api/channels` with `{ "target": "pipeline:<path>" | "agent:<id>", "channel", "revision"?, "project_root"? }` returns the same fields without `ok` (`404` for `revision.not_found` and `agent.not_found`, `422` for `agent.invalid`, `500` for `agent.sync_failed`, `400` otherwise). `GET /api/channels?target=…` returns `{ target, channels: [{ channel, revision, updated_at }] }`. MCP: [`publish_channel`](mcp.md).
+HTTP: `POST /api/channels` with `{ "target": "pipeline:<path>" | "agent:<id>", "channel", "revision"?, "project_root"? }` returns the same fields without `ok` (`404` for `revision.not_found` and `agent.not_found`, `422` for `agent.invalid`, `500` for `agent.sync_failed` and `revision.storage_failed`, `400` otherwise). `GET /api/channels?target=…` returns `{ target, channels: [{ channel, revision, updated_at }] }`. MCP: [`publish_channel`](mcp.md).
 
 ## `sf envelope get`
 

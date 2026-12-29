@@ -50,6 +50,8 @@ export {
   LATEST_CHANNEL,
   assertSettableChannel,
   channelTargetKey,
+  compareChannelNames,
+  revisionStorageFailed,
   type CatalogChannelErrorCode,
   type ChannelRecord,
   type ChannelRevision,
@@ -273,6 +275,10 @@ export { newRunId } from "../runstore/runId.js";
 
 export type { EvalStorePort, EvalScope } from "../evals/storePort.js";
 export type * from "../evals/storeTypes.js";
+export { EvalStoreError } from "../evals/storeError.js";
+export { EVAL_LIMITS, type EvalErrorCode } from "../evals/constants.js";
+export { BUCKET_TAG_PREFIX } from "../evals/triage/constants.js";
+export type { SuggestionInput, SuggestionRow } from "../evals/triage/types.js";
 export { MemoryEvalStore, type MemoryEvalStoreOptions } from "../evals/memoryStore.js";
 
 export type {

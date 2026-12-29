@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
+import { revisionStorageFailed } from "../src/catalog/revisionStore.js";
 import { runPublishCommand } from "../src/cli/publishCommand.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createRunStore } from "../src/runstore/createStore.js";
@@ -135,6 +136,29 @@ describe("sf publish", () => {
 });
 
 describe("channels API and MCP tool", () => {
+  it("answers 500 revision.storage_failed when the revision store fails", async () => {
+    const service = await startTestService(store, scriptedFakeAgent([]), root);
+    const put = vi.spyOn(store.revisions, "putPipelineRevision").mockRejectedValue(revisionStorageFailed());
+    const list = vi.spyOn(store.revisions, "listChannels").mockRejectedValue(revisionStorageFailed());
+    try {
+      const target = "pipeline:pipelines/hello.pipeline.yaml";
+      const posted = await fetch(`${service.baseUrl}/api/channels`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target, channel: "stable" }),
+      });
+      expect(posted.status).toBe(500);
+      expect(await posted.json()).toMatchObject({ code: "revision.storage_failed" });
+      const listed = await fetch(`${service.baseUrl}/api/channels?target=${encodeURIComponent(target)}`);
+      expect(listed.status).toBe(500);
+      expect(await listed.json()).toMatchObject({ code: "revision.storage_failed" });
+    } finally {
+      put.mockRestore();
+      list.mockRestore();
+      await service.stop();
+    }
+  });
+
   it("POST /api/channels publishes and GET lists, through the same service", async () => {
     const service = await startTestService(store, scriptedFakeAgent([]), root);
     try {
