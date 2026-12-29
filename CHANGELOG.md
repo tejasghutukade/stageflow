@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Console run detail **Snapshot** reads `GET /api/runs/:id/catalog-snapshot`: pinned revision sources (or the stored inline pipeline body), plus per-file disk status vs the current catalog. **`POST /api/runs/:id/save-catalog`** writes an inline run's pipeline and task to new catalog files (`create` only; never overwrites, and keeps neither file if one cannot be written). ([#348](https://github.com/tejasghutukade/stageflow/issues/348))
+
 ### Changed
+- MCP `start_run` and the Stageflow skills state that inline `pipeline` / `task` are for one-off runs; catalog authoring tools are for pipelines and tasks the user wants to reuse. ([#348](https://github.com/tejasghutukade/stageflow/issues/348))
 - Runs pin a complete snapshot: inline and single-stage runs record a catalog revision, skills are stored with their contents, and retry or resume reuses the resolved model and MCP setup. Editing or deleting a function or skill after a run starts does not change that run. A revoked MCP server or a rotated credential is respected, and a retry fails with `mcp_setup_changed` when a server's command, url or `args` changed. Secrets and credentials are still never stored; MCP header values are no longer written to the run manifest. ([#347](https://github.com/tejasghutukade/stageflow/issues/347))
 
 ### Fixed

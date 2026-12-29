@@ -10,7 +10,8 @@ import { isTaskFile } from "../runtime/taskInput.js";
 import { findTokenShapedField, tokenRejectedPayload } from "../runtime/startPayload.js";
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
 import type { TaskFile } from "../types/task.js";
-import { mapRetryStageFailure, mapStartFailure } from "./operatorResults.js";
+import { saveRunCatalog } from "../runread/saveRunCatalog.js";
+import { mapRetryStageFailure, mapStartFailure, mapStoreLookupError } from "./operatorResults.js";
 import { writeAudit } from "../logging/audit.js";
 import { getRequestOwner } from "../owner/context.js";
 import { callerIdFromRequestAuth, getRequestAuth } from "./requestAuthContext.js";
@@ -497,6 +498,46 @@ export async function handleRunControlRoutes(
       purged: result.purged,
       bareCachesEvicted: result.bareCachesEvicted,
     });
+    return true;
+  }
+
+  const saveCatalogMatch = pathname.match(/^\/api\/runs\/([^/]+)\/save-catalog$/);
+  if (method === "POST" && saveCatalogMatch) {
+    const runId = decodePathSegment(saveCatalogMatch[1] ?? "");
+    let body: unknown;
+    try {
+      body = await runsGetCall(() => readJsonBody(req));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, { error: "Invalid JSON body" });
+      return true;
+    }
+    const record =
+      body !== null && typeof body === "object" && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    const parsed: {
+      pipeline_path?: string;
+      task_path?: string;
+      project_root?: string;
+    } = {};
+    if (typeof record.pipeline_path === "string") parsed.pipeline_path = record.pipeline_path;
+    if (typeof record.task_path === "string") parsed.task_path = record.task_path;
+    if (typeof record.project_root === "string") parsed.project_root = record.project_root;
+    try {
+      const result = await runsGetCall(() =>
+        saveRunCatalog(store, getRequestOwner(), runId, parsed, { bootCwd: cwd }),
+      );
+      if (!result.ok) {
+        const { ok: _ok, status, ...failure } = result;
+        json(res, status, failure);
+        return true;
+      }
+      json(res, 201, result);
+    } catch (err) {
+      const mapped = mapStoreLookupError(err, { policy: "run" });
+      json(res, mapped.status, { error: mapped.error });
+    }
     return true;
   }
 

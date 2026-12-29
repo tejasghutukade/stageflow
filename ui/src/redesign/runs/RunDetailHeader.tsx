@@ -23,6 +23,7 @@ import {
   LuChevronRight,
   LuCopy,
   LuEllipsis,
+  LuFileText,
   LuOctagonX,
   LuPlay,
   LuRefreshCw,
@@ -309,6 +310,8 @@ export function RunDetailHeader({
   onCancel,
   onDelete,
   onRerun,
+  onOpenCatalogSnapshot,
+  shortcutsDisabled,
   onRetryStage,
   onResumeStage,
   onAbandonStage,
@@ -331,6 +334,8 @@ export function RunDetailHeader({
   onCancel: () => void;
   onDelete: () => void;
   onRerun: () => void;
+  onOpenCatalogSnapshot?: () => void;
+  shortcutsDisabled?: boolean;
   onRetryStage?: () => void;
   onResumeStage?: () => void;
   onAbandonStage?: () => void;
@@ -367,7 +372,7 @@ export function RunDetailHeader({
       {
         key: "f",
         scope: "run-detail",
-        when: () => !runBusy,
+        when: () => !runBusy && !shortcutsDisabled,
         handler: (e) => {
           e.preventDefault();
           onRerun();
@@ -376,7 +381,7 @@ export function RunDetailHeader({
       {
         key: "r",
         scope: "run-detail",
-        when: () => retryAvailable,
+        when: () => retryAvailable && !shortcutsDisabled,
         handler: (e) => {
           e.preventDefault();
           onRetryStage?.();
@@ -507,6 +512,18 @@ export function RunDetailHeader({
             abandoning={abandoning}
             disabled={runBusy}
           />
+        ) : null}
+        {onOpenCatalogSnapshot ? (
+          <button
+            type="button"
+            className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--sf-hairline-strong)] bg-[var(--sf-raised)] px-3 py-0 text-[var(--sf-text-1)] disabled:opacity-60"
+            disabled={runBusy}
+            onClick={onOpenCatalogSnapshot}
+            title="View the YAML files this run used"
+          >
+            <LuFileText className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="font-sans text-[13px] font-medium">Snapshot</span>
+          </button>
         ) : null}
         <button
           type="button"

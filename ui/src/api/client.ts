@@ -21,8 +21,10 @@ import type {
   ProviderAuthStatus,
   ProvidersListResult,
   RetryStageResult,
+  RunCatalogSnapshot,
   RunDetail,
   RunSummary,
+  SaveRunCatalogResult,
   StageVerificationHistory,
   SettingsSnapshot,
   SkillDiagnostic,
@@ -147,6 +149,20 @@ export function fetchRuns(): Promise<{ runs: RunSummary[] }> {
 
 export function fetchRun(runId: string): Promise<RunDetail> {
   return api(`/api/runs/${encodeURIComponent(runId)}`);
+}
+
+export function fetchRunCatalogSnapshot(runId: string): Promise<RunCatalogSnapshot> {
+  return api(`/api/runs/${encodeURIComponent(runId)}/catalog-snapshot`);
+}
+
+export function saveRunCatalog(
+  runId: string,
+  input: { pipeline_path?: string; task_path?: string; project_root?: string },
+): Promise<SaveRunCatalogResult> {
+  return api(`/api/runs/${encodeURIComponent(runId)}/save-catalog`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export function fetchStageVerification(

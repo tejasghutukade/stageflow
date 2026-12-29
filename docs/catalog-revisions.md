@@ -113,3 +113,9 @@ The same applies when a stored copy is missing or was altered. Older manifests w
 - Revisions are kept forever. `sf runs gc` and deleting a run do not remove them yet.
 - Triggers, email rules and A2A publications can name a pipeline revision or a published channel and run it instead of the files. Agent schedules, web chat and channels can pin an agent revision the same way. See [Revisions and channels](yaml-catalog.md#revisions-and-channels).
 - A pipeline file outside the project folder is still not pinned.
+
+## Viewing and saving a run's snapshot
+
+The run page's **Snapshot** button shows the files the run used, read from the store, so they stay readable after the files are edited or deleted. It reads `GET /api/runs/<id>/catalog-snapshot` (read scope). Each file has a `disk_status` against the run's project root as it is now: `unchanged`, `modified`, `missing`, or `unchecked` when that root is not one of your catalog roots or the file cannot be read. An inline run shows its stored pipeline body as YAML under the default save path. Secret-shaped values are redacted. A run with neither a revision nor an inline body answers `404 run_catalog_snapshot_unavailable`.
+
+A run started with an inline pipeline can be saved as a pipeline file and a task file with `POST /api/runs/<id>/save-catalog` (drive scope). The body is optional: `pipeline_path` (ends `.pipeline.yaml`), `task_path` (ends `.task.yaml`) and `project_root` (default: the run's). It only creates files. It answers `201` with `project_root`, `pipeline_path`, `task_path` and `warnings`; skills passed to `start_run` are not saved, and a warning says so. When either file cannot be written, neither is kept. Errors: `run_save_catalog_not_inline` (409), `run_save_catalog_invalid_path` (400), `catalog_file_exists` (409), `run_save_catalog_write_failed` (409), and the catalog path and validation codes.

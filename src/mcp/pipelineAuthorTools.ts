@@ -235,7 +235,8 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
   server.registerTool(
     "write_pipeline",
     {
-      description: "Create or update a pipeline package on disk.",
+      description:
+        "Create or update a pipeline package on disk. Use this when the user wants a reusable catalog pipeline; use start_run with inline pipeline only for one-off runs.",
       inputSchema: writePipelineFlatSchema,
     },
     guarded(async (args: unknown) => {

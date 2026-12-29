@@ -259,6 +259,8 @@ export async function writeCatalogFile(
     create?: boolean;
     baseHash?: string;
     preserveFormatting?: boolean;
+    /** Called once a new file is on disk, with what removes it (and any folder made for it) again. */
+    onCreated?: (undo: () => Promise<void>) => void;
   },
 ): Promise<WriteCatalogFileResult> {
   if (isFunctionDefinitionFile(path.basename(input.inputPath))) {
@@ -311,9 +313,11 @@ export async function writeCatalogFile(
       }
       throw writeErr;
     }
-    return validateWritten(input, resolved.relativePath, rootReal, fileReal, async () => {
+    const undo = async () => {
       await rm(createdDir ?? fileReal, { recursive: true, force: true });
-    });
+    };
+    input.onCreated?.(undo);
+    return validateWritten(input, resolved.relativePath, rootReal, fileReal, undo);
   }
 
   if (!isInsideProjectRoot(rootReal, fileReal)) return outside;
