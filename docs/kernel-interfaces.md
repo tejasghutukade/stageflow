@@ -155,6 +155,35 @@ Facts that belong to other stores come in as inputs; an artifact store never rea
 
 **Search.** `search` parses `text` with `artifactSearchTerms`: operators (`AND`, `OR`, `NOT`, `NEAR`) are dropped and at most 16 terms are kept. With no terms, the answer is `{ rows: [], total: 0 }`. A row matches only when every term matches it, case-insensitively. A term matches a whole word of the title, description, tags, summary or owner search text, and the last term also matches a word it begins (`rep` matches `report`). A store may match more than that. Core's in-memory store matches a term anywhere in those fields and in the id. Core's SQLite store does the same when its full-text index is unavailable, and its index also searches the body of text artifacts. Ranking is the store's own. It must stay stable from one page to the next, so pages neither repeat nor skip a row. `defineArtifactStoreConformance` checks what every store must match, and checks that rows matching no term are left out. Published inventory counts distinct keys from `listStoredVersions`. Optional `countIndexedArtifacts` counts non-deleted `origin = indexed` rows.
 
+## Build an identity store
+
+`IdentityStorePort` keeps consumer identity: people, sessions, grants, sign-ins and step-up links. Deciding who is admitted, what a session may do and when it ends is access control, so a store does not write those rules. `createIdentityStore` (since 0.73.64) runs them over the store's own tables. `MemoryIdentityStore` and the SQLite store run on the same rules.
+
+```ts
+import { createIdentityStore, type IdentityRows, type IdentityTables } from "stageflow/kernel";
+
+class MyTables implements IdentityTables {
+  async claimWorkspace(owner: string, workspaceId: string) { /* record the pair; false to refuse it */ return true; }
+  read(owner, workspace, fn) { /* run fn over one committed state */ }
+  transaction(owner, workspace, fn) { /* lock the owner and workspace, run fn, then commit or roll back */ }
+  async close() { /* release the connection */ }
+}
+
+const store = createIdentityStore(new MyTables()); // a second argument replaces Date.now
+```
+
+`read` and `transaction` give `fn` the rows to use: `IdentityRowReads`, and `IdentityRows`, which adds the writes. Row methods only find, insert, change and delete rows. Every `insert` and `upsert` takes the new row as one object with named fields. Each call on the store is one `read` or one `transaction`, after one `claimWorkspace`. The comments on those types are the contract. The parts that matter most:
+
+- **Transactions of one owner and workspace run one at a time.** The rules read, decide and then write. If a `revoke` could commit between the read and the write, a revoked session could still be bound or passed to a sub-agent. Take one exclusive lock per owner and workspace, held until the commit, before calling `fn`, and make sure `fn` reads what the last holder committed. In PostgreSQL that is a transaction at `READ COMMITTED` whose first statement is `pg_advisory_xact_lock` on a hash of the two ids. Snapshot isolation is not enough. `SERIALIZABLE` alone is not either: it can commit a `bind` after a `revoke` that finished first.
+- **Nothing else runs inside an open transaction.** On a pool, use one connection for the whole of `fn`. On a single shared connection, queue the calls, as the SQLite store does.
+- **A failure rolls back.** When `fn` rejects, keep none of its writes and reject with the same error. `fn` touches nothing but its rows, so a store may roll back and call it again.
+- **`insertReplay` answers `false`** for an assertion already recorded, and must not fail the transaction: in PostgreSQL, `ON CONFLICT DO NOTHING` and the row count. The rules turn it into a `ConsumerAccessError` with the code `identity.replayed`. Web chat and token admission still answer `identity.verification_required`.
+- **`claimWorkspace` decides which workspaces the store holds.** Core's stores hold one each: a SQLite file belongs to the first workspace that used it, whichever owner asks. A store for several owners can accept a workspace for each, or any number.
+
+`onChange` listeners run after the commit, and hear only the changes made through the same store object.
+
+`defineIdentityStoreConformance` runs the rules over your tables, with calls that overlap: one step-up token, one OIDC state and one assertion used several times at once, and a revoke racing a `bind` and a narrowed session. Overlap depends on timing, so a pass is evidence, not proof. The lock is what makes it safe.
+
 ## Run a suite
 
 Install Vitest next to Stageflow. It is an optional peer dependency, used only by `stageflow/conformance`. The main `stageflow` entry and `stageflow/kernel` load without it.
@@ -183,7 +212,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineBlobStoreConformance` | `BlobStore` (optional third argument: the namespace to test, default `artifacts`) |
 | `defineEmailTriggerStoreConformance` | `EmailTriggerStorePort`: rules, an evaluation recorded once with its dispatches, handled keys and owner isolation (since 0.73.63) |
 | `defineEvalStoreConformance` | `EvalStoreFixture`: the store plus an optional `dispose`. Covers run numbering, progress and finish, results with grades, reviews and tags, grader versions, labels and calibrations, failure suggestions, the delete cascade, owner isolation and the owner listing Host maintenance uses |
-| `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on |
+| `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on. Covers admission, replay, rollback, owner isolation and overlapping calls ([Build an identity store](#build-an-identity-store)) |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
 | `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |
 | `defineRunEventStoreConformance` | `RunEventStoreFixture`: the store plus `createRun(owner, runId)` |
