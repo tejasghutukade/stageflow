@@ -330,24 +330,36 @@ export class ConsumerIdentityRuntime {
   }
 
   /**
-   * Changes the order API secrets and settings together. No order call is made while they disagree: the adapter is
-   * withdrawn first, and one a call already holds stops working (`buildOrders`). On failure the secrets are put back;
-   * if they cannot be, order calls stay off rather than send a new credential to the old address.
+   * Changes the order API secrets and settings together, so a credential is never paired with another's address:
+   * not by a call in flight (`buildOrders`), and not by a restart part way. When the address changes, the settings
+   * are saved without one before the secrets change, and get the new one after. On failure both are put back; if the
+   * secrets cannot be, the order API stays unconfigured.
    */
   private async changeOrders(changes: SecretChange[], next: Settings): Promise<void> {
     const before = await Promise.all(changes.map(async ({ name }) => ({ name, value: (await this.secrets.get(name)) ?? null })));
     const settings = this.settings;
+    const { orders, ...withdrawn } = settings;
+    const moves = orders !== undefined && (orders.endpoint !== next.orders?.endpoint || orders.audience !== next.orders.audience);
     this.orders = undefined;
     try {
+      if (moves) await this.persist(withdrawn);
       await this.secrets.setMany(changes);
-      this.save(next);
-      await this.flush();
+      await this.persist(next);
     } catch (error) {
-      this.settings = settings;
-      if (await this.putBack(before)) this.orders = this.settings.orders ? this.buildOrders() : undefined;
+      // A save that reported failure may have landed, so the new address goes before the old secrets come back.
+      if (moves) await this.persist(withdrawn).catch(() => undefined);
+      const undone: Settings = (await this.putBack(before)) || !moves ? settings : withdrawn;
+      await this.persist(undone).catch(() => undefined);
+      this.settings = undone;
+      this.orders = undone.orders ? this.buildOrders() : undefined;
       throw error;
     }
     this.orders = next.orders ? this.buildOrders() : undefined;
+  }
+
+  private async persist(next: Settings): Promise<void> {
+    this.save(next);
+    await this.flush();
   }
 
   private async putBack(before: SecretChange[]): Promise<boolean> {
@@ -374,7 +386,8 @@ export class ConsumerIdentityRuntime {
   private async testOrdersWork(orderId: string): Promise<OrdersTestResult> {
     this.requireEnabled();
     const orders = this.settings.orders;
-    if (!orders || !this.orders) return { ok: false, reason: "not_configured" };
+    if (!orders) return { ok: false, reason: "not_configured" };
+    if (!this.orders) return { ok: false, reason: "failed" };
     if (!(await this.secrets.has(CREDENTIAL_SECRET))) return { ok: false, reason: "no_credential" };
     const signing = await this.publicSigningKey();
     if (!signing) return { ok: false, reason: "no_signing_key" };

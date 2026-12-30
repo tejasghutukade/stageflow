@@ -737,6 +737,7 @@ describe("stage MCP grant", () => {
         {} as ServerResponse,
         {
           projectRoot: root,
+          hostOwner: LOCAL_OWNER,
           readJsonBody: async () => ({}),
           json: (_res, code) => { status = code; },
         },

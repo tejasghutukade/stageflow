@@ -4,7 +4,7 @@ export const STORE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 export const MCP_SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 export const CURSOR_KEY_NAME = "api-key";
 const MAX_SECRET_LENGTH = 8192;
-const MAX_MCP_SECRET_BYTES = 16 * 1024;
+export const MAX_MCP_SECRET_BYTES = 16 * 1024;
 
 /** The names and values each namespace takes; anything else is `SECRET_INVALID_INPUT`. */
 export function assertValidSecret(ns: SecretNamespace, name: string, value: string): void {

@@ -362,7 +362,7 @@ export type StageflowHostBootstrap = {
   channels?: ChannelService;
   /** Host secret source; HTTP/MCP routes reuse it instead of opening their own. */
   secretSource?: import("../secrets/secretSource.js").SecretSource;
-  /** Channel-namespace sync view of `secretSource` for trigger routes: the secrets of the current owner. */
+  /** Channel-namespace view of `secretSource` for trigger routes: the secrets of the current owner. */
   secrets?: import("../channels/secretStore.js").ChannelSecretStore;
   /** Webhook and agent delivery dedupe. Same database as the run store when SQLite is open. */
   inboundEvents?: InboundEventStore;

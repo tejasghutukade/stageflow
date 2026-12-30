@@ -142,7 +142,7 @@ All routes take the same control token as the rest of `/api`. Names in paths are
 | `POST /api/project-mcp/:name/oauth/start` | `{ name, … }` with the address to open | 200; 400 `not_http`, `blocked_url`, `flow_failed`; 404; 409; 500 `store_unavailable` |
 | `POST /api/project-mcp/:name/oauth/complete` | Body `{ input }`: the full redirected address | 200; 400 `invalid_body`, `invalid_input`, `flow_failed`; 404; 409; 500 |
 
-OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / `invalid_input` / `blocked_url` 400, `host_state_corrupt` 409, `store_unavailable` 500.
+OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / `invalid_input` / `blocked_url` 400, `host_state_corrupt` 409, `store_unavailable` 500, `secret_store_unavailable` 503.
 
 ## Troubleshooting
 
@@ -156,4 +156,6 @@ OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / 
 | Works in an agent, fails in a stage | The stage must list the server under `mcp:` and each console secret it needs under `secrets:`. A signed-in console server needs a Host grant; a workspace catalog does not receive one; Claude fails with `oauth_backend_unsupported`; an eval needs `allow_host_login` on that run. Repository-bound stages never see console servers |
 | `sf validate`: `stage.unknown_secret` | The name is neither a console secret nor a registered Host secret ([Stage secrets](yaml-catalog.md#stage-secrets)) |
 | 409 `host_state_corrupt` | `mcp/.mcp.json`, `secrets/mcp-secrets.json` or the OAuth store is unreadable or the wrong shape. Fix or remove the named file; nothing was changed |
+| 503 `secret_store_unavailable` | The Host keeps its secrets in the embedder's own store (`createHost({ secrets })`), and that store could not be read. Nothing was changed; try again |
+| 403 `host_owner_only` | On a Host serving several owners, only the Host's owner can save, import or remove console servers, because every owner shares them. Add the server to your project's `.mcp.json` |
 | Server was saved but an agent warns `agent.mcp_server_unknown` | The name in the agent's `tools.mcp` differs from the saved name (names are case-sensitive) |

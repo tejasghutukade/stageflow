@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,10 +9,12 @@ import {
   saveHostMcpServer,
   setMcpSecret,
 } from "../src/config/mcpHostCatalog.js";
+import { readCursorApiKey } from "../src/agent/cursorProvider.js";
+import { resolveStageMcpServers } from "../src/config/resolveStageMcpServers.js";
 import { defineSecretSourceConformance } from "../src/conformance/secretSourceConformance.js";
 import { REDACTION_SECRETS_FILENAME } from "../src/logging/namedSecrets.js";
 import { runWithOwner } from "../src/owner/context.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 import { prepareResumeAttemptHome } from "../src/runtime/resumeAttemptPrep.js";
 import { claimSecretSource, hostSecretSource, SECRET_SOURCE_CONFLICT, secretSourceInjected } from "../src/secrets/hostSecretSource.js";
 import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
@@ -70,7 +72,24 @@ describe("the Host's secret source", () => {
     expect(String((error as Error).stack)).not.toMatch(/leaked|vault/);
     // The console is told the source failed, not to repair a local file that is not in use.
     const read = await asLocal(() => readMcpSecrets()).catch((cause: unknown) => cause);
-    expect((read as Error).message).toBe("The Host's secret source could not be read; nothing was changed.");
+    expect(read).toMatchObject({ code: "secret_store_unavailable" });
+  });
+
+  it("gives the Cursor key and each owner's own MCP secret from the injected source", async () => {
+    const source = claim(new MemorySecretSource());
+    const root = await scratch();
+    await writeFile(path.join(root, ".mcp.json"), JSON.stringify({
+      mcpServers: { crm: { url: "https://crm.example/mcp", headers: { Authorization: "Bearer ${CRM_TOKEN}" } } },
+    }));
+    await source.set(LOCAL_OWNER, "cursor", "api-key", "cursor-key");
+    expect(await readCursorApiKey({}, undefined, LOCAL_OWNER)).toBe("cursor-key");
+    for (const id of ["alice", "bob"]) {
+      const owner = ownerScope(id);
+      await source.set(owner, "mcp", "CRM_TOKEN", `${id}-token`);
+      const servers = await runWithOwner(owner, () =>
+        resolveStageMcpServers({ projectRoot: root, allowlist: ["crm"], env: {}, scope: { kind: "agent" } }));
+      expect(servers.crm).toMatchObject({ headers: { Authorization: `Bearer ${id}-token` } });
+    }
   });
 
   it("undoes the secrets of an MCP server that could not be saved, and writes no secret file", async () => {

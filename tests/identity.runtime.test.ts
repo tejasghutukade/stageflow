@@ -299,17 +299,25 @@ describe("order API setup on a slow secret source", () => {
   async function started(extra: Partial<ConstructorParameters<typeof ConsumerIdentityRuntime>[0]> = {}) {
     const secrets = new SlowSecretSource();
     const sent: string[] = [];
-    const runtime = runtimeFor(await home(), {
+    const dir = await home();
+    const open = () => runtimeFor(dir, {
       allowLoopback: true, secretSource: secrets, ...extra,
       fetch: (async (input, init) => {
         sent.push(`${new URL(String(input)).origin} ${new Headers(init?.headers).get("authorization")}`);
         return new Response(JSON.stringify({ id: "order-a", workspaceId: "w", ownerAccountId: "a", assignedAccountIds: [], version: "v1" }), { headers: { "Content-Type": "application/json" } });
       }) as typeof fetch,
     });
+    /** What a restarted Host would run: the saved settings and the same secrets. */
+    const restarted = async () => {
+      const again = open();
+      again.init(await extra.settingsStore?.get(LOCAL_OWNER));
+      return again;
+    };
+    const runtime = open();
     runtime.init();
     await runtime.enable();
     await runtime.setOrders({ endpoint: OLD, audience: "orders-api", credential: "old-key" });
-    return { runtime, secrets, sent };
+    return { runtime, secrets, sent, restarted };
   }
 
   it("runs a setup, a clear and a rotation one after another", async () => {
@@ -365,16 +373,51 @@ describe("order API setup on a slow secret source", () => {
   });
 
   it("makes no order call when a failed setup cannot be undone", async () => {
-    const { runtime, secrets, sent } = await started();
-    secrets.onWrite = () => { throw new Error("gone"); };
+    const { runtime, secrets, sent, restarted } = await started();
+    secrets.onWrite = async () => {
+      // The undo lands nothing: the source keeps the new credential.
+      await MemorySecretSource.prototype.setMany.call(secrets, LOCAL_OWNER, "identity", [{ name: "identity-orders-credential", value: "new-key" }]);
+      throw new Error("gone");
+    };
     await expect(runtime.setOrders({ endpoint: NEW, audience: "orders-api", credential: "new-key" })).rejects.toThrow();
     await runtime.testOrders("order-a");
+    await runtime.disable();
+    expect((await runtime.enable()).orders).toMatchObject({ configured: false, endpoint: null });
+    await runtime.testOrders("order-a");
+    await (await restarted()).testOrders("order-a");
     expect(sent).toEqual([]);
   });
 
-  const settings = Object.assign(new MemoryIdentitySettingsStore(), { fail: false });
+  it("comes back with no order API when the Host stops between the credential and the address", async () => {
+    const { runtime, secrets, sent, restarted } = await started();
+    let after: ConsumerIdentityRuntime | undefined;
+    secrets.onWrite = async () => { after = await restarted(); };
+    await runtime.setOrders({ endpoint: NEW, audience: "orders-api", credential: "new-key" });
+    await expect(after!.testOrders("order-a")).resolves.toEqual({ ok: false, reason: "not_configured" });
+    expect(sent).toEqual([]);
+  });
+
+  it("puts the saved address back when a save lands but reports failure", async () => {
+    const { runtime, sent, restarted } = await started({ settingsStore: settings });
+    settings.failAfter = true;
+    await expect(runtime.setOrders({ endpoint: NEW, audience: "orders-api", credential: "new-key" })).rejects.toThrow();
+    settings.failAfter = false;
+    await expect(runtime.testOrders("order-a")).resolves.toMatchObject({ ok: true });
+    await expect((await restarted()).testOrders("order-a")).resolves.toMatchObject({ ok: true });
+    expect(new Set(sent)).toEqual(new Set([`${OLD} Bearer old-key`]));
+  });
+
+  it("says the test failed, not that nothing is set up, while the credential alone is being replaced", async () => {
+    const { runtime, secrets } = await started();
+    let during: unknown;
+    secrets.onWrite = async () => { during = await runtime.testOrders("order-a"); };
+    await runtime.setOrders({ endpoint: OLD, audience: "orders-api", credential: "new-key" });
+    expect(during).toEqual({ ok: false, reason: "failed" });
+  });
+
+  const settings = Object.assign(new MemoryIdentitySettingsStore(), { fail: false, failAfter: false });
   const put = settings.put.bind(settings);
-  settings.put = async (owner, value) => { if (settings.fail) throw new Error("disk gone"); await put(owner, value); };
+  settings.put = async (owner, value) => { if (settings.fail) throw new Error("disk gone"); await put(owner, value); if (settings.failAfter && value.orders?.endpoint === NEW) throw new Error("timed out"); };
 });
 
 type Reply = { status: number; body: Record<string, any> };

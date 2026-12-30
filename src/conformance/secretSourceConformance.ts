@@ -137,6 +137,12 @@ export function defineSecretSourceConformance(name: string, makeSource: () => Se
       expect((await source.get(owner, NS, name))?.length).toBe(8192);
     });
 
+    it("keeps an mcp value of several lines and 16 KB whole", async () => {
+      const value = "line of a key\n".repeat(1200).slice(0, 16 * 1024);
+      await source.set(owner, "mcp", "MCP_KEY", value);
+      expect(await source.get(owner, "mcp", "MCP_KEY")).toBe(value);
+    });
+
     it("keeps another owner's secrets apart, or refuses that owner on every method", async () => {
       const other = ownerScope("other");
       const refused = await source.set(other, NS, "x", VALUE).then(
