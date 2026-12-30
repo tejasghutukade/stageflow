@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.71] - 2026-12-30
+
+### Fixed
+- On the next engine (`SF_ENGINE=next`), stages that are ready together now start together when no `STAGEFLOW_MAX_ACTIVE_STAGES_PER_RUN` limit is set. They ran one at a time, and the engine shadow run reported `ENGINE_INVALID_INPUT`. A limit that is not a positive integer passed straight to the next engine is now refused instead of becoming 1. ([#373](https://github.com/tejasghutukade/stageflow/issues/373))
+
 ## [0.73.70] - 2026-12-29
 
 ### Added

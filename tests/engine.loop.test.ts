@@ -331,9 +331,9 @@ describe("runEngine: loop behavior", () => {
     expect(outcomes).toEqual(["clarify"]);
   });
 
-  it("rejects a maxActiveStages below 1", async () => {
+  it.each([0, -1, 1.5, Number.NaN, Number.NEGATIVE_INFINITY])("rejects a maxActiveStages of %s", async (limit) => {
     const pipeline = await loadEnginePipeline("linear-explicit");
-    const error = await runScenario({ pipeline, maxActiveStages: 0 }).catch((e: unknown) => e);
+    const error = await runScenario({ pipeline, maxActiveStages: limit }).catch((e: unknown) => e);
     expect((error as EngineError).code).toBe("ENGINE_INVALID_INPUT");
   });
 });
