@@ -156,6 +156,8 @@ export type UiServerOptions = {
   catalogStore?: StageflowHostOptions["catalogStore"];
   pipelineDefinitions?: StageflowHostOptions["pipelineDefinitions"];
   taskDefinitions?: StageflowHostOptions["taskDefinitions"];
+  triggerDefinitions?: StageflowHostOptions["triggerDefinitions"];
+  evalDefinitions?: StageflowHostOptions["evalDefinitions"];
   blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
@@ -861,6 +863,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
             triage: { judgeBackend: () => agentHost?.backend },
             isKnownModel: (id) => boot.modelCatalog.isKnown(id),
             modelCatalog: boot.modelCatalog,
+            ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}),
           }))
         ) {
           return true;
@@ -878,6 +881,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
             ...(deps.secrets ? { secrets: deps.secrets } : {}),
             ownerRoots,
             ...(deps.inboundEvents ? { inboundEvents: deps.inboundEvents } : {}),
+            ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}),
           }))
         ) {
           return true;

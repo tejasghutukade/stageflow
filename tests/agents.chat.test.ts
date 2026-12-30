@@ -127,6 +127,8 @@ describe("agent chat turns", () => {
   it("stops a running turn and records it as cancelled with the partial reply", async () => {
     const { service, project } = await enabledAgent();
     let release: () => void = () => undefined;
+    let started: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => (started = resolve));
     const backend: ConversationBackend = {
       id: "pi",
       async complete(input) {
@@ -134,6 +136,7 @@ describe("agent chat turns", () => {
         await new Promise<void>((resolve) => {
           release = resolve;
           input.signal.addEventListener("abort", () => resolve(), { once: true });
+          started();
         });
         return { text: "partial" };
       },
@@ -141,7 +144,7 @@ describe("agent chat turns", () => {
     const chat = new AgentChatController({ service, backend });
     let sessionId = "";
     const pending = chat.send({ projectRoot: project, agentId: "helper", text: "go", onSessionOpened: (id) => (sessionId = id) });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await running;
     expect(chat.stop(sessionId)).toBe(true);
     const detail = await pending;
     expect(detail.turns[0]).toMatchObject({ status: "cancelled" });

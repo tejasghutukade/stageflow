@@ -61,6 +61,8 @@ import { coerceTaskFile } from "../config/loadTask.js";
 import type { TaskFile } from "../types/task.js";
 import { decodePathSegment, HttpBodyError } from "./routeSupport.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { CatalogDefinitionService } from "../catalog/definitionService.js";
+import { syncCatalogRoots, writeCatalogRoot, writeCatalogTrigger } from "../catalog/syncCatalogRoots.js";
 export type { TriggerListItem } from "../config/triggerCatalog.js";
 export type { TriggerAdapterStatus } from "../config/triggerAdapterStatus.js";
 
@@ -158,6 +160,7 @@ export type TriggerRoutesCtx = {
    * names, and a trigger in a shared catalog root (nobody's) is not fired by a webhook.
    */
   ownerRoots?: Pick<OwnerRoots, "ownerOf">;
+  catalogDefinitions?: CatalogDefinitionService;
 };
 
 export async function handleTriggerRoutes(
@@ -169,6 +172,11 @@ export async function handleTriggerRoutes(
   const secrets = ctx.secrets ?? defaultSecretStore(getRequestOwner());
   const method = req.method ?? "GET";
   const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+
+  // A webhook acts for the trigger's owner, not the request's, and its delivery should not wait for a sync.
+  if ((pathname === "/api/triggers" || pathname.startsWith("/api/triggers/")) && !pathname.endsWith("/webhook")) {
+    await triggerCall(() => syncCatalogRoots(ctx.catalogDefinitions, store, "triggers"));
+  }
 
   if (method === "POST" && pathname === "/api/triggers") {
     let body: unknown;
@@ -228,7 +236,9 @@ export async function handleTriggerRoutes(
     const callerId = callerIdFromRequestAuth();
     const result = await triggerCall(() =>
       applyTriggerSecret(secrets, createInput.id, secretReq, () =>
-        createTrigger(stageflowCtx.projectRoot, createInput),
+        writeCatalogRoot(ctx.catalogDefinitions, stageflowCtx.projectRoot, () =>
+          createTrigger(stageflowCtx.projectRoot, createInput),
+        ),
       ),
     );
     if (!result.ok) {
@@ -599,7 +609,9 @@ export async function handleTriggerRoutes(
     const callerId = callerIdFromRequestAuth();
     const result = await triggerCall(() =>
       applyTriggerSecret(secrets, id, secretReq, () =>
-        updateTriggerDefinition(cwd, store, getRequestOwner(), id, putInput, { projectRootFilter }),
+        writeCatalogTrigger(ctx.catalogDefinitions, { store, bootCwd: cwd, triggerId: id, projectRootFilter }, () =>
+          updateTriggerDefinition(cwd, store, getRequestOwner(), id, putInput, { projectRootFilter }),
+        ),
       ),
     );
     if (!result.ok) {
@@ -642,7 +654,9 @@ export async function handleTriggerRoutes(
     const projectRootFilter = projectRootFilterFromBody(body);
     const callerId = callerIdFromRequestAuth();
     const result = await triggerCall(() =>
-      updateTriggerEnabled(cwd, store, getRequestOwner(), id, parsed.enabled, { projectRootFilter }),
+      writeCatalogTrigger(ctx.catalogDefinitions, { store, bootCwd: cwd, triggerId: id, projectRootFilter }, () =>
+        updateTriggerEnabled(cwd, store, getRequestOwner(), id, parsed.enabled, { projectRootFilter }),
+      ),
     );
     if (!result.ok) {
       writeAudit(auditLog, {

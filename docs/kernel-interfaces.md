@@ -19,7 +19,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `BlobStore` | `MemoryBlobStore` | `parseBlobKey`, `parseObjectKey`, `blobKeySegments`, `pageKeys`, `readBlobBytes`, `BlobStoreError` |
 | `RunEventStore` | `MemoryRunEventStore`, `createMemoryRunEventStore` (pass `{ runs: memoryRunStore }` so it knows the runs a `MemoryRunStore` holds; otherwise call `registerRun`) | `RunEvent`, `NewRunEvent`, `StoredRunEvent`, `runEventSchema`, `validateNewEvents`, `checkAppendRules`, `RunEventStoreError` |
 | `RevisionStore` | `MemoryRevisionStore` (takes a lookup for agent revisions, since it holds no agents) | `PipelineRevision`, `RevisionSources`, `ChannelTarget`, `ChannelRecord`, `ChannelRevision`, `LATEST_CHANNEL`, `assertSettableChannel`, `channelTargetKey`, `compareChannelNames` (the byte order `listChannels` returns), `CatalogChannelError`, `revisionStorageFailed` (the `revision.storage_failed` error a store throws instead of a raw driver error) |
-| `CatalogDefinitionStore` | `MemoryCatalogDefinitionStore` | `CatalogPath`, `catalogPath` (validates a path; a store must refuse one outside the project), `CatalogSourceError` |
+| `CatalogDefinitionStore` | `MemoryCatalogDefinitionStore` | `CatalogPath`, `catalogPath` (validates a path; a store must refuse one outside the project; it must keep a text of up to 50 MB), `CatalogSourceError` |
 | `TimerStore` | `MemoryTimerStore` | `TimerRecord`, `ClaimedTimer`, `TIMER_KINDS` |
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |
 | `RunQueue` | `LocalRunQueue` | `QueueEntry`, `ClaimedEntry`, `ReleaseOutcome` |
@@ -216,7 +216,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on. Covers admission, replay, rollback, owner isolation and overlapping calls ([Build an identity store](#build-an-identity-store)) |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
 | `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |
-| `defineCatalogDefinitionStoreConformance` | `CatalogDefinitionStoreFixture`: the store plus an optional `dispose`. Covers put, get, list, delete, and owner and project isolation |
+| `defineCatalogDefinitionStoreConformance` | `CatalogDefinitionStoreFixture`: the store plus an optional `dispose`. Covers put, get, list, delete, owner and project isolation, and a 5 MB dataset |
 | `defineRunEventStoreConformance` | `RunEventStoreFixture`: the store plus `createRun(owner, runId)` |
 | `defineRunQueueConformance` | `RunQueue`, given the clock (`now`) leases are measured on |
 | `defineRunStoreConformance` | `RunStoreFixture`: the store plus an optional `dispose`. Covers runs, stages and attempts, gates, lists, the run projection, feedback loops, fork generations, triggers, delete and retention, and [owner scope](#owner-scope) on every call that takes a run id. Not the eval rows (`defineEvalStoreConformance`), the artifact index methods or `snapshotInto` |

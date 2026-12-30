@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.68] - 2026-12-29
+
+### Added
+- `stageflow/host`: `createHost({ triggerDefinitions: "store", evalDefinitions: "store" })` keeps triggers, and evals with their datasets, in `stores.catalog`, as `pipelineDefinitions` and `taskDefinitions` do for pipelines and tasks. A Host that starts on an empty disk has them back, and its schedules fire without anyone opening the console. Files stay the source by default. See [Embedding a Host: Where catalog definitions live](docs/embedding-a-host.md#where-catalog-definitions-live). ([#359](https://github.com/tejasghutukade/stageflow/issues/359))
+
+### Changed
+- **`CatalogDefinitionStore`**: a store must keep a text of up to 50 MB (`DATASET_LIMITS.maxFileBytes`) whole. Breaking for another implementation with a lower limit: `defineCatalogDefinitionStoreConformance` puts and reads a 5 MB dataset. ([#359](https://github.com/tejasghutukade/stageflow/issues/359))
+
+### Fixed
+- With `pipelineDefinitions` or `taskDefinitions` in the store, a project with no pipeline or task yet kept losing edits to `stageflow.yaml`: each sync wrote the stored one back. The file now wins until there is a definition to tell a new disk by. ([#359](https://github.com/tejasghutukade/stageflow/issues/359))
+- Roots in `STAGEFLOW_ENSURE_PROJECT_ROOTS` are registered before definitions kept in the store are synced at start, so a root registered for the first time is restored too. ([#359](https://github.com/tejasghutukade/stageflow/issues/359))
+
 ## [0.73.67] - 2026-12-29
 
 ### Added
@@ -26,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Console run detail **Snapshot** reads `GET /api/runs/:id/catalog-snapshot`: pinned revision sources (or the stored inline pipeline body), plus per-file disk status vs the current catalog. **`POST /api/runs/:id/save-catalog`** writes an inline run's pipeline and task to new catalog files (`create` only; never overwrites, and keeps neither file if one cannot be written). ([#348](https://github.com/tejasghutukade/stageflow/issues/348))
-- `stageflow/host`: `createHost({ pipelineDefinitions: "store", taskDefinitions: "store" })` keeps pipeline and task catalog files in `stores.catalog` (`CatalogDefinitionStore`). Files stay the source by default. With the store as the source, the Host writes an owned root's files from the store on sync (restoring a fresh disk, replacing a hand edit) and imports new pipeline, task and manifest files and the files pipelines read. Sync never removes a file, leaves other YAML (CI workflows, evals, triggers) alone and does not write through symbolic links. `stageflow/kernel` also exports `CatalogPath`, `catalogPath` and `CatalogSourceError` for store implementers. The same files give the same pipeline revision hash from disk or from the store. Rows are owner-scoped. `MemoryCatalogDefinitionStore` and `SqliteCatalogDefinitionStore` pass `defineCatalogDefinitionStoreConformance`. See [Embedding a Host: Where pipeline and task definitions live](docs/embedding-a-host.md#where-pipeline-and-task-definitions-live). Publishing a revision to another Host, portable references and revision cleanup are not in this change; see [Hosted pipelines: remaining work](docs/hosted-pipelines.md).
+- `stageflow/host`: `createHost({ pipelineDefinitions: "store", taskDefinitions: "store" })` keeps pipeline and task catalog files in `stores.catalog` (`CatalogDefinitionStore`). Files stay the source by default. With the store as the source, the Host writes an owned root's files from the store on sync (restoring a fresh disk, replacing a hand edit) and imports new pipeline, task and manifest files and the files pipelines read. Sync never removes a file, leaves other YAML (CI workflows, evals, triggers) alone and does not write through symbolic links. `stageflow/kernel` also exports `CatalogPath`, `catalogPath` and `CatalogSourceError` for store implementers. The same files give the same pipeline revision hash from disk or from the store. Rows are owner-scoped. `MemoryCatalogDefinitionStore` and `SqliteCatalogDefinitionStore` pass `defineCatalogDefinitionStoreConformance`. See [Embedding a Host: Where catalog definitions live](docs/embedding-a-host.md#where-catalog-definitions-live). Publishing a revision to another Host, portable references and revision cleanup are not in this change; see [Hosted pipelines: remaining work](docs/hosted-pipelines.md).
 
 ### Changed
 - MCP `start_run` and the Stageflow skills state that inline `pipeline` / `task` are for one-off runs; catalog authoring tools are for pipelines and tasks the user wants to reuse. ([#348](https://github.com/tejasghutukade/stageflow/issues/348))

@@ -75,6 +75,7 @@ import { writeAudit } from "../logging/audit.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { callerIdFromRequestAuth, getRequestAuth } from "../server/requestAuthContext.js";
+import { syncCatalogRoots, writeCatalogRoot } from "../catalog/syncCatalogRoots.js";
 import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
 import {
@@ -371,6 +372,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       const input = parsed.data;
       try {
         manager();
+        await evalDep(() => syncCatalogRoots(deps.catalogDefinitions, store, "evals"));
         if (input.eval_id === undefined) {
           const { items } = await evalDep(() => loadAggregatedEvalList({
             options: { store, bootCwd: cwd },
@@ -406,6 +408,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     runEvalFlatSchema,
     async (input) => {
       const evalRunManager = manager();
+      await evalDep(() => syncCatalogRoots(deps.catalogDefinitions, store, "evals"));
       const { projectRoot, ref } = await evalDep(() => locateEval(roots, input.project_root, input.eval_id));
       const overrides: EvalOverrides = {};
       if (input.user_model !== undefined) overrides.user_model = input.user_model;
@@ -590,6 +593,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     }),
     async (input) => {
       const evalRunManager = manager();
+      await evalDep(() => syncCatalogRoots(deps.catalogDefinitions, store, "evals"));
       const { projectRoot, ref } = await evalDep(() => locateEval({ store, bootCwd: cwd }, input.project_root, input.eval_id));
       engineCheck((deps.evalEngineStatus ?? (() => promptfooEngineStatus({ home: globalStageflowHome() })))());
       try {
@@ -651,15 +655,16 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       const input = parsed.data;
       try {
+        await evalDep(() => syncCatalogRoots(deps.catalogDefinitions, store, "evals"));
         if (input.mode === "create" && input.source === "sample") {
           const projectRoot = await evalDep(() => writableRoot(input.project_root));
           const port = sampleAgents();
-          const result = await evalDep(() => installEvalSample({
+          const result = await evalDep(() => writeCatalogRoot(deps.catalogDefinitions, projectRoot, () => installEvalSample({
             projectRoot,
             ...(input.kind === "agent" ? { kind: input.kind } : {}),
             ...(port ? { agents: port } : {}),
             ...(deps.modelCatalog ? { catalog: deps.modelCatalog } : {}),
-          }));
+          })));
           audit("eval_sample_install", "ok");
           return textResult({
             eval_id: result.evalId,
@@ -686,11 +691,11 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
             audit("eval_create", "error", undefined, "EVAL_INVALID");
             throw new EvalApiError(422, "EVAL_INVALID", "Eval definition is invalid", { findings: checked.findings });
           }
-          const written = await evalDep(() => createEvalFile({
+          const written = await evalDep(() => writeCatalogRoot(deps.catalogDefinitions, projectRoot, () => createEvalFile({
             projectRoot,
             definition: file,
             ...(input.directory !== undefined ? { directory: input.directory } : {}),
-          }));
+          })));
           audit("eval_create", "ok");
           return textResult(await evalDep(() => evalDetail(projectRoot, written.path)));
         }
@@ -710,12 +715,12 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
           audit("eval_update", "error", undefined, "EVAL_INVALID");
           throw new EvalApiError(422, "EVAL_INVALID", "Eval definition is invalid", { findings: checked.findings });
         }
-        await evalDep(() => updateEvalFile({
+        await evalDep(() => writeCatalogRoot(deps.catalogDefinitions, projectRoot, () => updateEvalFile({
           projectRoot,
           id: eval_id!,
           baseHash: base_hash!,
           ...(yaml !== undefined ? { yaml } : { definition: definition! }),
-        }));
+        })));
         audit("eval_update", "ok");
         return textResult(await evalDep(() => evalDetail(projectRoot, ref.absPath)));
       } catch (err) {
@@ -782,16 +787,17 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       const input = parsed.data;
       try {
+        await evalDep(() => syncCatalogRoots(deps.catalogDefinitions, store, "evals"));
         if (input.mode === "update" && input.action === "convert") {
           const { projectRoot } = await evalDep(() => locateDataset(roots, input.project_root, input.dataset_id!, {
             write: true,
             missing: "default",
           }));
-          const written = await evalDep(() => convertDatasetToJsonl({
+          const written = await evalDep(() => writeCatalogRoot(deps.catalogDefinitions, projectRoot, () => convertDatasetToJsonl({
             projectRoot,
             id: input.dataset_id!,
             baseHash: input.base_hash!,
-          }));
+          })));
           audit("dataset_write", "ok");
           return textResult(await evalDep(() => datasetDetailFor(projectRoot, written.id, written.path)));
         }
@@ -804,12 +810,12 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
             write: true,
             missing: "default",
           }));
-          const written = await evalDep(() => applyCaseOps({
+          const written = await evalDep(() => writeCatalogRoot(deps.catalogDefinitions, projectRoot, () => applyCaseOps({
             projectRoot,
             id: input.dataset_id!,
             baseHash: input.base_hash!,
             ops: ops as CaseOp[],
-          }));
+          })));
           audit("dataset_write", "ok");
           return textResult(await evalDep(() => datasetDetailFor(projectRoot, input.dataset_id!, written.path)));
         }
@@ -832,13 +838,13 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
           } else {
             newCases = input.cases! as NewDatasetCase[];
           }
-          const written = await evalDep(() => appendOrReplaceCases({
+          const written = await evalDep(() => writeCatalogRoot(deps.catalogDefinitions, projectRoot, () => appendOrReplaceCases({
             projectRoot,
             id,
             baseHash: input.base_hash!,
             mode: appendMode,
             cases: newCases,
-          }));
+          })));
           absPath = written.path;
         } else {
           id = input.name!;
@@ -862,12 +868,12 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
           } else {
             cases = input.cases! as NewDatasetCase[];
           }
-          const written = await evalDep(() => createDatasetFile({
+          const written = await evalDep(() => writeCatalogRoot(deps.catalogDefinitions, projectRoot, () => createDatasetFile({
             projectRoot,
             name: id,
             cases,
             ...(input.directory !== undefined ? { directory: input.directory } : {}),
-          }));
+          })));
           absPath = written.path;
         }
         audit("dataset_write", "ok");
@@ -887,6 +893,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
         input;
       const evalRunManager = manager();
       const datasetCases = optDatasetCases(dataset_cases);
+      await evalDep(() => syncCatalogRoots(deps.catalogDefinitions, store, "evals"));
       const located = eval_id !== undefined ? await evalDep(() => locateEval(roots, project_root, eval_id)) : undefined;
       const projectRoot = located?.projectRoot ?? (await evalDep(() => projectRootFor(project_root)));
       const manifest = await evalDep(() => manifestForWrite(projectRoot));

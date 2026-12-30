@@ -34,6 +34,7 @@ import {
   manifestForWrite,
   resolveWriteDir,
 } from "../config/evalWriteRoots.js";
+import { syncCatalogRoots, writeCatalogRoot } from "../catalog/syncCatalogRoots.js";
 import { installEvalSample, EVAL_SAMPLE_FILES, resolveEvalSampleDir, type EvalSampleAgents } from "../config/installEvalSample.js";
 import { loadDatasetFile, parseDatasetText } from "../config/loadDataset.js";
 import { loadEvalOutcome, resolveConversation, resolveEvalPaths, type LoadedEval } from "../config/loadEval.js";
@@ -518,7 +519,7 @@ async function handleEvalCreate(c: Ctx): Promise<void> {
     audit(c, "eval_create", "error", undefined, "EVAL_INVALID");
     throw new EvalApiError(422, "EVAL_INVALID", "Eval definition is invalid", { findings: checked.findings });
   }
-  const written = await evalCall(() => createEvalFile({ projectRoot, definition, ...(directory !== undefined ? { directory } : {}) }));
+  const written = await evalCall(() => writeCatalogRoot(c.catalogDefinitions, projectRoot, () => createEvalFile({ projectRoot, definition, ...(directory !== undefined ? { directory } : {}) })));
   audit(c, "eval_create", "ok");
   c.json(c.res, 201, await evalCall(() => evalDetail(c, projectRoot, written.path)));
 }
@@ -548,12 +549,12 @@ async function handleEvalUpdate(c: Ctx, id: string): Promise<void> {
     audit(c, "eval_update", "error", undefined, "EVAL_INVALID");
     throw new EvalApiError(422, "EVAL_INVALID", "Eval definition is invalid", { findings: checked.findings });
   }
-  await evalCall(() => updateEvalFile({
+  await evalCall(() => writeCatalogRoot(c.catalogDefinitions, projectRoot, () => updateEvalFile({
     projectRoot,
     id,
     baseHash,
     ...(input.yaml !== undefined ? { yaml: input.yaml } : { definition: input.definition }),
-  }));
+  })));
   audit(c, "eval_update", "ok");
   c.json(c.res, 200, await evalCall(() => evalDetail(c, projectRoot, ref.absPath)));
 }
@@ -573,13 +574,13 @@ async function handleSampleInstall(c: Ctx): Promise<void> {
             setEnabled: agents.setEnabled.bind(agents),
           }
         : undefined;
-    const result = await evalCall(() => installEvalSample({
+    const result = await evalCall(() => writeCatalogRoot(c.catalogDefinitions, projectRoot, () => installEvalSample({
       projectRoot,
       ...(kind === "agent" ? { kind } : {}),
       ...(samplePort ? { agents: samplePort } : {}),
       ...(c.sampleSourceDir !== undefined ? { sourceDir: c.sampleSourceDir } : {}),
       ...(c.modelCatalog ? { catalog: c.modelCatalog } : {}),
-    }));
+    })));
     audit(c, "eval_sample_install", "ok");
     c.json(c.res, 201, {
       eval_id: result.evalId,
@@ -1548,13 +1549,13 @@ async function handleDatasetCreate(c: Ctx): Promise<void> {
       if (!Array.isArray(body.cases)) throw bad(`"cases" must be an array`);
       newCases = body.cases as NewDatasetCase[];
     }
-    const written = await evalCall(() => appendOrReplaceCases({
+    const written = await evalCall(() => writeCatalogRoot(c.catalogDefinitions, projectRoot, () => appendOrReplaceCases({
       projectRoot,
       id,
       baseHash,
       mode,
       cases: newCases,
-    }));
+    })));
     absPath = written.path;
   } else {
     const name = optString(body, "name");
@@ -1582,12 +1583,12 @@ async function handleDatasetCreate(c: Ctx): Promise<void> {
       if (!Array.isArray(body.cases)) throw bad(`"cases" must be an array`);
       cases = body.cases as NewDatasetCase[];
     }
-    const written = await evalCall(() => createDatasetFile({
+    const written = await evalCall(() => writeCatalogRoot(c.catalogDefinitions, projectRoot, () => createDatasetFile({
       projectRoot,
       name,
       cases,
       ...(directory !== undefined ? { directory } : {}),
-    }));
+    })));
     absPath = written.path;
   }
   audit(c, "dataset_write", "ok");
@@ -1604,12 +1605,12 @@ async function handleDatasetPatch(c: Ctx, id: string): Promise<void> {
     throw bad(`"ops" must be an array of add, update, delete or set_tags operations`);
   }
   const { projectRoot } = await evalCall(() => locateDataset(rootOptions(c), wireFromBody(body), id, { write: true, missing: "default" }));
-  const written = await evalCall(() => applyCaseOps({
+  const written = await evalCall(() => writeCatalogRoot(c.catalogDefinitions, projectRoot, () => applyCaseOps({
     projectRoot,
     id,
     baseHash,
     ops: body.ops as CaseOp[],
-  }));
+  })));
   audit(c, "dataset_write", "ok");
   c.json(c.res, 200, await evalCall(() => datasetDetailFor(c, projectRoot, id, written.path, undefined, { offset: 0, limit: MAX_LIMIT, filter: "all" })));
 }
@@ -1619,7 +1620,7 @@ async function handleDatasetConvert(c: Ctx, id: string): Promise<void> {
   if (typeof body.base_hash !== "string" || body.base_hash === "") throw bad(`"base_hash" is required`);
   const baseHash = body.base_hash;
   const { projectRoot } = await evalCall(() => locateDataset(rootOptions(c), wireFromBody(body), id, { write: true, missing: "default" }));
-  const written = await evalCall(() => convertDatasetToJsonl({ projectRoot, id, baseHash }));
+  const written = await evalCall(() => writeCatalogRoot(c.catalogDefinitions, projectRoot, () => convertDatasetToJsonl({ projectRoot, id, baseHash })));
   audit(c, "dataset_write", "ok");
   c.json(c.res, 201, await evalCall(() => datasetDetailFor(c, projectRoot, written.id, written.path, undefined, { offset: 0, limit: MAX_LIMIT, filter: "all" })));
 }
@@ -1740,6 +1741,9 @@ export async function handleEvalRoutes(
       return true;
     }
     try {
+      if (!pathname.startsWith("/api/eval-")) {
+        await evalCall(() => syncCatalogRoots(c.catalogDefinitions, c.store, "evals"));
+      }
       await fn();
     } catch (err) {
       mapError(c, err);
