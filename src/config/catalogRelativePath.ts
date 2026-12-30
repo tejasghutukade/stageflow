@@ -187,7 +187,7 @@ async function ownDefaultWriteRoot(
   } catch (error) {
     if (!isOwnerRootError(error)) throw error;
     const roots = await resolveCatalogRoots(options);
-    throw new CatalogPathError(error.message, error.code, roots.map((r) => r.project_root));
+    throw new CatalogPathError(error.message, error.code === "project_root_required" ? "project_root_required" : "project_root_not_owned", roots.map((r) => r.project_root));
   }
   const roots = await resolveCatalogRoots(options);
   const wireRoot = findCatalogRoot(roots, fallback);

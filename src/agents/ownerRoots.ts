@@ -12,7 +12,7 @@ import { defaultAgentProjectRoot, ensureProjectRootDirectory, realProjectRoot, t
  */
 export type DefaultProjectRootFor = (owner: OwnerScope) => string | undefined | Promise<string | undefined>;
 
-export type OwnerRootErrorCode = "project_root_required" | "project_root_not_owned";
+export type OwnerRootErrorCode = "project_root_required" | "project_root_not_owned" | "project_root_overlaps";
 
 export class OwnerRootError extends Error {
   declare readonly _tag: "OwnerRootError";
@@ -34,6 +34,8 @@ export function isOwnerRootError(error: unknown): error is OwnerRootError {
 const MESSAGES: Record<OwnerRootErrorCode, string> = {
   project_root_required: "Name a project_root: this owner has no default project root on this Host",
   project_root_not_owned: "This project root is not this owner's: it is another owner's or a shared catalog, where no agents, functions or channels are kept",
+  // Says nothing of whose the other folder is, or what it is.
+  project_root_overlaps: "This folder cannot be registered: it overlaps a folder that is not available to this owner. Choose a folder of your own",
 };
 
 export function ownerRootError(code: OwnerRootErrorCode): OwnerRootError {
@@ -50,12 +52,15 @@ export type RootAccess =
   | "none";
 
 /**
- * Who a project root's agent, function and channel files belong to. One per Host. Registering a root to run
- * pipelines from it stays open to every owner; owning its files is exclusive:
+ * Who a project root's agent, function and channel files belong to. One per Host:
  *
  * - The Host owner's default root (`defaultAgentProjectRoot(cwd)`) and the workspace catalog are the Host owner's.
  *   For every other owner they are shared catalog roots.
  * - A root exactly one owner registered (`POST /api/projects`) is that owner's.
+ * - An owner other than the Host owner cannot register a folder that is, holds or sits inside another owner's
+ *   folder: a registered root, a Host folder, or the default root the Host names another owner it has seen. The
+ *   Host owner registers any folder, and by registering another owner's makes it a shared catalog.
+ * - Registrations already stored that overlap that way give an owner other than the Host owner no write access.
  * - A root several owners registered is a shared catalog: read-only for every one of them. No owner keeps agents,
  *   functions or channels in it, and no agent or channel file there is read into anyone's store.
  * - Another owner's default root is the one the embedding Host names (`defaultProjectRoot`); it is registered for
@@ -76,6 +81,10 @@ export class OwnerRoots {
   private readonly store: Pick<RunStore, "listRegisteredProjectsAllOwners" | "ensureProject" | "removeProject">;
   private readonly namedDefault: DefaultProjectRootFor | undefined;
   private readonly cacheMs: number;
+  /** Owners other than the Host owner this Host has served, whose named default roots it therefore knows. */
+  private readonly seen = new Map<string, OwnerScope>();
+  private cachedNamed: { at: number; roots: Promise<Array<{ ownerId: string; root: string }>> } | undefined;
+  private registering: Promise<unknown> = Promise.resolve();
   private cached: { at: number; owners: Promise<Map<string, Map<string, OwnerScope>>> } | undefined;
 
   constructor(options: {
@@ -101,6 +110,14 @@ export class OwnerRoots {
   /** The default root the embedding Host names for `owner`, if it names one. */
   async namedDefaultFor(owner: OwnerScope): Promise<string | undefined> {
     if (this.isHost(owner)) return undefined;
+    if (!this.seen.has(owner.id)) {
+      this.seen.set(owner.id, owner);
+      this.cachedNamed = undefined;
+    }
+    return this.lookUpNamed(owner);
+  }
+
+  private async lookUpNamed(owner: OwnerScope): Promise<string | undefined> {
     const named = await this.namedDefault?.(owner);
     return named === undefined || named.trim() === "" ? undefined : named;
   }
@@ -119,6 +136,58 @@ export class OwnerRoots {
     return !isPathWithin(granted, root) || around.some((folder) => isPathWithin(granted, folder));
   }
 
+  /** The named default roots of every owner this Host knows: those it has served and those with a registration. */
+  private namedRoots(): Promise<Array<{ ownerId: string; root: string }>> {
+    const now = Date.now();
+    if (this.cachedNamed && now - this.cachedNamed.at < this.cacheMs) return this.cachedNamed.roots;
+    const roots = this.registrations().then(async (byRoot) => {
+      const owners = new Map(this.seen);
+      for (const registrants of byRoot.values()) {
+        for (const owner of registrants.values()) if (!this.isHost(owner)) owners.set(owner.id, owner);
+      }
+      const found: Array<{ ownerId: string; root: string }> = [];
+      for (const owner of owners.values()) {
+        // One the Host cannot name right now is not known.
+        const named = await this.lookUpNamed(owner).catch(() => undefined);
+        if (named !== undefined) found.push({ ownerId: owner.id, root: realpathOfNearest(named) });
+      }
+      return found;
+    });
+    this.cachedNamed = { at: now, roots };
+    roots.catch(() => {
+      if (this.cachedNamed?.roots === roots) this.cachedNamed = undefined;
+    });
+    return roots;
+  }
+
+  /**
+   * True when `projectRoot` is, holds or sits inside another owner's folder. A root inside the default the Host
+   * names `owner` is the Host's choice: another named default, or the Host owner's registration around it, does not
+   * count. `sameRegistration` also counts another owner's registration of the folder itself.
+   */
+  private async overlapsOthers(
+    owner: OwnerScope,
+    projectRoot: string,
+    { sameRegistration, namedDefaults }: { sameRegistration: boolean; namedDefaults: boolean },
+  ): Promise<boolean> {
+    const root = realpathOfNearest(projectRoot);
+    const named = await this.namedDefaultFor(owner);
+    const granted = named !== undefined && isPathWithin(realpathOfNearest(named), root);
+    for (const [registeredRoot, registrants] of await this.registrations()) {
+      const other = realpathOfNearest(registeredRoot);
+      const holds = isPathWithin(other, root);
+      if (!holds && !isPathWithin(root, other)) continue;
+      const others = [...registrants.values()].filter((registrant) => registrant.id !== owner.id);
+      if (others.length === 0 || (!sameRegistration && other === root)) continue;
+      if (granted && holds && other !== root && others.every((registrant) => this.isHost(registrant))) continue;
+      return true;
+    }
+    if (!namedDefaults || granted) return false;
+    return (await this.namedRoots()).some(
+      (other) => other.ownerId !== owner.id && (isPathWithin(other.root, root) || isPathWithin(root, other.root)),
+    );
+  }
+
   /** The Host owner's own roots: its default agent root and the workspace catalog. */
   private hostRoots(): Set<string> {
     return new Set([realProjectRoot(defaultAgentProjectRoot(this.cwd)), realProjectRoot(workspaceCatalogPath())]);
@@ -127,6 +196,7 @@ export class OwnerRoots {
   /** Forget the cached registrations, after a root was registered. */
   forget(): void {
     this.cached = undefined;
+    this.cachedNamed = undefined;
   }
 
   /** Real root path → the owners that registered it, by owner id. */
@@ -159,7 +229,10 @@ export class OwnerRoots {
     const registered = (await this.registrations()).get(root);
     if (registered === undefined || registered.size === 0) return this.isHost(owner) ? "owner" : "none";
     if (!registered.has(owner.id)) return "none";
-    return registered.size === 1 ? "owner" : "reader";
+    if (registered.size > 1) return "reader";
+    if (this.isHost(owner)) return "owner";
+    const overlapping = await this.overlapsOthers(owner, root, { sameRegistration: false, namedDefaults: true });
+    return overlapping ? "reader" : "owner";
   }
 
   /** `access` for a root read from `owner`'s own registrations, which the cache may not have seen yet. */
@@ -179,7 +252,9 @@ export class OwnerRoots {
     if (this.hostRoots().has(root)) return this.hostOwner;
     const registered = (await this.registrations()).get(root);
     if (registered === undefined || registered.size === 0) return this.hostOwner;
-    return registered.size === 1 ? [...registered.values()][0] : undefined;
+    const sole = registered.size === 1 ? [...registered.values()][0] : undefined;
+    if (sole === undefined || this.isHost(sole)) return sole;
+    return (await this.owns(sole, root)) ? sole : undefined;
   }
 
   /** Every owner that owns a root on this Host: the Host owner first, then each sole registrant of a root, once. */
@@ -208,12 +283,41 @@ export class OwnerRoots {
     if (!(await this.owns(owner, projectRoot))) throw ownerRootError("project_root_not_owned");
   }
 
-  /** Registers `projectRoot` for `owner` (`RunStore.ensureProject`), to run pipelines from it. Any owner may register any root. */
-  async register(owner: OwnerScope, projectRoot: string): Promise<string> {
-    try {
-      return await this.store.ensureProject(owner, projectRoot);
-    } finally {
-      this.forget();
+  /**
+   * Registers `projectRoot` for `owner` (`RunStore.ensureProject`), to run pipelines from it. The Host owner may
+   * register any folder. Another owner is refused with `project_root_overlaps` when the folder is, holds or sits
+   * inside another owner's, unless it registered that folder before.
+   */
+  register(owner: OwnerScope, projectRoot: string): Promise<string> {
+    return this.registerChecked(owner, projectRoot, { namedDefaults: true });
+  }
+
+  /** One at a time, so two owners cannot both pass the check for overlapping folders. */
+  private registerChecked(owner: OwnerScope, projectRoot: string, check: { namedDefaults: boolean }): Promise<string> {
+    const registered = this.registering.then(async () => {
+      if (!this.isHost(owner)) await this.refuseOverlap(owner, projectRoot, check.namedDefaults);
+      try {
+        return await this.store.ensureProject(owner, projectRoot);
+      } finally {
+        this.forget();
+      }
+    });
+    this.registering = registered.catch(() => undefined);
+    return registered;
+  }
+
+  private async refuseOverlap(owner: OwnerScope, projectRoot: string, namedDefaults: boolean): Promise<void> {
+    this.forget();
+    const root = realpathOfNearest(projectRoot);
+    const already = [...(await this.registrations())].some(
+      ([registeredRoot, registrants]) => registrants.has(owner.id) && realpathOfNearest(registeredRoot) === root,
+    );
+    if (already) return;
+    if (
+      (await this.reachesHostRoots(owner, root)) ||
+      (await this.overlapsOthers(owner, root, { sameRegistration: true, namedDefaults }))
+    ) {
+      throw ownerRootError("project_root_overlaps");
     }
   }
 
@@ -245,7 +349,11 @@ export class OwnerRoots {
     // Registering a root another owner holds would make it a shared catalog and take it from them.
     if (access !== "none" || (await this.registeredByAnyone(named))) throw ownerRootError("project_root_not_owned");
     ensureProjectRootDirectory(named);
-    const registered = await this.register(owner, named);
+    // What the Host names is checked against what is registered, not against its other names.
+    const registered = await this.registerChecked(owner, named, { namedDefaults: false }).catch((error: unknown) => {
+      if (isOwnerRootError(error)) throw ownerRootError("project_root_not_owned");
+      throw error;
+    });
     if (!(await this.owns(owner, registered))) throw ownerRootError("project_root_not_owned");
     return registered;
   }

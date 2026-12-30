@@ -31,22 +31,23 @@ async function setup(defaultProjectRoot?: (owner: typeof ALICE) => string | unde
 }
 
 describe("OwnerRoots", () => {
-  it("gives a root to its one registrant, makes it a shared catalog for several, and keeps the Host owner's roots", async () => {
+  it("gives a root to its one registrant, makes it a shared catalog once the Host owner registers it, and keeps the Host owner's roots", async () => {
     const { cwd, roots } = await setup();
     const own = await dir("sf-owner-roots-own-");
     const shared = await dir("sf-owner-roots-shared-");
     await roots.register(ALICE, own);
     await roots.register(ALICE, shared);
-    await roots.register(BOB, shared);
+    await expect(roots.register(BOB, shared)).rejects.toMatchObject({ code: "project_root_overlaps" });
     await roots.register(HOST, shared);
     expect(await roots.access(ALICE, own)).toBe("owner");
     expect(await roots.access(BOB, own)).toBe("none");
     expect(await roots.access(HOST, own)).toBe("none");
-    for (const owner of [ALICE, BOB, HOST]) expect(await roots.access(owner, shared)).toBe("reader");
+    for (const owner of [ALICE, HOST]) expect(await roots.access(owner, shared)).toBe("reader");
+    expect(await roots.access(BOB, shared)).toBe("none");
     expect(await roots.access(HOST, cwd)).toBe("owner");
     expect(await roots.access(ALICE, cwd)).toBe("reader");
-    // Registering the Host owner's default root shares it for running, never its files.
-    await roots.register(ALICE, cwd);
+    // Another owner cannot register the Host owner's default root.
+    await expect(roots.register(ALICE, cwd)).rejects.toMatchObject({ code: "project_root_overlaps" });
     expect(await roots.access(ALICE, cwd)).toBe("reader");
     expect(await roots.access(HOST, cwd)).toBe("owner");
   });
@@ -59,13 +60,12 @@ describe("OwnerRoots", () => {
     expect(await roots.owners()).toEqual([HOST]);
     await roots.register(ALICE, own);
     await roots.register(ALICE, shared);
-    await roots.register(BOB, shared);
-    await roots.register(BOB, cwd);
+    await roots.register(HOST, shared);
     expect(await roots.ownerOf(own)).toEqual(ALICE);
     expect(await roots.ownerOf(shared)).toBeUndefined();
     expect(await roots.ownerOf(cwd)).toEqual(HOST);
     expect(await roots.ownerOf(unregistered)).toEqual(HOST);
-    // Bob registered only a shared root and the Host owner's root: he owns none.
+    // A shared root is nobody's.
     expect(await roots.owners()).toEqual([HOST, ALICE]);
   });
 
@@ -73,15 +73,15 @@ describe("OwnerRoots", () => {
     const { roots } = await setup();
     const shared = await dir("sf-owner-roots-unreg-");
     await roots.register(ALICE, shared);
-    await roots.register(BOB, shared);
+    await roots.register(HOST, shared);
     expect(await roots.ownerOf(shared)).toBeUndefined();
     // The one registrant left owns it.
-    expect(await roots.unregister(BOB, shared)).toBe(true);
+    expect(await roots.unregister(HOST, shared)).toBe(true);
     expect(await roots.access(ALICE, shared)).toBe("owner");
     expect(await roots.access(BOB, shared)).toBe("none");
     expect(await roots.owners()).toEqual([HOST, ALICE]);
     // Removing a registration the owner does not have changes nothing.
-    expect(await roots.unregister(BOB, shared)).toBe(false);
+    expect(await roots.unregister(HOST, shared)).toBe(false);
     expect(await roots.ownerOf(shared)).toEqual(ALICE);
     // With no registrant left, it is the Host owner's, as any unregistered folder.
     expect(await roots.unregister(ALICE, shared)).toBe(true);
@@ -107,9 +107,9 @@ describe("OwnerRoots", () => {
       "id: gate\nname: gate\nkind: verification\nsource: |\n  export default async function execute() { return { passed: true }; }\n",
     );
     await roots.register(ALICE, shared);
-    await roots.register(BOB, shared);
+    await roots.register(HOST, shared);
     const service = new FunctionService({ store: store.functions, rootAccess: (owner, root) => roots.access(owner, root) });
-    for (const owner of [ALICE, BOB]) {
+    for (const owner of [ALICE, HOST]) {
       const pins = await runWithOwner(owner, () => service.pinRun(shared, `run-${owner.id}`, ["gate"]));
       expect(pins).toEqual([expect.objectContaining({ functionId: "gate", scopeId: `run-${owner.id}` })]);
       await expect(

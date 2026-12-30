@@ -228,16 +228,22 @@ Without `stores.agents` and with a `stores.run` that is not SQLite, the Host has
 
 A Host serving several owners keeps each owner's agents in a project root of their own, registered with `POST /api/projects` as that owner. Agent chat works for any registered root (`?project_root=`).
 
-**Running from a root is shared; owning its files is not.** Any owner may register any root (`POST /api/projects`, or `STAGEFLOW_ENSURE_PROJECT_ROOTS` for the Host owner) to run pipelines from it, and runs, run events and artifacts stay in each owner's scope. Agent definitions, functions and catalog channels, though, are files in a root that a sync reads into one owner's store, so the Host decides whose they are:
+**An owner registers folders of its own.** The Host owner may register any folder (`POST /api/projects`, or `STAGEFLOW_ENSURE_PROJECT_ROOTS`). Any other owner is refused with `400 project_root_overlaps` when the folder is, holds or sits inside another owner's folder: a registered root, the Host owner's default agent root or the workspace catalog, or the default root the Host names another owner. Folders are compared as the filesystem spells them, links followed. An owner may register a folder it already registered, and folders inside its own. The answer does not say whose the other folder is. The one exception is the default root the Host names for the owner itself, which may sit inside a Host folder.
+
+The Host knows another owner's default root only once it has served that owner, or while that owner has a registration. It cannot refuse a folder that is the default root of an owner it has never seen; keep default roots under a folder no owner can register, or choose who may call `POST /api/projects`.
+
+Runs, run events and artifacts stay in each owner's scope. Agent definitions, functions and catalog channels are files in a root that a sync reads into one owner's store, so the Host decides whose they are:
 
 | Root | Its owner (agents, functions, channels: read, write, archive) | Every other owner |
 |------|------|------|
 | The Host owner's default agent root (the Host's `cwd`, or `$STAGEFLOW_HOME/workspace` when `cwd` is not writable) and the workspace catalog (`project_root=workspace`) | The Host owner | Shared catalog |
 | A root exactly one owner registered | That owner | Nothing: the root is not one of theirs |
-| A root two or more owners registered | Nobody: it is a shared catalog for each of them | Nothing, unless they registered it too |
+| A root the Host owner registered after another owner, or two owners registered before overlaps were refused | Nobody: it is a shared catalog for each of them | Nothing, unless they registered it too |
 | A directory no owner registered | The Host owner, as on a local Host | Nothing |
 
-A **shared catalog** root runs pipelines for every owner that registered it, and its function files run as read-only catalog content under the running owner: a stage that uses one pins and calls it in that owner's store. Nothing there is written for anyone, and no agent or channel file there is read into anyone's store. So keep a shared, read-only catalog of pipelines, tasks and functions in one root every owner registers, and each owner's agents in a root only that owner registers. Registering a root another owner registered alone turns it into a shared catalog: that owner's agents and functions there stop syncing (their files and stored history stay). `POST /api/projects` is open to trusted local clients only, so the embedding Host decides which owner registers which root.
+A **shared catalog** root runs pipelines for every owner that registered it, and its function files run as read-only catalog content under the running owner: a stage that uses one pins and calls it in that owner's store. Nothing there is written for anyone, and no agent or channel file there is read into anyone's store. The Host owner makes one by registering a folder another owner has: that owner's agents and functions there stop syncing (their files and stored history stay). An owner cannot join a folder someone else registered. Content every owner should run belongs in the workspace catalog, which owners without a `defaultProjectRoot` see read-only. `POST /api/projects` is open to trusted local clients only, so the embedding Host decides which owner registers which root.
+
+**Registrations stored before overlaps were refused** stay. Where two owners have the same folder, it is a shared catalog, as before. Where one owner's folder holds or sits inside another's, or is another's named default root, an owner other than the Host owner can still list and run from its folder but writes nothing there (`read_only: true`, `project_root_not_owned`), and no agent, channel or trigger file there is read for it. Remove the registration that should not exist (`DELETE /api/projects`, as the owner that made it) to give the other its folder back.
 
 **Removing a registration** (`DELETE /api/projects?project_root=<abs path>`, trusted local clients only, as the request's owner; `RunStore.removeProject`) removes only that owner's registration, and ownership is read again from the registrations left, by the table above:
 
@@ -249,7 +255,7 @@ Name the root as `POST /api/projects` returned it or as it is listed: the folder
 
 Requests about agents, functions and channels (`/api/agents`, `/api/functions`, `/api/channels`, the MCP agent, function, `publish_channel` and `validate` tools, the agent toolkit and the Guide) need a root their owner owns:
 
-- With no `project_root`, the Host owner gets its default root. Another owner gets the root `createHost({ defaultProjectRoot })` names for it, created and registered on first use; with none, or when another owner already registered that root, the request is refused with `400 project_root_required` or `400 project_root_not_owned`.
+- With no `project_root`, the Host owner gets its default root. Another owner gets the root `createHost({ defaultProjectRoot })` names for it, created and registered on first use; with none, or when that root overlaps a registered folder of another owner, the request is refused with `400 project_root_required` or `400 project_root_not_owned`.
 - A named root the owner does not own (another owner's, a shared catalog, the workspace for an owner other than the Host owner) is `400 project_root_not_owned`, or `unknown_project_root` when it is not one of that owner's catalog roots.
 - The agent and function services check the same rule themselves, whatever the caller: an agent call on a root its owner does not own, and a function write there, answer `agent.not_found` or `function.not_found`, and nothing is synced into the wrong store.
 - Agent schedules and public web chat leave out a root its owner does not own, including one listed by `agentRoots`.
