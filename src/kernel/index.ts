@@ -95,9 +95,11 @@ export { LocalRunQueue } from "../runtime/localRunQueue.js";
 export {
   SecretSourceError,
   type SecretSource,
+  type SecretChange,
   type SecretNamespace,
   type SecretSourceErrorCode,
 } from "../secrets/secretSource.js";
+export { MemorySecretSource } from "../secrets/memorySecretSource.js";
 
 export {
   ModelAccessError,

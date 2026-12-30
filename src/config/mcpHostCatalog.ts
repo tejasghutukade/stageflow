@@ -15,12 +15,12 @@ import { KeyedMutex } from "../effect/keyedMutex.js";
 import { runEffect } from "../effect/runEffect.js";
 import { getRequestOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
+import { globalStageflowHome } from "../project/globalHome.js";
 import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
 import {
-  createFileSecretSource,
   mcpSecretsFilePath,
 } from "../secrets/fileSecretSource.js";
+import { hostSecretSource, secretSourceInjected } from "../secrets/hostSecretSource.js";
 import { SecretSourceError, type SecretSource } from "../secrets/secretSource.js";
 import {
   assertSafeMcpUrl,
@@ -49,10 +49,12 @@ function hostError(code: HostMcpError["code"], message: string): HostMcpError {
 export class McpHostStateError extends Error {
   readonly code = "host_state_corrupt" as const;
   readonly file: string;
-  constructor(file: string, detail: string) {
-    super(
-      `MCP host state file "${file}" ${detail}. Fix or remove it; nothing was changed.`,
-    );
+  constructor(
+    file: string,
+    detail: string,
+    message = `MCP host state file "${file}" ${detail}. Fix or remove it; nothing was changed.`,
+  ) {
+    super(message);
     this.name = "McpHostStateError";
     this.file = file;
   }
@@ -74,7 +76,7 @@ type McpSecretsCall = { secrets: SecretSource; owner: OwnerScope };
 
 function mcpSecrets(home: string, source?: SecretSource, owner?: OwnerScope): McpSecretsCall {
   return {
-    secrets: source ?? createFileSecretSource({ credentialRoot: globalCredentialRoot(), home }),
+    secrets: source ?? hostSecretSource(home),
     owner: owner ?? getRequestOwner(),
   };
 }
@@ -92,7 +94,11 @@ function withCatalogLock<T>(home: string, work: (owner: OwnerScope) => Promise<T
   );
 }
 
-function corruptSecrets(home: string): McpHostStateError {
+/** The MCP secrets could not be read: the file is corrupt, or an injected secret source failed. */
+export function unreadableMcpSecrets(home: string): McpHostStateError {
+  if (secretSourceInjected()) {
+    return new McpHostStateError("", "", "The Host's secret source could not be read; nothing was changed.");
+  }
   return new McpHostStateError(
     mcpSecretsFilePath(home),
     "is not a JSON object of secret names to values",
@@ -109,7 +115,7 @@ async function readableMcpSecrets<T>(
   try {
     return await read(mcpSecrets(home, source, owner));
   } catch (err) {
-    if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") throw corruptSecrets(home);
+    if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") throw unreadableMcpSecrets(home);
     throw err;
   }
 }
@@ -456,7 +462,8 @@ async function saveServerLocked(
     writeServer();
   } catch (err) {
     try {
-      if (!hadSecretsFile) {
+      // No file even now means the secrets went to an injected source, which is undone like a file that was there.
+      if (!hadSecretsFile && existsSync(secretsFile)) {
         rmSync(secretsFile, { force: true });
       } else {
         await changeMcpSecrets(

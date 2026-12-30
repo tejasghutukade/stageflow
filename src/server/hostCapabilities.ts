@@ -75,7 +75,7 @@ const STAGE_WORKER_CAPABILITIES: readonly HostCapabilityId[] = ["agent_backend:c
 let stageWorkerBlockers = 0;
 
 /**
- * Held while a Host runs on injected stores or model access: the stage worker would open the local ones instead,
+ * Held while a Host runs on injected stores, blobs, secrets or model access: the stage worker would open the local ones instead,
  * so stages that need it are reported unavailable (`not_configured`). Returns the release; call it once.
  */
 export function claimStageWorkerUnavailable(): () => void {
@@ -162,7 +162,7 @@ export function unavailableStageCapability(
 export function capabilityUnavailableMessage(capability: HostCapabilityId, stageId: string): string {
   const message = `Stage "${stageId}" needs ${capability}, which this Host does not offer`;
   return stageWorkerBlocked() && STAGE_WORKER_CAPABILITIES.includes(capability)
-    ? `${message}: it runs in the stage worker, which a Host on injected stores, blobs or modelAccess does not use`
+    ? `${message}: it runs in the stage worker, which a Host on injected stores, blobs, secrets or modelAccess does not use`
     : message;
 }
 

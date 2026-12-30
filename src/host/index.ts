@@ -35,6 +35,8 @@ import type { ControlTokens } from "../server/controlToken.js";
 import { DEFAULT_PORT } from "../server/createHttpHost.js";
 import { claimStageWorkerUnavailable } from "../server/hostCapabilities.js";
 import { startUiServer, type UiServerHandle } from "../server/http.js";
+import { claimSecretSource, SECRET_SOURCE_CONFLICT } from "../secrets/hostSecretSource.js";
+import type { SecretSource } from "../secrets/secretSource.js";
 import type { TimerStore } from "../timers/timerStore.js";
 
 export type { OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
@@ -85,7 +87,7 @@ export type HostStores = {
    * Managed consumer identity, for every owner: its database (`IdentityStorePort`, checked by
    * `defineIdentityStoreConformance`) and its settings (`IdentitySettingsStore`, checked by
    * `defineIdentitySettingsStoreConformance`). Default: per owner, a SQLite database and `settings.json` under
-   * `$STAGEFLOW_HOME`. Its order API credential and signing key stay in the Host's secret files.
+   * `$STAGEFLOW_HOME`. Its order API credential and signing key go to `secrets`.
    */
   identity?: { store: IdentityStorePort; settings: IdentitySettingsStore };
   /**
@@ -103,6 +105,14 @@ export type CreateHostOptions = {
    * Hosts running in one process must agree on it.
    */
   blobs?: BlobStore;
+  /**
+   * Every secret the Host is given, for every owner: channel connections, triggers, A2A caller tokens, consumer
+   * identity's order API credential and signing key, console MCP secrets and the Cursor key. Read on each use, never
+   * cached. Default: files under `$STAGEFLOW_CREDENTIAL_HOME` and `$STAGEFLOW_HOME/secrets`. With one given the Host
+   * reads and writes none of those files. Must pass `defineSecretSourceConformance`. Hosts running in one process
+   * must agree on it.
+   */
+  secrets?: SecretSource;
   /**
    * How the Host and its Pi stages open model runtimes. Default: the local implementation and the credentials
    * under `$STAGEFLOW_CREDENTIAL_HOME`. With `agent` given, build it with `createPiStagePort({ modelAccess })`.
@@ -235,10 +245,11 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
   const workerBlocked =
     options.modelAccess !== undefined ||
     options.blobs !== undefined ||
+    options.secrets !== undefined ||
     Object.values(stores).some((store) => store !== undefined);
   if (workerBlocked && (process.env[STAGE_EXECUTION_ENV] === "process" || env[STAGE_EXECUTION_ENV] === "process")) {
     throw new CreateHostError(
-      `${STAGE_EXECUTION_ENV}=process runs every stage in the stage worker, which opens local stores and credentials; it cannot be used with injected stores, blobs or modelAccess`,
+      `${STAGE_EXECUTION_ENV}=process runs every stage in the stage worker, which opens local stores and credentials; it cannot be used with injected stores, blobs, secrets or modelAccess`,
     );
   }
   const cwd = options.cwd ?? process.cwd();
@@ -258,9 +269,18 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
     if (error instanceof Error && error.message === ARTIFACT_BLOBS_CONFLICT) throw new CreateHostError(error.message);
     throw error;
   }
+  let uninstallSecrets: () => void;
+  try {
+    uninstallSecrets = claimSecretSource(options.secrets);
+  } catch (error) {
+    uninstallBlobs();
+    if (error instanceof Error && error.message === SECRET_SOURCE_CONFLICT) throw new CreateHostError(error.message);
+    throw error;
+  }
   const releaseWorker = workerBlocked ? claimStageWorkerUnavailable() : () => {};
   const uninstall = () => {
     releaseWorker();
+    uninstallSecrets();
     uninstallBlobs();
   };
   let started: UiServerHandle;

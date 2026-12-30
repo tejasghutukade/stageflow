@@ -2,14 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
-import { SecretSourceError, type SecretNamespace, type SecretSource } from "./secretSource.js";
+import { assertValidSecret, CURSOR_KEY_NAME, MCP_SECRET_NAME } from "./secretRules.js";
+import { SecretSourceError, type SecretChange, type SecretNamespace, type SecretSource } from "./secretSource.js";
 
-export const STORE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 const MAX_STORE_BYTES = 1048576;
-const MAX_SECRET_LENGTH = 8192;
-const MCP_SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const MAX_MCP_SECRET_BYTES = 16 * 1024;
-const CURSOR_KEY_NAME = "api-key";
 
 export function mcpSecretsFilePath(home: string): string {
   return path.join(home, "secrets", "mcp-secrets.json");
@@ -17,28 +13,22 @@ export function mcpSecretsFilePath(home: string): string {
 
 export type FileSecretSourceOptions = { credentialRoot: string; home: string };
 
-export type SecretChange = { name: string; value: string | null };
-
-/** Synchronous view of one namespace for one owner. Only the file implementation can offer it. */
-export interface SyncSecrets {
+/** One namespace's file. The work is synchronous, so a read and the write after it cannot be interleaved. */
+interface SecretFile {
   get(name: string): string | undefined;
   has(name: string): boolean;
   list(): string[];
   set(name: string, value: string): void;
   delete(name: string): void;
   setMany(changes: SecretChange[]): void;
-  deleteWithPrefix(prefix: string): void;
-}
-
-function assertValidSecret(name: string, value: string): void {
-  if (!STORE_NAME_PATTERN.test(name) || value.length === 0 || value.length > MAX_SECRET_LENGTH || /[\r\n\0]/.test(value)) {
-    throw new SecretSourceError("SECRET_INVALID_INPUT");
-  }
 }
 
 /** One JSON file, owner-only, replaced atomically. */
-class CompactJsonStore implements SyncSecrets {
-  constructor(private readonly file: string) {}
+class CompactJsonStore implements SecretFile {
+  constructor(
+    private readonly file: string,
+    private readonly ns: SecretNamespace,
+  ) {}
 
   private read(): Record<string, string> {
     if (!existsSync(this.file)) return {};
@@ -80,7 +70,7 @@ class CompactJsonStore implements SyncSecrets {
   }
 
   set(name: string, value: string): void {
-    assertValidSecret(name, value);
+    assertValidSecret(this.ns, name, value);
     this.write({ ...this.read(), [name]: value });
   }
 
@@ -92,7 +82,7 @@ class CompactJsonStore implements SyncSecrets {
   }
 
   setMany(changes: SecretChange[]): void {
-    for (const { name, value } of changes) if (value !== null) assertValidSecret(name, value);
+    for (const { name, value } of changes) if (value !== null) assertValidSecret(this.ns, name, value);
     if (changes.length === 0) return;
     const values = this.read();
     for (const { name, value } of changes) {
@@ -101,22 +91,10 @@ class CompactJsonStore implements SyncSecrets {
     }
     this.write(values);
   }
-
-  deleteWithPrefix(prefix: string): void {
-    const values = this.read();
-    const kept = Object.fromEntries(Object.entries(values).filter(([name]) => !name.startsWith(prefix)));
-    if (Object.keys(kept).length !== Object.keys(values).length) this.write(kept);
-  }
-}
-
-function assertValidMcpSecret(name: string, value: string): void {
-  if (!MCP_SECRET_NAME.test(name) || value.length === 0 || Buffer.byteLength(value) > MAX_MCP_SECRET_BYTES) {
-    throw new SecretSourceError("SECRET_INVALID_INPUT");
-  }
 }
 
 /** `<home>/secrets/mcp-secrets.json`: pretty JSON with a trailing newline, owner-only, replaced atomically. */
-class McpJsonStore implements SyncSecrets {
+class McpJsonStore implements SecretFile {
   constructor(private readonly file: string) {}
 
   private read(): Record<string, string> {
@@ -168,7 +146,7 @@ class McpJsonStore implements SyncSecrets {
   }
 
   set(name: string, value: string): void {
-    assertValidMcpSecret(name, value);
+    assertValidSecret("mcp", name, value);
     this.write({ ...this.read(), [name]: value });
   }
 
@@ -180,7 +158,7 @@ class McpJsonStore implements SyncSecrets {
   }
 
   setMany(changes: SecretChange[]): void {
-    for (const { name, value } of changes) if (value !== null) assertValidMcpSecret(name, value);
+    for (const { name, value } of changes) if (value !== null) assertValidSecret("mcp", name, value);
     if (changes.length === 0) return;
     const values = this.read();
     for (const { name, value } of changes) {
@@ -189,22 +167,10 @@ class McpJsonStore implements SyncSecrets {
     }
     this.write(values);
   }
-
-  deleteWithPrefix(prefix: string): void {
-    const values = this.read();
-    const kept = Object.fromEntries(Object.entries(values).filter(([name]) => !name.startsWith(prefix)));
-    if (Object.keys(kept).length !== Object.keys(values).length) this.write(kept);
-  }
-}
-
-function assertValidCursorKey(name: string, value: string): void {
-  if (name !== CURSOR_KEY_NAME || value.length === 0 || value.length > MAX_SECRET_LENGTH || /[\r\n\0]/.test(value)) {
-    throw new SecretSourceError("SECRET_INVALID_INPUT");
-  }
 }
 
 /** `<credentialRoot>/agent/cursor-api-key`: one value as the file's text, owner-only. Exposed as `api-key`. */
-class CursorKeyFile implements SyncSecrets {
+class CursorKeyFile implements SecretFile {
   constructor(private readonly file: string) {}
 
   private read(): string | undefined {
@@ -243,7 +209,7 @@ class CursorKeyFile implements SyncSecrets {
   }
 
   set(name: string, value: string): void {
-    assertValidCursorKey(name, value);
+    assertValidSecret("cursor", name, value);
     this.write(value);
   }
 
@@ -258,17 +224,13 @@ class CursorKeyFile implements SyncSecrets {
 
   setMany(changes: SecretChange[]): void {
     for (const { name, value } of changes) {
-      if (value !== null) assertValidCursorKey(name, value);
+      if (value !== null) assertValidSecret("cursor", name, value);
       else if (name !== CURSOR_KEY_NAME) throw new SecretSourceError("SECRET_INVALID_INPUT");
     }
     const last = changes[changes.length - 1];
     if (!last) return;
     if (last.value === null) this.delete(last.name);
     else this.write(last.value);
-  }
-
-  deleteWithPrefix(prefix: string): void {
-    if (CURSOR_KEY_NAME.startsWith(prefix)) this.delete(CURSOR_KEY_NAME);
   }
 }
 
@@ -281,13 +243,13 @@ export function ownerSecretsDirName(owner: OwnerScope): string {
 }
 
 class FileSecretSourceImpl implements SecretSource {
-  private readonly stores = new Map<SecretNamespace, SyncSecrets>();
+  private readonly stores = new Map<SecretNamespace, SecretFile>();
   /** Other owners' channel and identity stores, by owner directory and namespace. */
-  private readonly ownerStores = new Map<string, SyncSecrets>();
+  private readonly ownerStores = new Map<string, SecretFile>();
 
   constructor(private readonly options: FileSecretSourceOptions) {}
 
-  sync(owner: OwnerScope, ns: SecretNamespace): SyncSecrets {
+  private file(owner: OwnerScope, ns: SecretNamespace): SecretFile {
     if (sameOwner(owner, LOCAL_OWNER)) return this.store(ns);
     // Another owner of an embedded Host keeps channel and identity secrets of its own; MCP and Cursor keys stay local.
     if (ns !== "channels" && ns !== "identity") throw new SecretSourceError("SECRET_OWNER_UNSUPPORTED");
@@ -296,12 +258,13 @@ class FileSecretSourceImpl implements SecretSource {
     if (existing) return existing;
     const created = new CompactJsonStore(
       path.join(this.options.credentialRoot, OWNER_SECRETS_DIR, ownerSecretsDirName(owner), `${ns === "channels" ? "channel" : ns}-secrets.json`),
+      ns,
     );
     this.ownerStores.set(key, created);
     return created;
   }
 
-  private store(ns: SecretNamespace): SyncSecrets {
+  private store(ns: SecretNamespace): SecretFile {
     const existing = this.stores.get(ns);
     if (existing) return existing;
     const created = this.create(ns);
@@ -309,37 +272,37 @@ class FileSecretSourceImpl implements SecretSource {
     return created;
   }
 
-  private create(ns: SecretNamespace): SyncSecrets {
+  private create(ns: SecretNamespace): SecretFile {
     const { credentialRoot, home } = this.options;
-    if (ns === "channels") return new CompactJsonStore(path.join(credentialRoot, "channel-secrets.json"));
-    if (ns === "identity") return new CompactJsonStore(path.join(credentialRoot, "identity-secrets.json"));
+    if (ns === "channels") return new CompactJsonStore(path.join(credentialRoot, "channel-secrets.json"), ns);
+    if (ns === "identity") return new CompactJsonStore(path.join(credentialRoot, "identity-secrets.json"), ns);
     if (ns === "mcp") return new McpJsonStore(mcpSecretsFilePath(home));
     if (ns === "cursor") return new CursorKeyFile(path.join(credentialRoot, "agent", "cursor-api-key"));
     throw new SecretSourceError("SECRET_INVALID_INPUT");
   }
 
   async get(owner: OwnerScope, ns: SecretNamespace, name: string): Promise<string | undefined> {
-    return this.sync(owner, ns).get(name);
+    return this.file(owner, ns).get(name);
   }
 
   async has(owner: OwnerScope, ns: SecretNamespace, name: string): Promise<boolean> {
-    return this.sync(owner, ns).has(name);
+    return this.file(owner, ns).has(name);
   }
 
   async list(owner: OwnerScope, ns: SecretNamespace): Promise<string[]> {
-    return this.sync(owner, ns).list();
+    return this.file(owner, ns).list();
   }
 
   async set(owner: OwnerScope, ns: SecretNamespace, name: string, value: string): Promise<void> {
-    this.sync(owner, ns).set(name, value);
+    this.file(owner, ns).set(name, value);
   }
 
   async delete(owner: OwnerScope, ns: SecretNamespace, name: string): Promise<void> {
-    this.sync(owner, ns).delete(name);
+    this.file(owner, ns).delete(name);
   }
 
   async setMany(owner: OwnerScope, ns: SecretNamespace, changes: SecretChange[]): Promise<void> {
-    this.sync(owner, ns).setMany(changes);
+    this.file(owner, ns).setMany(changes);
   }
 }
 
@@ -352,21 +315,4 @@ class FileSecretSourceImpl implements SecretSource {
  */
 export function createFileSecretSource(options: FileSecretSourceOptions): SecretSource {
   return new FileSecretSourceImpl(options);
-}
-
-/**
- * Synchronous access for callers that cannot await (`SecretReader`/`SecretWriter`). Only a source
- * made by `createFileSecretSource` can be bound, because its work is synchronous underneath.
- */
-export function bindSyncSecrets(source: SecretSource, owner: OwnerScope, ns: SecretNamespace): SyncSecrets {
-  if (!(source instanceof FileSecretSourceImpl)) throw new SecretSourceError("SECRET_STORAGE_FAILED");
-  return {
-    get: (name) => source.sync(owner, ns).get(name),
-    has: (name) => source.sync(owner, ns).has(name),
-    list: () => source.sync(owner, ns).list(),
-    set: (name, value) => source.sync(owner, ns).set(name, value),
-    delete: (name) => source.sync(owner, ns).delete(name),
-    setMany: (changes) => source.sync(owner, ns).setMany(changes),
-    deleteWithPrefix: (prefix) => source.sync(owner, ns).deleteWithPrefix(prefix),
-  };
 }

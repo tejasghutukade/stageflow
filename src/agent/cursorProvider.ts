@@ -12,10 +12,9 @@ import { readSecretFromEnvOrFile } from "../config/secretFromEnvOrFile.js";
 import { getRequestOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import {
-  globalCredentialRoot,
   globalStageflowHome,
 } from "../project/globalHome.js";
-import { createFileSecretSource } from "../secrets/fileSecretSource.js";
+import { hostSecretSource } from "../secrets/hostSecretSource.js";
 import type { SecretSource } from "../secrets/secretSource.js";
 import {
   registerProviderSupport,
@@ -198,10 +197,7 @@ export async function readCursorApiKey(
     return fromEnv.trim();
   }
   try {
-    const secrets = source ?? createFileSecretSource({
-      credentialRoot: globalCredentialRoot(),
-      home: globalStageflowHome(),
-    });
+    const secrets = source ?? hostSecretSource();
     return await secrets.get(owner, "cursor", "api-key");
   } catch {
     return undefined;

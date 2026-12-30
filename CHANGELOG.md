@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.70] - 2026-12-29
+
+### Added
+- `stageflow/host`: `createHost({ secrets })` takes a `SecretSource`. Channel, trigger, A2A caller, consumer identity and console MCP secrets and the Cursor key then live there for every owner, and the Host reads and writes no secret file, so a Host whose disk is replaced keeps them. Claude and Cursor stages are unavailable on such a Host, as with injected stores. See [Embedding a Host: Secrets](docs/embedding-a-host.md#secrets). ([#360](https://github.com/tejasghutukade/stageflow/issues/360))
+- `stageflow/kernel`: `MemorySecretSource` and the `SecretChange` type. ([#360](https://github.com/tejasghutukade/stageflow/issues/360))
+
+### Fixed
+- Consumer identity setup changes run one at a time, and an order API setup changes its secrets and address together or not at all. While one is being saved, order calls answer unavailable for a moment, so a new credential is never sent to the old address. ([#360](https://github.com/tejasghutukade/stageflow/issues/360))
+
 ## [0.73.69] - 2026-12-29
 
 ### Changed

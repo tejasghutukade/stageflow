@@ -7,11 +7,11 @@ import {
   assertServerName,
   deleteMcpSecret,
   isMcpHostStateError,
-  McpHostStateError,
   mcpEnvAllowNames,
   parsePastedMcpJson,
   readHostMcpServers,
   removeHostMcpServer,
+  unreadableMcpSecrets,
   requiredVars,
   saveHostMcpServer,
   setMcpSecret,
@@ -35,9 +35,9 @@ import {
 } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
 import { getRequestOwner } from "../owner/context.js";
-import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
+import { globalStageflowHome } from "../project/globalHome.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
-import { createFileSecretSource, mcpSecretsFilePath } from "../secrets/fileSecretSource.js";
+import { hostSecretSource } from "../secrets/hostSecretSource.js";
 import { SecretSourceError } from "../secrets/secretSource.js";
 import { SecretSourceService, secretSourceFromInstance } from "../secrets/secretSourceEffect.js";
 import { HttpBodyError } from "./routeSupport.js";
@@ -53,7 +53,7 @@ async function listedMcpSecretNames(
   home: string,
   source: ProjectMcpRoutesCtx["secretSource"],
 ): Promise<string[]> {
-  const resolved = source ?? createFileSecretSource({ credentialRoot: globalCredentialRoot(), home });
+  const resolved = source ?? hostSecretSource(home);
   try {
     const names = await runEffect(
       Effect.gen(function* () {
@@ -64,10 +64,7 @@ async function listedMcpSecretNames(
     return names.sort();
   } catch (err) {
     if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") {
-      throw new McpHostStateError(
-        mcpSecretsFilePath(home),
-        "is not a JSON object of secret names to values",
-      );
+      throw unreadableMcpSecrets(home);
     }
     throw err;
   }

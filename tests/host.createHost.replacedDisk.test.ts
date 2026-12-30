@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -5,6 +6,7 @@ import { MemoryAgentStore } from "../src/agents/memoryStore.js";
 import { MemoryCatalogDefinitionStore } from "../src/catalog/memoryDefinitionStore.js";
 import type { CreateHostOptions, StageflowHost } from "../src/host/index.js";
 import type { OwnerScope } from "../src/owner/ownerScope.js";
+import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import {
   ALICE,
@@ -12,6 +14,7 @@ import {
   caller,
   mcpAs,
   memoryStores,
+  OWNER_HEADER,
   poll,
   project,
   resolveOwner,
@@ -137,6 +140,30 @@ describe("a Host started on the same stores with an empty disk", () => {
       expect(await listed(second, ALICE, root)).toEqual({
         pipelines: ["hello"], tasks: ["work"], triggers: ["tick"], evals: ["smoke"], dataset: 200,
       });
+    });
+  });
+
+  it("still has a saved secret, and checks a webhook with it", async () => {
+    await withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0", SF_ENGINE: "next" }, async () => {
+      const { start } = await durable({ ...ALL, secrets: new MemorySecretSource() });
+      const first = await start();
+      const root = await emptyProject(first, ALICE);
+      await saveAll(first, ALICE, root);
+      await saved(caller(first, ALICE)("POST", "/api/triggers", {
+        project_root: root, id: "hook", pipeline: "hello", task: "work", kind: "event",
+        event: { source: "webhook", config: { header: "x-signature" } }, secret: "kept-hook-secret",
+      }));
+      await first.close();
+      await replaceDisk(root);
+
+      const second = await start();
+      const deliver = (secret: string) => fetch(`${second.url}/api/triggers/hook/webhook${at(root)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [OWNER_HEADER]: BOB.id, "x-signature": createHmac("sha256", secret).update("{}").digest("hex") },
+        body: "{}",
+      });
+      expect((await deliver("another-secret")).status).toBe(401);
+      expect((await deliver("kept-hook-secret")).status).toBe(201);
     });
   });
 });
