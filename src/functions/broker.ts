@@ -71,6 +71,7 @@ export type FunctionBrokerOptions = {
 };
 
 type ActiveCall = {
+  secrets: SecretRegistry;
   grants: FunctionGrants;
   artifactsRoot?: string;
   workspaceRoot?: string;
@@ -104,7 +105,8 @@ export class FunctionBroker {
   private readonly hostRuntime: HostFunctionRuntime | undefined;
   private readonly env: NodeJS.ProcessEnv;
   private readonly stageflowHome: string;
-  private secretRegistry: SecretRegistry | undefined;
+  /** Calls whose secret names are being read; true once cancelled. */
+  private readonly starting = new Map<string, boolean>();
   private readonly active = new Map<string, ActiveCall>();
 
   constructor(private readonly options: FunctionBrokerOptions = {}) {
@@ -132,10 +134,21 @@ export class FunctionBroker {
     const context = input.context === undefined ? { ok: true as const, value: {} } : assertJsonObject(input.context);
     if (!context.ok) return failure("invalid_input", context.message);
     const envSource = input.env ?? this.env;
-    const env = resolveEnv(grants.env ?? [], envSource, this.secrets());
+    this.starting.set(input.invocationId, false);
+    let secrets: SecretRegistry;
+    let cancelledEarly: boolean;
+    try {
+      secrets = await loadSecretRegistry(this.env, this.stageflowHome, input.owner);
+    } finally {
+      cancelledEarly = this.starting.get(input.invocationId) === true;
+      this.starting.delete(input.invocationId);
+    }
+    if (cancelledEarly) return failure("cancelled", "function execution cancelled");
+    const env = resolveEnv(grants.env ?? [], envSource, secrets);
     if (!env.ok) return failure(env.code, env.message);
     const call: ActiveCall = {
       grants,
+      secrets,
       artifactsRoot: input.roots?.artifacts,
       workspaceRoot: input.roots?.workspace,
       projectRoot: input.projectRoot,
@@ -171,12 +184,11 @@ export class FunctionBroker {
   }
 
   cancel(invocationId: string): Promise<void> {
+    if (this.starting.has(invocationId)) {
+      this.starting.set(invocationId, true);
+      return Promise.resolve();
+    }
     return this.executor.cancel(invocationId);
-  }
-
-  private secrets(): SecretRegistry {
-    this.secretRegistry ??= loadSecretRegistry(this.env, this.stageflowHome);
-    return this.secretRegistry;
   }
 
   private actionDispatched(invocationId: string, request: FunctionCapabilityRequest): boolean {
@@ -202,7 +214,7 @@ export class FunctionBroker {
               requestPath: request.path,
               body: request.body,
               grants: call.grants.apis ?? [],
-              resolveCredential: (name) => credentialValue(this.secrets(), call.env, name),
+              resolveCredential: (name) => credentialValue(call.secrets, call.env, name),
               lookup: call.lookup ?? this.options.lookup,
               dial: call.dial ?? this.options.dial,
               signal,

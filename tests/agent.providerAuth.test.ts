@@ -352,7 +352,7 @@ describe("providerAuth", () => {
       delete process.env.CURSOR_API_KEY;
       delete process.env.CURSOR_API_KEY_FILE;
       try {
-        const missing = detectPiHome(data);
+        const missing = await detectPiHome(data);
         expect(missing.authConfigured).toBe(false);
         expect(missing.cursorApiKeyConfigured).toBe(false);
         expect(missing.source).toBe("sf_owned");
@@ -378,7 +378,7 @@ describe("providerAuth", () => {
 
         await mkdir(path.dirname(operatorCursor), { recursive: true });
         await writeFile(operatorCursor, "cursor-operator-key\n");
-        const withCursor = detectPiHome(data);
+        const withCursor = await detectPiHome(data);
         expect(withCursor.cursorApiKeyConfigured).toBe(true);
         expect(withCursor.authConfigured).toBe(false);
         expect(JSON.stringify(withCursor)).not.toContain("cursor-operator-key");
@@ -387,7 +387,7 @@ describe("providerAuth", () => {
           openai: { type: "api_key", key: "operator-secret" },
         })}\n`;
         await writeFile(operatorAuth, operatorBody);
-        const configured = detectPiHome(data);
+        const configured = await detectPiHome(data);
         expect(configured.authConfigured).toBe(true);
         expect(JSON.stringify(configured)).not.toMatch(
           /operator-secret|data-only-secret|cursor-operator-key/,

@@ -76,7 +76,7 @@ describe("trigger secrets over the API", () => {
       const file = await readFile(path.join(root, "triggers", "hook.trigger.yaml"), "utf8");
       expect(file).toContain("secretRef: store:trigger.hook.secret");
       expect(file).not.toContain(SECRET);
-      expect(defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBe(SECRET);
+      expect(await defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBe(SECRET);
 
       const list = await (await fetch(`${url}/api/triggers`)).text();
       expect(list).not.toContain(SECRET);
@@ -102,12 +102,12 @@ describe("trigger secrets over the API", () => {
       const replaced = await send(`${url}/api/triggers/hook`, "PUT", { ...put, secret: NEXT_SECRET });
       expect(replaced.status).toBe(200);
       expect(await replaced.text()).not.toContain(NEXT_SECRET);
-      expect(defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBe(NEXT_SECRET);
+      expect(await defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBe(NEXT_SECRET);
 
       const cleared = await send(`${url}/api/triggers/hook`, "PUT", { ...put, clear_secret: true });
       expect(cleared.status).toBe(200);
       expect((await cleared.json()).secret_set).toBe(false);
-      expect(defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBeUndefined();
+      expect(await defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBeUndefined();
       const file = await readFile(path.join(root, "triggers", "hook.trigger.yaml"), "utf8");
       expect(file).toContain("store:trigger.hook.secret");
 
@@ -124,17 +124,17 @@ describe("trigger secrets over the API", () => {
 
       const duplicate = await send(`${url}/api/triggers`, "POST", { ...create, secret: NEXT_SECRET });
       expect(duplicate.status).toBe(409);
-      expect(defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBe(SECRET);
+      expect(await defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBe(SECRET);
 
       const dangling = await send(`${url}/api/triggers/hook`, "PUT", {
         project_root: root, pipeline: "missing", kind: "event", enabled: true, event: webhookEvent, secret: NEXT_SECRET,
       });
       expect(dangling.status).toBe(422);
-      expect(defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBe(SECRET);
+      expect(await defaultSecretStore(LOCAL_OWNER).get("trigger.hook.secret")).toBe(SECRET);
 
       const fresh = await send(`${url}/api/triggers`, "POST", { ...create, id: "other", pipeline: "missing", secret: NEXT_SECRET });
       expect(fresh.status).toBe(422);
-      expect(defaultSecretStore(LOCAL_OWNER).get("trigger.other.secret")).toBeUndefined();
+      expect(await defaultSecretStore(LOCAL_OWNER).get("trigger.other.secret")).toBeUndefined();
     });
   });
 
@@ -147,7 +147,7 @@ describe("trigger secrets over the API", () => {
         ...base, kind: "event", event: { source: "webhook", config: { secretRef: "store:bad name!", header: "h" } },
       });
       expect(malformed.status).toBe(400);
-      expect(defaultSecretStore(LOCAL_OWNER).get("trigger.m.secret")).toBeUndefined();
+      expect(await defaultSecretStore(LOCAL_OWNER).get("trigger.m.secret")).toBeUndefined();
     });
   });
 });

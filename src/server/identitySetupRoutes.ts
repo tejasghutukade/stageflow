@@ -67,7 +67,7 @@ export async function handleIdentitySetupRoutes(
   if (pathname !== BASE && !pathname.startsWith(`${BASE}/`)) return false;
   const tail = pathname.slice(BASE.length);
   if (method === "GET" && tail === "") {
-    json(res, 200, runtime ? runtime.status() : { mode: "embedded", enabled: embeddedEnabled });
+    json(res, 200, runtime ? await runtime.status() : { mode: "embedded", enabled: embeddedEnabled });
     return true;
   }
   if (!runtime) {

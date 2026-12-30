@@ -158,9 +158,9 @@ function hostServersOrThrow(): Record<string, Record<string, unknown>> {
   }
 }
 
-function hostSecretsOrThrow(): Record<string, string> {
+async function hostSecretsOrThrow(): Promise<Record<string, string>> {
   try {
-    return readMcpSecrets();
+    return await readMcpSecrets();
   } catch (err) {
     if (isMcpHostStateError(err)) throw new StageMcpError(err.message, "host_state_corrupt");
     throw err;
@@ -495,12 +495,12 @@ function assertResolvedUrlSafe(name: string, resolved: ResolvedMcpServerConfig):
 const VALIDATE_PLACEHOLDER = "<redacted>";
 
 /** The values `${NAME}` may be filled from, by scope. Console secrets win over Host env. */
-function envForScope(
+async function envForScope(
   scope: McpResolveScope,
   stageEnv: NodeJS.ProcessEnv,
   hostEnv: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  const secrets = hostSecretsOrThrow();
+): Promise<NodeJS.ProcessEnv> {
+  const secrets = await hostSecretsOrThrow();
   if (scope.kind === "stage") {
     const declared = new Set(scope.secrets);
     const own = Object.fromEntries(Object.entries(secrets).filter(([n]) => declared.has(n)));
@@ -650,7 +650,7 @@ export async function resolveStageMcpServersDetailed(
   const catalog = await loadMcpCatalog(options.projectRoot, scope ? { scope } : {});
   assertMcpAllowlistKnown(catalog.servers, allowlist);
   const env: NodeJS.ProcessEnv = scope
-    ? envForScope(scope, options.env, options.hostEnv ?? process.env)
+    ? await envForScope(scope, options.env, options.hostEnv ?? process.env)
     : options.env;
   const servers: ResolvedMcpServers = {};
   const origins: Record<string, McpServerOrigin> = {};

@@ -203,7 +203,7 @@ describe("imessage through the registry", () => {
       "connections:", "  - id: im", "    provider: imessage", "    credential: photon-main",
     ].join("\n"));
     const registry = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: dir, providers: [createPhotonImessageProvider()] });
-    const resolved = registry.resolve("im");
+    const resolved = await registry.resolve("im");
     expect(resolved.credential?.secrets).toEqual({ projectId: PROJECT, projectSecret: SECRET });
     expect(JSON.stringify(resolved)).not.toContain(SECRET);
     await writeFile(path.join(dir, "connections.yaml"), ["version: 1", "connections:", "  - id: im", "    provider: imessage"].join("\n"));

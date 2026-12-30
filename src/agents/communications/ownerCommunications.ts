@@ -157,7 +157,7 @@ export class OwnerCommunications {
       unit.listeners = new ChannelSupervisor({
         service,
         projectRoot: async () => unit.roots,
-        resolve: (id) => connections.resolve?.(id),
+        resolve: async (id) => connections.resolve?.(id),
         deliver: (message) => this.deliver(owner, message),
         log: options.logError,
       });
@@ -271,16 +271,16 @@ export class OwnerCommunications {
   }
 
   /** How people reach `owner`'s connection, when the provider can tell. */
-  contact(owner: OwnerScope, connectionId: string): Promise<{ provider: string; contact: ContactInfo } | undefined> {
+  async contact(owner: OwnerScope, connectionId: string): Promise<{ provider: string; contact: ContactInfo } | undefined> {
     const host = this.options.channels(owner);
-    const provider = (() => {
+    const provider = await (async () => {
       try {
-        return host?.registry.resolve(connectionId, false).provider;
+        return (await host?.registry.resolve(connectionId, false))?.provider;
       } catch {
         return undefined;
       }
     })();
-    if (provider === undefined) return Promise.resolve(undefined);
+    if (provider === undefined) return undefined;
     return channelInboundConnections(() => host)
       .contact!(connectionId)
       .then((contact) => (contact ? { provider, contact } : undefined));

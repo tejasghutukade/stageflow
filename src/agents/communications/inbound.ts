@@ -12,12 +12,12 @@ import { parseTelegramInbound, verifyTelegramSecret } from "./telegram.js";
 
 /** What the router needs from the Host's connections: who a connection is, and how to answer on it. */
 export type InboundConnections = {
-  find(connectionId: string): { provider: string; secret: string | undefined } | undefined;
+  find(connectionId: string): Promise<{ provider: string; secret: string | undefined } | undefined>;
   reply(connectionId: string, to: string, text: string, operationKey: string): Promise<void>;
   /** How people reach the connection (the number to text), when the provider can tell. */
   contact?(connectionId: string): Promise<ContactInfo | undefined>;
   /** The connection with its secrets, for providers the Host listens on itself (a stream instead of a webhook). */
-  resolve?(connectionId: string): ListenerConnection | undefined;
+  resolve?(connectionId: string): Promise<ListenerConnection | undefined>;
 };
 
 export type ListenerConnection = {
@@ -73,7 +73,7 @@ export class AgentInboundRouter {
   }
 
   async handle(connectionId: string, headers: Headers, rawBody: string): Promise<InboundResponse> {
-    const connection = this.options.connections.find(connectionId);
+    const connection = await this.options.connections.find(connectionId);
     if (!connection || connection.secret === undefined || !WEBHOOK_PROVIDERS.has(connection.provider)) return { status: 404 };
     const verified = this.verify(connection.provider, connection.secret, connectionId, headers, rawBody);
     if (!verified) return { status: 401 };

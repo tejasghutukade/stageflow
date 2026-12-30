@@ -307,17 +307,19 @@ export async function loadPublicationRegistry(
   const origin = normalizePublicUrl(config.public_url);
   requireUnique(config.callers.map((caller) => caller.id), "caller ID");
   requireUnique(config.publications.map((publication) => publication.id), "publication ID");
-  const credentials = config.callers.map((caller) => {
+  const credentials: Array<{ id: string; hash: Buffer; source: "store" | "env"; allow_run_stage: boolean }> = [];
+  for (const caller of config.callers) {
     const allow_run_stage = caller.allow_run_stage;
     if (caller.token_store !== undefined) {
-      const stored = secrets.get(caller.token_store);
+      const stored = await secrets.get(caller.token_store);
       if (!stored || !/^[0-9a-f]{64}$/.test(stored)) throw new Error(`Caller ${caller.id} has no token digest in the credential store entry ${caller.token_store}`);
-      return { id: caller.id, hash: Buffer.from(stored, "hex"), source: "store" as const, allow_run_stage };
+      credentials.push({ id: caller.id, hash: Buffer.from(stored, "hex"), source: "store", allow_run_stage });
+      continue;
     }
     const token = env[caller.token_env!];
     if (!token || /\s/.test(token) || token.length < 32) throw new Error(`Caller ${caller.id} requires a token of at least 32 characters in ${caller.token_env}`);
-    return { id: caller.id, hash: digest(token), source: "env" as const, allow_run_stage };
-  });
+    credentials.push({ id: caller.id, hash: digest(token), source: "env", allow_run_stage });
+  }
   requireUnique(credentials.map((credential) => credential.hash.toString("hex")), "caller credential");
   const publications: Publication[] = [];
   for (const entry of config.publications) {

@@ -13,16 +13,16 @@ export function isSecretRef(value: unknown): value is SecretRef {
  * Resolves `env:NAME` with the repo's `NAME` / `NAME_FILE` convention, or `store:NAME` from the
  * console secret store. Errors carry the connection id and field only, never a value or path.
  */
-export function resolveSecretRef(
+export async function resolveSecretRef(
   ref: SecretRef,
   env: NodeJS.ProcessEnv,
   where: { connectionId: string; field: string },
   store?: SecretReader,
-): string {
+): Promise<string> {
   let value: string | undefined;
   if (ref.startsWith("store:")) {
     try {
-      value = store?.get(ref.slice("store:".length));
+      value = await store?.get(ref.slice("store:".length));
     } catch {
       throw new ChannelError("CHANNEL_SECRET_UNAVAILABLE", false, where);
     }
@@ -39,14 +39,14 @@ export function resolveSecretRef(
   return value;
 }
 
-export function resolveSecrets(
+export async function resolveSecrets(
   refs: Readonly<Record<string, SecretRef>>,
   env: NodeJS.ProcessEnv,
   connectionId: string,
   store?: SecretReader,
-): Record<string, string> {
+): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  for (const [field, ref] of Object.entries(refs)) out[field] = resolveSecretRef(ref, env, { connectionId, field }, store);
+  for (const [field, ref] of Object.entries(refs)) out[field] = await resolveSecretRef(ref, env, { connectionId, field }, store);
   return out;
 }
 

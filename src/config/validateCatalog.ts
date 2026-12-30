@@ -642,12 +642,12 @@ async function findingsForMemories(
   return findings;
 }
 
-function findingsForStageSecrets(
+async function findingsForStageSecrets(
   cwd: string,
   pipelinePath: string,
   loaded: LoadedPipeline,
-): ValidationFinding[] {
-  const registry = loadSecretRegistry(process.env);
+): Promise<ValidationFinding[]> {
+  const registry = await loadSecretRegistry(process.env);
   const findings: ValidationFinding[] = [];
   for (const stage of loaded.stages) {
     for (const decl of stage.secrets ?? []) {
@@ -957,7 +957,7 @@ async function runPipelineValidation(
 
   findings.push(...(await findingsForStageMcpCatalog(cwd, outcome.value)));
   findings.push(...(await findingsForHostCapabilities(cwd, pipelinePath, outcome.value, projectRoot)));
-  findings.push(...findingsForStageSecrets(cwd, pipelinePath, outcome.value));
+  findings.push(...(await findingsForStageSecrets(cwd, pipelinePath, outcome.value)));
   findings.push(
     ...findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders, options.owner),
   );

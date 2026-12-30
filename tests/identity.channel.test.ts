@@ -273,7 +273,7 @@ async function consumerHelpRouter(fixture: AgentsFixture, auth: ConsumerAuthoriz
   await service.setEnabled(project, "help", true, { source: "console" });
   const replies: string[] = [];
   const connections: InboundConnections = {
-    find: () => ({ provider: "imessage", secret: "x" }),
+    find: async () => ({ provider: "imessage", secret: "x" }),
     reply: async (_id, _to, text) => { replies.push(text); },
   };
   const chat = new AgentChatController({ service, backend, consumerAuthorization: auth });

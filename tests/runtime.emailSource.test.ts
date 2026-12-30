@@ -405,6 +405,34 @@ describe("EmailSource", () => {
     }
   });
 
+  it("opens no mailbox when it is stopped while the password is being read", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      await seedCatalog(root, ["email-store.trigger.yaml"]);
+      clearFindProjectRootCacheForTests();
+      const store = await storeForCatalog(root);
+      const fake = makeFakeClient({ uidNext: 5, fetchImpl: () => [] });
+      let release: (value: string) => void = () => {};
+      let asked: () => void = () => {};
+      const reading = new Promise<void>((resolve) => { asked = resolve; });
+      const source = new EmailSource({
+        owner: LOCAL_OWNER,
+        store, cwd: root, env: {}, logError: vi.fn(),
+        secrets: { get: () => { asked(); return new Promise((resolve) => { release = resolve; }); } },
+        createEmailClient: () => fake.client,
+      });
+      const started = source.start(async () => {});
+      await reading;
+      await source.stop();
+      release("store-password");
+      await started;
+      expect(fake.connect).not.toHaveBeenCalled();
+    } finally {
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
+
   it("reads the password from a store: secretRef, and skips the mailbox without leaking when it is unset", async () => {
     const { root, cleanup } = await initTempGitRepo();
     try {
@@ -418,7 +446,7 @@ describe("EmailSource", () => {
       const missing = new EmailSource({
         owner: LOCAL_OWNER,
         store, cwd: root, env: { EMAIL_PASSWORD: "env-secret" }, logError,
-        secrets: { get: () => undefined },
+        secrets: { get: async () => undefined },
         createEmailClient: () => missingFake.client,
       });
       await missing.start(onFire);
@@ -431,7 +459,7 @@ describe("EmailSource", () => {
       const present = new EmailSource({
         owner: LOCAL_OWNER,
         store, cwd: root, env: {}, logError,
-        secrets: { get: (name) => (name === "trigger.email-store.secret" ? "store-password" : undefined) },
+        secrets: { get: async (name) => (name === "trigger.email-store.secret" ? "store-password" : undefined) },
         createEmailClient: (config) => { passwords.push(config.password); return presentFake.client; },
       });
       await present.start(onFire);

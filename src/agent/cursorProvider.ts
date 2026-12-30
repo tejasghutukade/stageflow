@@ -15,7 +15,7 @@ import {
   globalCredentialRoot,
   globalStageflowHome,
 } from "../project/globalHome.js";
-import { bindSyncSecrets, createFileSecretSource } from "../secrets/fileSecretSource.js";
+import { createFileSecretSource } from "../secrets/fileSecretSource.js";
 import type { SecretSource } from "../secrets/secretSource.js";
 import {
   registerProviderSupport,
@@ -183,11 +183,11 @@ export function cursorCredentialMissingReason(): string {
   return "Cursor API key is missing from the credential root. Configure credentials via `sf providers` / the operator console Providers page, then retry.";
 }
 
-export function readCursorApiKey(
+export async function readCursorApiKey(
   env: NodeJS.ProcessEnv = process.env,
   source?: SecretSource,
   owner: OwnerScope = getRequestOwner(),
-): string | undefined {
+): Promise<string | undefined> {
   let fromEnv: string | undefined;
   try {
     fromEnv = readSecretFromEnvOrFile(env, "CURSOR_API_KEY");
@@ -202,20 +202,20 @@ export function readCursorApiKey(
       credentialRoot: globalCredentialRoot(),
       home: globalStageflowHome(),
     });
-    return bindSyncSecrets(secrets, owner, "cursor").get("api-key");
+    return await secrets.get(owner, "cursor", "api-key");
   } catch {
     return undefined;
   }
 }
 
-export function getCursorHostStatus(
+export async function getCursorHostStatus(
   env: NodeJS.ProcessEnv = process.env,
   owner?: OwnerScope,
-): {
+): Promise<{
   cursorSdkReady: boolean;
   cursorApiKeyConfigured: boolean;
-} {
-  const key = readCursorApiKey(env, undefined, owner ?? getRequestOwner());
+}> {
+  const key = await readCursorApiKey(env, undefined, owner ?? getRequestOwner());
   return {
     cursorSdkReady: resolveCursorExtensionPath() !== undefined,
     cursorApiKeyConfigured: key !== undefined,

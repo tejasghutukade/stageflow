@@ -2,12 +2,12 @@ import { readConnectionsText, writeConnectionsText } from "./configWriter.js";
 
 /** What the edit module needs from the secret store. `ChannelSecretStore` satisfies it. */
 export interface SecretWriter {
-  get(name: string): string | undefined;
-  set(name: string, value: string): void;
-  delete(name: string): void;
+  get(name: string): Promise<string | undefined>;
+  set(name: string, value: string): Promise<void>;
+  delete(name: string): Promise<void>;
   /** All or none: either every change is stored or the store is left as it was. */
-  setMany(changes: Array<{ name: string; value: string | null }>): void;
-  deleteWithPrefix(prefix: string): void;
+  setMany(changes: Array<{ name: string; value: string | null }>): Promise<void>;
+  deleteWithPrefix(prefix: string): Promise<void>;
 }
 
 export type ConnectionEdit = {
@@ -34,23 +34,24 @@ export type ConnectionEditsOptions = {
 export class ConnectionEdits {
   constructor(private readonly options: ConnectionEditsOptions) {}
 
-  apply(edit: ConnectionEdit): void {
+  async apply(edit: ConnectionEdit): Promise<void> {
     const { store } = this.options;
     const file = this.options.file();
-    const text = readConnectionsText(file);
+    // An unreadable file fails the edit before any secret is written.
+    readConnectionsText(file);
     const previous: Array<{ name: string; value: string | null }> = [];
     let drop: readonly string[] = [];
     try {
       const entries = Object.entries(edit.secrets ?? {});
-      for (const [name] of entries) previous.push({ name, value: store.get(name) ?? null });
-      if (entries.length > 0) store.setMany(entries.map(([name, value]) => ({ name, value })));
-      const next = edit.rewrite(text);
+      for (const [name] of entries) previous.push({ name, value: (await store.get(name)) ?? null });
+      if (entries.length > 0) await store.setMany(entries.map(([name, value]) => ({ name, value })));
+      const next = edit.rewrite(readConnectionsText(file));
       this.options.validate(next.text);
       writeConnectionsText(file, next.text);
       drop = next.dropSecretPrefixes ?? [];
     } catch (error) {
       try {
-        if (previous.length > 0) store.setMany(previous);
+        if (previous.length > 0) await store.setMany(previous);
       } catch {
         /* restoring is best effort; the original error is the one to report */
       }
@@ -58,7 +59,7 @@ export class ConnectionEdits {
     }
     for (const prefix of drop) {
       try {
-        store.deleteWithPrefix(prefix);
+        await store.deleteWithPrefix(prefix);
       } catch {
         /* an orphaned secret is harmless and is overwritten if the id is reused */
       }

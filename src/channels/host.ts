@@ -122,12 +122,13 @@ function hashOf(parts: unknown): string {
 }
 
 function channelSync<A>(run: () => A, connectionId?: string): Effect.Effect<A, ChannelError> {
-  return Effect.try({
-    try: run,
-    catch: (error) => error instanceof ChannelError
-      ? error
-      : new ChannelError("CHANNEL_CONNECTION_FAILED", false, connectionId === undefined ? undefined : { connectionId }),
-  });
+  return Effect.try({ try: run, catch: (error) => channelFailure(error, connectionId) });
+}
+
+function channelFailure(error: unknown, connectionId?: string): ChannelError {
+  return error instanceof ChannelError
+    ? error
+    : new ChannelError("CHANNEL_CONNECTION_FAILED", false, connectionId === undefined ? undefined : { connectionId });
 }
 
 function stageChannelSendEffect(
@@ -149,7 +150,10 @@ function stageChannelSendEffect(
     const connectionId = channel.connection;
     const target = yield* channelSync(() => host.registry.validateTarget(connectionId, channelTarget(channel)), connectionId);
     const provider = yield* channelSync(() => host.registry.providerFor(connectionId), connectionId);
-    const connection = yield* channelSync(() => host.registry.resolve(connectionId), connectionId);
+    const connection = yield* Effect.tryPromise({
+      try: () => host.registry.resolve(connectionId),
+      catch: (error): ChannelError => channelFailure(error, connectionId),
+    });
     const message: OutboundMessage = { text: input.text, ...(input.subject !== undefined ? { subject: input.subject } : {}) };
     const operationKey = hashOf([runId, stageId, key, input.operationKey]);
     noteFeatureUsed("channel");

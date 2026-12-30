@@ -137,9 +137,9 @@ describe("pipeline triggers on an embedded Host serving several owners", () => {
       expect((await asAlice("POST", "/api/triggers", hook(rootA, "alice-hook-secret"))).status).toBe(201);
       expect((await asBob("POST", "/api/triggers", hook(rootB, "bob-hook-secret"))).status).toBe(201);
       const credentials = createFileSecretSource({ credentialRoot: globalCredentialRoot(), home: globalCredentialRoot() });
-      expect(new ChannelSecretStore(credentials, ALICE).get("trigger.hook.secret")).toBe("alice-hook-secret");
-      expect(new ChannelSecretStore(credentials, BOB).get("trigger.hook.secret")).toBe("bob-hook-secret");
-      expect(new ChannelSecretStore(credentials, HOST_OWNER).has("trigger.hook.secret")).toBe(false);
+      expect(await new ChannelSecretStore(credentials, ALICE).get("trigger.hook.secret")).toBe("alice-hook-secret");
+      expect(await new ChannelSecretStore(credentials, BOB).get("trigger.hook.secret")).toBe("bob-hook-secret");
+      expect(await new ChannelSecretStore(credentials, HOST_OWNER).has("trigger.hook.secret")).toBe(false);
 
       const deliver = (owner: OwnerScope, root: string, secret: string) => {
         const body = JSON.stringify({ action: "opened" });

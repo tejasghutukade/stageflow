@@ -86,7 +86,7 @@ const tryChannelPromise = <A>(work: () => Promise<A>) =>
 const runChannelPromise = <A>(work: () => Promise<A>): Promise<A> => runEffect(tryChannelPromise(work));
 
 const applyConnectionEdit = (connectionEdits: ConnectionEdits, edit: ConnectionEdit) =>
-  Effect.sync(() => connectionEdits.apply(edit));
+  tryChannelPromise(() => connectionEdits.apply(edit));
 
 /**
  * Host-side read and edit model for the Connections page. A `connections.yaml` that fails to load
@@ -190,7 +190,7 @@ export function startChannelService(
     return refs;
   };
 
-  const draft = (input: z.infer<typeof createSchema>, id: string): ResolvedConnection => {
+  const draft = async (input: z.infer<typeof createSchema>, id: string): Promise<ResolvedConnection> => {
     const registry = requireHost().registry;
     const provider = registry.providerById(input.provider);
     const config = provider.validateConfig(input.config);
@@ -200,7 +200,7 @@ export function startChannelService(
     for (const field of provider.secrets.required) if (!(field in input.secrets)) throw invalid(field);
     let credential: ResolvedConnection["credential"];
     if (provider.credentialProvider) {
-      if (typeof input.credential === "string") credential = registry.resolveCredential(input.credential);
+      if (typeof input.credential === "string") credential = await registry.resolveCredential(input.credential);
       else if (input.credential) credential = { id: input.credential.id ?? "draft", provider: provider.credentialProvider, secrets: input.credential.secrets };
       else throw invalid("credential");
     } else if (input.credential) {
@@ -262,7 +262,7 @@ export function startChannelService(
     test(input) {
       return runChannelPromise(async () => {
         const parsed = parseCreate(input);
-        const connection = draft(parsed, parsed.id ?? "draft");
+        const connection = await draft(parsed, parsed.id ?? "draft");
         const provider = requireHost().registry.providerById(parsed.provider);
         const checkedAt = new Date().toISOString();
         try {
@@ -281,7 +281,7 @@ export function startChannelService(
         const provider = registry.providerById(parsed.provider);
         const id = parsed.id ?? uniqueId(parsed.provider, candidate => registry.hasConnection(candidate));
         if (registry.hasConnection(id)) throw new ChannelError("CHANNEL_OPERATION_CONFLICT", false, { connectionId: id });
-        draft(parsed, id);
+        await draft(parsed, id);
 
         const secrets: Record<string, string> = {};
         let credentialYaml: { id: string; provider: string; secrets: Record<string, string> } | undefined;

@@ -155,7 +155,7 @@ describe("reply delivery", () => {
     await service.setEnabled(project, "help", true, { source: "console" });
     const sends: string[] = [];
     const connections: InboundConnections = {
-      find: () => ({ provider: "imessage", secret: "x" }),
+      find: async () => ({ provider: "imessage", secret: "x" }),
       reply: async (_id, _to, text) => { sends.push(text); },
     };
     const backend = scriptedBackend((messages) => {

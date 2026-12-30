@@ -278,7 +278,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       mcp: { servers: resolvedMcp, lifecycle: "lazy" },
       onModelRuntime: async (modelRuntime) => {
         if (!isCursorModelRef(modelId)) return;
-        const key = readCursorApiKey(process.env, undefined, owner);
+        const key = await readCursorApiKey(process.env, undefined, owner);
         if (!key) throw new AgentError("agent.backend_unavailable", cursorCredentialMissingReason());
         await modelRuntime.setRuntimeApiKey("cursor", key);
       },

@@ -46,7 +46,7 @@ export class ChannelSupervisor {
       service: Pick<AgentService, "list" | "onChange">;
       /** The roots whose agents this supervisor listens for: one owner's, so one connection is listened to once. */
       projectRoot: string | (() => Promise<string[]>);
-      resolve: (connectionId: string) => ListenerConnection | undefined;
+      resolve: (connectionId: string) => Promise<ListenerConnection | undefined>;
       deliver: (message: AgentInboundMessage) => Promise<unknown>;
       log: (message: string) => void;
       factories?: Record<string, ListenerFactory>;
@@ -77,14 +77,14 @@ export class ChannelSupervisor {
     const agents = listed.flatMap((entry) => (entry.status === "fulfilled" ? entry.value : []));
     const wanted = new Set(agents.filter((agent) => agent.enabled && agent.channelConnection).map((agent) => agent.channelConnection!));
     for (const [id, entry] of [...this.running]) {
-      const connection = wanted.has(id) ? this.options.resolve(id) : undefined;
+      const connection = wanted.has(id) ? await this.options.resolve(id) : undefined;
       if (connection && fingerprintOf(connection) === entry.fingerprint) continue;
       await entry.listener.stop().catch(() => undefined);
       this.running.delete(id);
     }
     for (const id of [...wanted].sort()) {
       if (this.running.has(id) || this.stopped) continue;
-      const connection = this.options.resolve(id);
+      const connection = await this.options.resolve(id);
       const factory = connection ? (this.options.factories ?? DEFAULT_FACTORIES)[connection.provider] : undefined;
       if (!connection || !factory) continue;
       // Two connections can point at one inbox; a second stream would deliver every message twice.

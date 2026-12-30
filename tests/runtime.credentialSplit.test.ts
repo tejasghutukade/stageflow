@@ -113,7 +113,7 @@ describe("credential root split from the data directory", () => {
       expect(existsSync(dataAuth)).toBe(false);
       expect(existsSync(operatorAuth)).toBe(false);
 
-      expect(detectPiHome(cwd)).toMatchObject({
+      expect(await detectPiHome(cwd)).toMatchObject({
         source: "sf_owned",
         authConfigured: false,
       });
@@ -132,7 +132,7 @@ describe("credential root split from the data directory", () => {
       expect(loginAuthPath).toBe(operatorAuth);
       expect(await readFile(operatorAuth, "utf8")).toBe(USABLE_AUTH);
       expect(existsSync(dataAuth)).toBe(false);
-      expect(detectPiHome(cwd).authConfigured).toBe(true);
+      expect((await detectPiHome(cwd)).authConfigured).toBe(true);
 
       const create = vi
         .spyOn(ModelRuntime, "create")
@@ -160,7 +160,7 @@ describe("credential root split from the data directory", () => {
       expect(unused).toMatch(/is not used/i);
       expect(await readFile(dataAuth, "utf8")).toBe(USABLE_AUTH);
       expect(existsSync(operatorAuth)).toBe(false);
-      expect(detectPiHome(cwd).authConfigured).toBe(false);
+      expect((await detectPiHome(cwd)).authConfigured).toBe(false);
       });
     } finally {
       restoreEnv("HOME", prev.HOME);

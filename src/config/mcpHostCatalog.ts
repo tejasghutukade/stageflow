@@ -9,16 +9,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { Effect } from "effect";
 import { STAGEFLOW_MCP_SERVER_NAME } from "../agent/claudeTools.js";
+import { KeyedMutex } from "../effect/keyedMutex.js";
+import { runEffect } from "../effect/runEffect.js";
 import { getRequestOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
 import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
 import {
-  bindSyncSecrets,
   createFileSecretSource,
   mcpSecretsFilePath,
-  type SyncSecrets,
 } from "../secrets/fileSecretSource.js";
 import { SecretSourceError, type SecretSource } from "../secrets/secretSource.js";
 import {
@@ -69,11 +70,25 @@ export function hostMcpCatalogPath(home: string = globalStageflowHome()): string
   return path.join(home, "mcp", ".mcp.json");
 }
 
-function mcpSecrets(home: string, source?: SecretSource, owner?: OwnerScope): SyncSecrets {
-  return bindSyncSecrets(
-    source ?? createFileSecretSource({ credentialRoot: globalCredentialRoot(), home }),
-    owner ?? getRequestOwner(),
-    "mcp",
+type McpSecretsCall = { secrets: SecretSource; owner: OwnerScope };
+
+function mcpSecrets(home: string, source?: SecretSource, owner?: OwnerScope): McpSecretsCall {
+  return {
+    secrets: source ?? createFileSecretSource({ credentialRoot: globalCredentialRoot(), home }),
+    owner: owner ?? getRequestOwner(),
+  };
+}
+
+const catalogLocks = new KeyedMutex();
+
+/**
+ * One change at a time per home: a server and the secrets it names are saved together. The owner is read before
+ * waiting, since a waiter may be resumed in another request's async context.
+ */
+function withCatalogLock<T>(home: string, work: (owner: OwnerScope) => Promise<T>): Promise<T> {
+  const owner = getRequestOwner();
+  return runEffect(
+    catalogLocks.withLock(path.resolve(home), Effect.tryPromise({ try: () => work(owner), catch: (cause) => cause as Error })),
   );
 }
 
@@ -85,14 +100,14 @@ function corruptSecrets(home: string): McpHostStateError {
 }
 
 /** Reads through the secret source; an unreadable or malformed file is a McpHostStateError, never empty. */
-function readableMcpSecrets<T>(
+async function readableMcpSecrets<T>(
   home: string,
-  read: (secrets: SyncSecrets) => T,
+  read: (call: McpSecretsCall) => Promise<T>,
   source?: SecretSource,
   owner?: OwnerScope,
-): T {
+): Promise<T> {
   try {
-    return read(mcpSecrets(home, source, owner));
+    return await read(mcpSecrets(home, source, owner));
   } catch (err) {
     if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") throw corruptSecrets(home);
     throw err;
@@ -100,13 +115,14 @@ function readableMcpSecrets<T>(
 }
 
 /** Checks the file can be trusted before any change, so a write failure is not reported as corruption. */
-function changeMcpSecrets<T>(
+async function changeMcpSecrets<T>(
   home: string,
-  change: (secrets: SyncSecrets) => T,
-  source?: SecretSource,
-): T {
-  readableMcpSecrets(home, (secrets) => secrets.list(), source);
-  return change(mcpSecrets(home, source));
+  change: (call: McpSecretsCall) => Promise<T>,
+  source: SecretSource | undefined,
+  owner: OwnerScope,
+): Promise<T> {
+  await readableMcpSecrets(home, (call) => call.secrets.list(call.owner, "mcp"), source, owner);
+  return change(mcpSecrets(home, source, owner));
 }
 
 /** Write via a uniquely named tmp file created with the final mode, then rename into place. */
@@ -394,49 +410,65 @@ export type SaveServerResult = {
  * Both files are read first (a corrupt one aborts before anything is written). The secrets file is
  * written before the catalog and put back if the catalog write fails.
  */
-export function saveHostMcpServer(
+export async function saveHostMcpServer(
   name: string,
   entry: unknown,
   home: string = globalStageflowHome(),
   source?: SecretSource,
-): SaveServerResult {
+): Promise<SaveServerResult> {
   const validated = validateServerEntry(name, entry);
-  const secrets = readMcpSecrets(home, source);
-  const servers = readHostMcpServers(home);
+  return withCatalogLock(home, (owner) => saveServerLocked(name, validated, home, source, owner));
+}
+
+async function saveServerLocked(
+  name: string,
+  validated: Record<string, unknown>,
+  home: string,
+  source: SecretSource | undefined,
+  owner: OwnerScope,
+): Promise<SaveServerResult> {
+  const secrets = await readMcpSecrets(home, source, owner);
+  // Fails before anything is written when the catalog is corrupt.
+  readHostMcpServers(home);
   const { entry: stored, secrets: pending } = extractSecrets(
     validated,
     (key, value, taken) => secretNameFor(key, name, value, taken),
     secrets,
   );
   for (const secretName of Object.keys(pending)) assertUsableSecret(secretName, pending[secretName]!);
-  servers[name] = stored;
+  // Read again right before writing: a server removed while the secrets were stored stays removed.
+  const writeServer = () => writeHostMcpServers({ ...readHostMcpServers(home), [name]: stored }, home);
   const names = Object.keys(pending);
   if (names.length === 0) {
-    writeHostMcpServers(servers, home);
+    writeServer();
     return { name, secretsStored: [] };
   }
   const secretsFile = mcpSecretsFilePath(home);
   const hadSecretsFile = existsSync(secretsFile);
-  changeMcpSecrets(
+  await changeMcpSecrets(
     home,
-    (store) =>
-      store.setMany(names.map((secretName) => ({ name: secretName, value: pending[secretName]! }))),
+    ({ secrets: store }) =>
+      store.setMany(owner, "mcp", names.map((secretName) => ({ name: secretName, value: pending[secretName]! }))),
     source,
+    owner,
   );
   try {
-    writeHostMcpServers(servers, home);
+    writeServer();
   } catch (err) {
     try {
       if (!hadSecretsFile) {
         rmSync(secretsFile, { force: true });
       } else {
-        changeMcpSecrets(
+        await changeMcpSecrets(
           home,
-          (store) =>
+          ({ secrets: store }) =>
             store.setMany(
+              owner,
+              "mcp",
               names.map((secretName) => ({ name: secretName, value: secrets[secretName] ?? null })),
             ),
           source,
+          owner,
         );
       }
     } catch {
@@ -476,14 +508,22 @@ export function parsePastedMcpJson(raw: unknown): Record<string, unknown> {
   return inner;
 }
 
-export function readMcpSecrets(
+export async function readMcpSecrets(
   home: string = globalStageflowHome(),
   source?: SecretSource,
   owner?: OwnerScope,
-): Record<string, string> {
+): Promise<Record<string, string>> {
   return readableMcpSecrets(
     home,
-    (store) => Object.fromEntries(store.list().map((name) => [name, store.get(name)!])),
+    async (call) => {
+      const out: Record<string, string> = {};
+      for (const name of await call.secrets.list(call.owner, "mcp")) {
+        const value = await call.secrets.get(call.owner, "mcp", name);
+        // Deleted between the list and the read.
+        if (value !== undefined) out[name] = value;
+      }
+      return out;
+    },
     source,
     owner,
   );
@@ -498,36 +538,41 @@ function assertUsableSecret(name: string, value: string): void {
   }
 }
 
-export function setMcpSecret(
+export async function setMcpSecret(
   name: string,
   value: string,
   home: string = globalStageflowHome(),
   source?: SecretSource,
-): void {
+): Promise<void> {
   assertUsableSecret(name, value);
-  changeMcpSecrets(home, (store) => store.set(name, value), source);
+  await withCatalogLock(home, (owner) =>
+    changeMcpSecrets(home, ({ secrets }) => secrets.set(owner, "mcp", name, value), source, owner),
+  );
 }
 
-export function deleteMcpSecret(
+export async function deleteMcpSecret(
   name: string,
   home: string = globalStageflowHome(),
   source?: SecretSource,
-): boolean {
-  return changeMcpSecrets(
-    home,
-    (store) => {
-      if (!store.has(name)) return false;
-      store.delete(name);
-      return true;
-    },
-    source,
+): Promise<boolean> {
+  return withCatalogLock(home, (owner) =>
+    changeMcpSecrets(
+      home,
+      async ({ secrets }) => {
+        if (!(await secrets.has(owner, "mcp", name))) return false;
+        await secrets.delete(owner, "mcp", name);
+        return true;
+      },
+      source,
+      owner,
+    ),
   );
 }
 
 /** Secret names only; values never leave the store through the API. */
-export function listMcpSecretNames(
+export async function listMcpSecretNames(
   home: string = globalStageflowHome(),
   source?: SecretSource,
-): string[] {
-  return readableMcpSecrets(home, (store) => store.list(), source).sort();
+): Promise<string[]> {
+  return (await readableMcpSecrets(home, ({ secrets, owner }) => secrets.list(owner, "mcp"), source)).sort();
 }

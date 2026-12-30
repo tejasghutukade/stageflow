@@ -109,7 +109,7 @@ async function enrichTriggerListItem(
   secrets: SecretReader,
 ): Promise<TriggerListItem & { adapter_status: TriggerAdapterStatus; secret_set: boolean }> {
   const adapter_status = await triggerCall(() => readTriggerAdapterStatus(item, store, getRequestOwner()));
-  return { ...item, adapter_status, secret_set: triggerSecretIsSet(item, secrets) };
+  return { ...item, adapter_status, secret_set: await triggerSecretIsSet(item, secrets) };
 }
 
 function resolveListedTrigger(
@@ -259,7 +259,7 @@ export async function handleTriggerRoutes(
     });
     json(res, 201, {
       ...result.trigger,
-      secret_set: triggerSecretIsSet(result.trigger, secrets),
+      secret_set: await triggerSecretIsSet(result.trigger, secrets),
       ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
     });
     return true;
@@ -385,7 +385,7 @@ export async function handleTriggerRoutes(
     }
     const owner = triggerOwner!;
     const rawBody = await readRawBody(req);
-    const accepted = runWithOwner(owner, () =>
+    const accepted = await runWithOwner(owner, () =>
       acceptWebhook({
         trigger: located.match.definition,
         rawBody,

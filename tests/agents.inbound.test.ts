@@ -56,7 +56,7 @@ function consumerInboundFixture(resolve: () => { status: "found"; accountId: str
     const replies: string[] = [];
     const seen: string[][] = [];
     const connections: InboundConnections = {
-      find: () => ({ provider: "imessage", secret: "x" }),
+      find: async () => ({ provider: "imessage", secret: "x" }),
       reply: async (_id, _to, text) => { replies.push(text); },
     };
     const chat = new AgentChatController({
@@ -83,7 +83,7 @@ async function setup(overrides: Record<string, unknown> = {}) {
   await service.setEnabled(project, "telegram_support", true, { source: "console" });
   const replies: Array<{ connectionId: string; to: string; text: string; key: string }> = [];
   const connections: InboundConnections = {
-    find: (id) => ({ "ops-slack": { provider: "slack", secret: "sign" }, tg: { provider: "telegram", secret: "tok" }, mail: { provider: "agentmail", secret: "whsec" }, "no-secret": { provider: "slack", secret: undefined } })[id],
+    find: async (id) => ({ "ops-slack": { provider: "slack", secret: "sign" }, tg: { provider: "telegram", secret: "tok" }, mail: { provider: "agentmail", secret: "whsec" }, "no-secret": { provider: "slack", secret: undefined } })[id],
     reply: async (connectionId, to, text, key) => void replies.push({ connectionId, to, text, key }),
   };
   const seen: string[][] = [];
@@ -130,7 +130,7 @@ describe("agent inbound webhooks", () => {
     await service.setEnabled(project, "support", true, { source: "console" });
     const replies: Array<{ text: string }> = [];
     const connections: InboundConnections = {
-      find: (id) => (id === "ops-slack" ? { provider: "slack", secret: "sign" } : undefined),
+      find: async (id) => (id === "ops-slack" ? { provider: "slack", secret: "sign" } : undefined),
       reply: async (_connectionId, _to, text) => void replies.push({ text }),
     };
     const chat = new AgentChatController({

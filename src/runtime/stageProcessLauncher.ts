@@ -612,7 +612,11 @@ export class StageProcessLauncher {
       if (this.cancelledRuns.has(input.runId)) {
         return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
       }
-      const spawned = this.spawnAndWait(input);
+      // Read once a slot is free, so a key changed while this stage waited is used. spawnAndWait checks cancellation again.
+      const cursorApiKey = isCursorModelRef(input.model ?? "")
+        ? await readCursorApiKey({ ...process.env, ...this.env }, undefined, input.owner)
+        : undefined;
+      const spawned = this.spawnAndWait(input, cursorApiKey);
       slotOwnedBySpawn = true;
       return spawned;
     } finally {
@@ -755,6 +759,7 @@ export class StageProcessLauncher {
 
   private spawnAndWait(
     input: StageLaunchInput,
+    cursorApiKey: string | undefined,
   ): { tracked?: TrackedChild; result: Promise<StageLaunchResult> } {
     const factoryCwd = input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir;
     const mode =
@@ -835,9 +840,7 @@ export class StageProcessLauncher {
       [PI_HOME_AUTH_PATH_ENV]: sfOwnedAuthPath(),
       SF_WORKER_STAGEFLOW_HOME: globalStageflowHome(),
     };
-    const cursorApiKey = readCursorApiKey(hostEnv, undefined, input.owner);
     if (
-      isCursorModelRef(input.model ?? "") &&
       cursorApiKey !== undefined &&
       cursorApiKey !== "" &&
       childEnv.CURSOR_API_KEY === undefined

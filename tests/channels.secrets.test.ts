@@ -10,8 +10,8 @@ describe("secret references", () => {
     expect(isSecretRef(undefined)).toBe(false);
   });
 
-  it("resolves a reference and trims one file newline", () => {
-    expect(resolveSecretRef("env:TOK", { TOK: "abc" }, { connectionId: "c", field: "f" })).toBe("abc");
+  it("resolves a reference and trims one file newline", async () => {
+    expect(await resolveSecretRef("env:TOK", { TOK: "abc" }, { connectionId: "c", field: "f" })).toBe("abc");
   });
 });
 

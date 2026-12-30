@@ -182,7 +182,7 @@ function launchRequest(
 
 describe("stage MCP host", () => {
   it("returns permission_denied for an unlisted tool the worker requests and keeps the attempt up", async () => {
-    saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
+    await saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
     const calls: string[] = [];
     setStageMcpUpstreamForTests(boardsUpstream(calls));
     const openStore = vi.spyOn(mcpOAuth, "prepareMcpOAuth");
@@ -212,7 +212,7 @@ describe("stage MCP host", () => {
   });
 
   it("returns the host stub for a listed tool and the worker message has no token", async () => {
-    saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
+    await saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
     const calls: string[] = [];
     setStageMcpUpstreamForTests(boardsUpstream(calls));
     const openStore = vi.spyOn(mcpOAuth, "prepareMcpOAuth");
@@ -316,7 +316,7 @@ describe("stage MCP host", () => {
   });
 
   it("returns permission_denied for a server outside the parent set and does not open the store", async () => {
-    saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
+    await saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
     const calls: string[] = [];
     setStageMcpUpstreamForTests(boardsUpstream(calls));
     const openStore = vi.spyOn(mcpOAuth, "prepareMcpOAuth");
@@ -350,7 +350,7 @@ describe("stage MCP host", () => {
   });
 
   it("does not open the store for a console name on a repository-bound attempt", async () => {
-    saveHostMcpServer("console-wonder", { url: "https://console.example/mcp" }, home);
+    await saveHostMcpServer("console-wonder", { url: "https://console.example/mcp" }, home);
     const calls: string[] = [];
     setStageMcpUpstreamForTests(boardsUpstream(calls));
     const openStore = vi.spyOn(mcpOAuth, "prepareMcpOAuth");
@@ -384,7 +384,7 @@ describe("stage MCP host", () => {
   });
 
   it("lists every stubbed name for a server-name list over IPC", async () => {
-    saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
+    await saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
     freezeHostLoginServers(hostLoginAttemptKey({ runId: "run-list", stageId: "inventory", attempt: 1 }), [
       { name: "only-in-child-map", url: "https://child.example/mcp" },
     ]);
@@ -419,7 +419,7 @@ describe("stage MCP host", () => {
   });
 
   it("cancels the in-flight host call when the worker exits", async () => {
-    saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
+    await saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
     let started!: () => void;
     const startedPromise = new Promise<void>((resolve) => {
       started = resolve;
@@ -674,7 +674,7 @@ describe("stage MCP grant", () => {
   it("lists again for a resume worker and the worker messages contain no token", async () => {
     const seen = await withGrantServer(async (url, hits) => {
       await storeGrant("wonder", url);
-      saveHostMcpServer("wonder", { url }, home);
+      await saveHostMcpServer("wonder", { url }, home);
       hits.mode = "describe";
       freezeHostLoginServers(hostLoginAttemptKey({ runId: "run-token-resume", stageId: "inventory", attempt: 1 }), [
         { name: "wonder", url },
@@ -720,7 +720,7 @@ describe("stage MCP grant", () => {
   it("makes the next call needs_auth after the console server is deleted and does not refresh", async () => {
     await withGrantServer(async (url, hits) => {
       await storeGrant("wonder", url);
-      saveHostMcpServer("wonder", { url }, home);
+      await saveHostMcpServer("wonder", { url }, home);
       freezeHostLoginServers(hostLoginAttemptKey({ runId: "run-delete", stageId: "inventory", attempt: 1 }), [
         { name: "wonder", url },
       ]);

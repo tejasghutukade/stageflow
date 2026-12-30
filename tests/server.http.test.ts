@@ -4186,9 +4186,9 @@ describe("project MCP catalog HTTP", () => {
     const agentDir = process.env.PI_CODING_AGENT_DIR ?? path.join(root, "agent");
     const cachePath = path.join(agentDir, "mcp-cache.json");
     const previousCache = existsSync(cachePath) ? await readFile(cachePath, "utf8") : undefined;
-    saveHostMcpServer("u5live", { url: "https://live.example/mcp" });
-    saveHostMcpServer("u5old", { url: "https://old.example/mcp" });
-    saveHostMcpServer("u5fresh", { url: "https://fresh.example/mcp" });
+    await saveHostMcpServer("u5live", { url: "https://live.example/mcp" });
+    await saveHostMcpServer("u5old", { url: "https://old.example/mcp" });
+    await saveHostMcpServer("u5fresh", { url: "https://fresh.example/mcp" });
     process.env[OAUTH_FILE_KEY_ENV] = Buffer.alloc(32, 7).toString("base64");
     useHostMcpGrantEnv();
     const future = Math.floor(Date.now() / 1000) + 3600;

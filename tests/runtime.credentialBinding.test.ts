@@ -302,7 +302,7 @@ describe("resolveCredentialBinding", () => {
           const binding = resolveCredentialBinding(home);
           expect(binding.authPath).toBe(operatorAuth);
           expect(existsSync(operatorAuth)).toBe(false);
-          detectPiHome(home);
+          await detectPiHome(home);
           expect(existsSync(operatorAuth)).toBe(false);
           const stageRoots = withResolvedAuthPath(
             {

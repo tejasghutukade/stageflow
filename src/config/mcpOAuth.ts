@@ -500,9 +500,9 @@ export async function revokeMcpOAuthGrant(name: string): Promise<void> {
 
 type RemoteServer = { url: string; definition: Record<string, unknown>; secrets: string[] };
 
-function consoleSecretValues(): string[] {
+async function consoleSecretValues(): Promise<string[]> {
   try {
-    return Object.values(readMcpSecrets());
+    return Object.values(await readMcpSecrets());
   } catch {
     return [];
   }
@@ -570,10 +570,10 @@ async function remoteServer(projectRoot: string, name: string): Promise<RemoteSe
   return { url, definition: { ...oauthDefinition(entry), auth: "oauth" }, secrets: collectSecretValues(entry) };
 }
 
-function wrapFlowError(err: unknown, extraSecrets: readonly string[] = []): never {
+async function wrapFlowError(err: unknown, extraSecrets: readonly string[] = []): Promise<never> {
   if (err instanceof McpOAuthError) throw err;
   const raw = err instanceof Error ? err.message : String(err);
-  const message = scrubText(raw, [...extraSecrets, ...consoleSecretValues()]);
+  const message = scrubText(raw, [...extraSecrets, ...(await consoleSecretValues())]);
   if (/OAUTH_FILE_KEY|credential store/i.test(message)) {
     throw new McpOAuthError(message, "store_unavailable");
   }
@@ -602,7 +602,7 @@ export async function startMcpOAuth(
     const flow = await loadFlow();
     return await flow.startAuth(name, url, definition, STORAGE);
   } catch (err) {
-    return wrapFlowError(err, secrets);
+    return await wrapFlowError(err, secrets);
   }
 }
 
@@ -643,7 +643,7 @@ export async function completeMcpOAuth(
     }
     return status;
   } catch (err) {
-    return wrapFlowError(err);
+    return await wrapFlowError(err);
   }
 }
 
@@ -654,7 +654,7 @@ export async function mcpOAuthStatus(name: string, projectRoot?: string): Promis
     const flow = await loadFlow();
     return await flow.getAuthStatus(name, STORAGE);
   } catch (err) {
-    return wrapFlowError(err);
+    return await wrapFlowError(err);
   }
 }
 
@@ -666,6 +666,6 @@ export async function removeMcpOAuth(name: string, projectRoot?: string): Promis
     const flow = await loadFlow();
     await flow.removeAuth(name, STORAGE);
   } catch (err) {
-    wrapFlowError(err);
+    await wrapFlowError(err);
   }
 }

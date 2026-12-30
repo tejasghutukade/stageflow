@@ -37,37 +37,37 @@ describe("secret store", () => {
     const credentialRoot = path.join(dir, "nested");
     const file = path.join(credentialRoot, "channel-secrets.json");
     const store = new ChannelSecretStore(createFileSecretSource({ credentialRoot, home: dir }), LOCAL_OWNER);
-    store.set("connection.a.token", "one");
-    store.set("connection.a.extra", "two");
-    store.set("connection.b.token", "three");
-    expect(store.get("connection.a.token")).toBe("one");
+    await store.set("connection.a.token", "one");
+    await store.set("connection.a.extra", "two");
+    await store.set("connection.b.token", "three");
+    expect(await store.get("connection.a.token")).toBe("one");
     expect(((await stat(file)).mode & 0o777).toString(8)).toBe("600");
-    store.deleteWithPrefix("connection.a.");
-    expect(store.get("connection.a.token")).toBeUndefined();
-    expect(store.get("connection.b.token")).toBe("three");
-    store.delete("connection.b.token");
-    expect(store.has("connection.b.token")).toBe(false);
+    await store.deleteWithPrefix("connection.a.");
+    expect(await store.get("connection.a.token")).toBeUndefined();
+    expect(await store.get("connection.b.token")).toBe("three");
+    await store.delete("connection.b.token");
+    expect(await store.has("connection.b.token")).toBe(false);
   });
 
-  it.each([["bad name"], ["../x"], [""]])("rejects the name %j and bad values", (name) => {
+  it.each([["bad name"], ["../x"], [""]])("rejects the name %j and bad values", async (name) => {
     const store = new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir }), LOCAL_OWNER);
-    expect(() => store.set(name, "v")).toThrow("CHANNEL_INVALID_INPUT");
-    expect(() => store.set("ok.name", "line\nbreak")).toThrow("CHANNEL_INVALID_INPUT");
-    expect(() => store.set("ok.name", "")).toThrow("CHANNEL_INVALID_INPUT");
+    await expect(store.set(name, "v")).rejects.toThrow("CHANNEL_INVALID_INPUT");
+    await expect(store.set("ok.name", "line\nbreak")).rejects.toThrow("CHANNEL_INVALID_INPUT");
+    await expect(store.set("ok.name", "")).rejects.toThrow("CHANNEL_INVALID_INPUT");
   });
 
   it("fails closed on a corrupt file", async () => {
     await writeFile(path.join(dir, "channel-secrets.json"), "{not json");
-    expect(() => new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir }), LOCAL_OWNER).get("x")).toThrow("CHANNEL_STORAGE_FAILED");
+    await expect(new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir }), LOCAL_OWNER).get("x")).rejects.toThrow("CHANNEL_STORAGE_FAILED");
   });
 
-  it("resolves store: references and reports a missing one without leaking", () => {
+  it("resolves store: references and reports a missing one without leaking", async () => {
     const store = new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir }), LOCAL_OWNER);
-    store.set("connection.a.token", SECRET);
-    expect(resolveSecretRef("store:connection.a.token", {}, { connectionId: "a", field: "token" }, store)).toBe(SECRET);
-    const error = (() => { try { resolveSecretRef("store:nope", {}, { connectionId: "a", field: "token" }, store); } catch (e) { return e as ChannelError; } })();
+    await store.set("connection.a.token", SECRET);
+    expect(await resolveSecretRef("store:connection.a.token", {}, { connectionId: "a", field: "token" }, store)).toBe(SECRET);
+    const error = await resolveSecretRef("store:nope", {}, { connectionId: "a", field: "token" }, store).catch((e: ChannelError) => e);
     expect(error).toMatchObject({ code: "CHANNEL_SECRET_UNAVAILABLE" });
-    expect(() => resolveSecretRef("store:x", {}, { connectionId: "a", field: "token" })).toThrow("CHANNEL_SECRET_UNAVAILABLE");
+    await expect(resolveSecretRef("store:x", {}, { connectionId: "a", field: "token" })).rejects.toThrow("CHANNEL_SECRET_UNAVAILABLE");
   });
 });
 
@@ -141,7 +141,7 @@ describe("channel service edits", () => {
     unregisterChannelProvider("fake");
     await rm(file, { force: true });
     await rm(cwd, { recursive: true, force: true });
-    new ChannelSecretStore(createFileSecretSource({ credentialRoot, home: credentialRoot }), LOCAL_OWNER).deleteWithPrefix("");
+    await new ChannelSecretStore(createFileSecretSource({ credentialRoot, home: credentialRoot }), LOCAL_OWNER).deleteWithPrefix("");
   });
   const input = (extra: object = {}) => ({ provider: "fake", config: { inbox: "a@b.test" }, secrets: { token: SECRET }, ...extra });
 

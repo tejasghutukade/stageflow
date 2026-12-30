@@ -111,13 +111,13 @@ async function setup() {
   process.env.PI_CODING_AGENT_DIR = path.join(home, "agent");
   process.env[OAUTH_FILE_KEY_ENV] = Buffer.alloc(32, 4).toString("base64");
   useHostMcpGrantEnv();
-  const paid = saveHostMcpServer(
+  const paid = await saveHostMcpServer(
     "paid",
     { url: "https://paid.example/mcp", headers: { Authorization: `Bearer ${BEARER}` } },
     home,
   );
-  saveHostMcpServer("local", { command: "node", args: ["-e", "process.exit(0)"] }, home);
-  saveHostMcpServer("signed", { url: "https://signed.example/mcp" }, home);
+  await saveHostMcpServer("local", { command: "node", args: ["-e", "process.exit(0)"] }, home);
+  await saveHostMcpServer("signed", { url: "https://signed.example/mcp" }, home);
   await updateMcpOAuthTokensForUrl("signed", "https://signed.example/mcp", {
     accessToken: GRANT,
     refreshToken: GRANT_REFRESH,

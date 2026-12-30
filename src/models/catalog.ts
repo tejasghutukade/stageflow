@@ -65,7 +65,8 @@ export type CatalogRuntime = {
   }): Promise<{ errors: ReadonlyMap<string, Error> } | void>;
 };
 
-export type CursorModelSource = () => { connected: boolean; modelIds: string[] };
+type CursorModels = { connected: boolean; modelIds: string[] };
+export type CursorModelSource = () => CursorModels | Promise<CursorModels>;
 
 export type ModelCatalogOptions = {
   cwd: string;
@@ -112,8 +113,8 @@ export function createCatalogRuntime(access: ModelAccess, owner: OwnerScope): (a
 
 /** Cursor models come from the extension's cached list; they only count once Cursor is connected. */
 function defaultCursorSource(authPath: string, owner: OwnerScope): CursorModelSource {
-  return () => {
-    const status = getCursorHostStatus(process.env, owner);
+  return async () => {
+    const status = await getCursorHostStatus(process.env, owner);
     const connected = status.cursorApiKeyConfigured && status.cursorSdkReady;
     if (!connected) return { connected, modelIds: [] };
     const file = path.join(path.dirname(authPath), "cursor-sdk-model-list.json");
@@ -270,7 +271,7 @@ export class ModelCatalog {
       };
     });
 
-    const cursor = (this.options.cursor ?? defaultCursorSource(authPath, this.options.owner))();
+    const cursor = await (this.options.cursor ?? defaultCursorSource(authPath, this.options.owner))();
     if (cursor.connected && cursor.modelIds.length > 0) {
       providers.push({
         id: "cursor",

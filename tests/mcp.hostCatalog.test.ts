@@ -44,7 +44,7 @@ afterEach(() => {
 describe("host MCP catalog", () => {
   it("works with no project .mcp.json and keeps the file private", async () => {
     expect(await listProjectMcpCatalog(root)).toEqual({ status: "missing_catalog", servers: [] });
-    saveHostMcpServer("fs", { command: "npx", args: ["-y", "server-fs"] }, home);
+    await saveHostMcpServer("fs", { command: "npx", args: ["-y", "server-fs"] }, home);
     expect(await mcpCatalogExists(root, { scope: { kind: "validate" } })).toBe(true);
     expect(await mcpCatalogExists(root)).toBe(false);
     const list = await listProjectMcpCatalog(root);
@@ -58,7 +58,7 @@ describe("host MCP catalog", () => {
       path.join(root, ".mcp.json"),
       JSON.stringify({ mcpServers: { a: { command: "one" }, b: { url: "https://b.test" } } }),
     );
-    saveHostMcpServer("b", { command: "override" }, home);
+    await saveHostMcpServer("b", { command: "override" }, home);
     const cat = await loadMcpCatalog(root, { scope: { kind: "validate" } });
     expect(cat.origins).toEqual({ a: "project", b: "console" });
     expect(cat.servers.b).toEqual({ command: "override" });
@@ -67,7 +67,7 @@ describe("host MCP catalog", () => {
   });
 
   it("moves literal tokens into the secrets store and leaves placeholders", async () => {
-    const res = saveHostMcpServer(
+    const res = await saveHostMcpServer(
       "gh",
       {
         command: "npx",
@@ -81,28 +81,28 @@ describe("host MCP catalog", () => {
     expect(file).not.toContain("ghp_");
     expect(file).toContain("${GH_GITHUB_TOKEN}");
     expect(file).toContain("debug");
-    expect(readMcpSecrets(home).GH_GITHUB_TOKEN).toBe("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+    expect((await readMcpSecrets(home)).GH_GITHUB_TOKEN).toBe("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     expect((await stat(mcpSecretsPath(home))).mode & 0o777).toBe(0o600);
   });
 
-  it("keeps the Bearer prefix and names the secret after the server", () => {
-    saveHostMcpServer("one", { url: "https://x.test", headers: { Authorization: "Bearer aaaa1111" } }, home);
-    saveHostMcpServer("two", { url: "https://y.test", headers: { Authorization: "Bearer bbbb2222" } }, home);
-    const secrets = readMcpSecrets(home);
+  it("keeps the Bearer prefix and names the secret after the server", async () => {
+    await saveHostMcpServer("one", { url: "https://x.test", headers: { Authorization: "Bearer aaaa1111" } }, home);
+    await saveHostMcpServer("two", { url: "https://y.test", headers: { Authorization: "Bearer bbbb2222" } }, home);
+    const secrets = await readMcpSecrets(home);
     expect(secrets.ONE_TOKEN).toBe("aaaa1111");
     expect(secrets.TWO_TOKEN).toBe("bbbb2222");
     expect(JSON.stringify(JSON.parse(JSON.stringify(secrets)))).not.toContain("Bearer");
   });
 
-  it("rejects bad configs", () => {
-    expect(() => saveHostMcpServer("stageflow", { command: "x" }, home)).toThrow(/reserved/);
-    expect(() => saveHostMcpServer("bad name", { command: "x" }, home)).toThrow(/Server name/);
-    expect(() => saveHostMcpServer("x", { command: "a", url: "https://a" }, home)).toThrow(/exactly one/);
-    expect(() => saveHostMcpServer("x", {}, home)).toThrow(/exactly one/);
-    expect(() => saveHostMcpServer("x", { url: "ftp://a" }, home)).toThrow(/http/);
-    expect(() => saveHostMcpServer("x", { command: "a", headers: { A: "b" } }, home)).toThrow(/headers/);
-    expect(() => setMcpSecret("STAGEFLOW_CONTROL_TOKEN", "v", home)).toThrow(/usable/);
-    expect(() => setMcpSecret("1bad", "v", home)).toThrow(/usable/);
+  it("rejects bad configs", async () => {
+    await expect(saveHostMcpServer("stageflow", { command: "x" }, home)).rejects.toThrow(/reserved/);
+    await expect(saveHostMcpServer("bad name", { command: "x" }, home)).rejects.toThrow(/Server name/);
+    await expect(saveHostMcpServer("x", { command: "a", url: "https://a" }, home)).rejects.toThrow(/exactly one/);
+    await expect(saveHostMcpServer("x", {}, home)).rejects.toThrow(/exactly one/);
+    await expect(saveHostMcpServer("x", { url: "ftp://a" }, home)).rejects.toThrow(/http/);
+    await expect(saveHostMcpServer("x", { command: "a", headers: { A: "b" } }, home)).rejects.toThrow(/headers/);
+    await expect(setMcpSecret("STAGEFLOW_CONTROL_TOKEN", "v", home)).rejects.toThrow(/usable/);
+    await expect(setMcpSecret("1bad", "v", home)).rejects.toThrow(/usable/);
   });
 
   it("parses the shapes people paste", () => {
@@ -114,12 +114,12 @@ describe("host MCP catalog", () => {
   });
 
   it("fills vars from stored secrets; Host env never shadows them", async () => {
-    saveHostMcpServer("api", { url: "https://api.test", headers: { "X-Key": "${API_KEY}" } }, home);
+    await saveHostMcpServer("api", { url: "https://api.test", headers: { "X-Key": "${API_KEY}" } }, home);
     const agent = { kind: "agent" } as const;
     await expect(
       resolveStageMcpServers({ projectRoot: root, allowlist: ["api"], env: {}, hostEnv: {}, scope: agent }),
     ).rejects.toMatchObject({ code: "unresolved_var" });
-    setMcpSecret("API_KEY", "stored", home);
+    await setMcpSecret("API_KEY", "stored", home);
     const filled = await resolveStageMcpServers({ projectRoot: root, allowlist: ["api"], env: {}, hostEnv: {}, scope: agent });
     expect((filled.api?.headers as Record<string, string>)["X-Key"]).toBe("stored");
     // stored console secret wins over an allow-listed Host env value
@@ -137,30 +137,30 @@ describe("host MCP catalog", () => {
     ).rejects.toMatchObject({ code: "missing_catalog" });
   });
 
-  it("removes servers and lists secret names only", () => {
-    saveHostMcpServer("a", { command: "x" }, home);
+  it("removes servers and lists secret names only", async () => {
+    await saveHostMcpServer("a", { command: "x" }, home);
     expect(removeHostMcpServer("a", home)).toBe(true);
     expect(removeHostMcpServer("a", home)).toBe(false);
-    setMcpSecret("B", "v", home);
-    setMcpSecret("A", "v", home);
-    expect(listMcpSecretNames(home)).toEqual(["A", "B"]);
+    await setMcpSecret("B", "v", home);
+    await setMcpSecret("A", "v", home);
+    expect(await listMcpSecretNames(home)).toEqual(["A", "B"]);
   });
 });
 
 describe("snippets from other tools", () => {
-  it("maps serverUrl/httpUrl and type onto our shape", () => {
-    saveHostMcpServer("a", { serverUrl: "https://a.test/mcp", type: "sse" }, home);
-    saveHostMcpServer("b", { httpUrl: "https://b.test/mcp", type: "http" }, home);
-    saveHostMcpServer("c", { command: "npx", type: "stdio" }, home);
+  it("maps serverUrl/httpUrl and type onto our shape", async () => {
+    await saveHostMcpServer("a", { serverUrl: "https://a.test/mcp", type: "sse" }, home);
+    await saveHostMcpServer("b", { httpUrl: "https://b.test/mcp", type: "http" }, home);
+    await saveHostMcpServer("c", { command: "npx", type: "stdio" }, home);
     const file = JSON.parse(readFileSync(hostMcpCatalogPath(home), "utf8")).mcpServers;
     expect(file.a).toEqual({ url: "https://a.test/mcp", httpTransport: "sse" });
     expect(file.b).toEqual({ url: "https://b.test/mcp" });
     expect(file.c).toEqual({ command: "npx" });
   });
 
-  it("rejects unknown types and a misplaced httpTransport", () => {
-    expect(() => saveHostMcpServer("x", { url: "https://x", type: "websocket" }, home)).toThrow(/Unsupported/);
-    expect(() => saveHostMcpServer("x", { command: "a", httpTransport: "sse" }, home)).toThrow(/url servers/);
-    expect(() => saveHostMcpServer("x", { url: "https://x", httpTransport: "ws" }, home)).toThrow(/httpTransport/);
+  it("rejects unknown types and a misplaced httpTransport", async () => {
+    await expect(saveHostMcpServer("x", { url: "https://x", type: "websocket" }, home)).rejects.toThrow(/Unsupported/);
+    await expect(saveHostMcpServer("x", { command: "a", httpTransport: "sse" }, home)).rejects.toThrow(/url servers/);
+    await expect(saveHostMcpServer("x", { url: "https://x", httpTransport: "ws" }, home)).rejects.toThrow(/httpTransport/);
   });
 });
