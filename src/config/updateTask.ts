@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { assertOwnedCatalogRoot, CatalogPathError } from "./catalogRelativePath.js";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -200,6 +201,9 @@ export async function updateTask(
   const patched = doc.toString();
   const text = patched.endsWith("\n") ? patched : `${patched}\n`;
   try {
+    if (escapesConfinedRoot(catalogRoot.path, filePath)) {
+      return { ok: false, status: 400, error: "task file must be inside the project root" };
+    }
     await writeFile(filePath, text, "utf8");
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

@@ -30,7 +30,7 @@ import { preflightFailureCode, runPipelinePreflight } from "../preflight/pipelin
 import { memoryStoreOption, type McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
 import { workspaceWireRootDefault, implicitReadRoot, resolveReadRoot } from "./writeTarget.js";
-import { isConfinedOwner } from "../owner/confinement.js";
+import { isConfinedOwner } from "../owner/context.js";
 import { z } from "zod";
 import { validateFlatSchema } from "../toolkit/catalogToolModes.js";
 

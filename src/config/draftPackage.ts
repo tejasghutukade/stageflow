@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { randomBytes } from "node:crypto";
 import type { MemoryStorePort } from "../memory/store.js";
 import { realpathSync } from "node:fs";
@@ -730,6 +731,9 @@ function resolveDraftWriteTarget(
   const pipelineRelPath = path
     .relative(projectRoot, pipelineAbsPath)
     .replace(/\\/g, "/");
+  if (escapesConfinedRoot(projectRoot, pipelineAbsPath)) {
+    return { ok: false, status: 400, error: "directory must be inside the project root" };
+  }
 
   return {
     ok: true,
@@ -851,6 +855,9 @@ async function resolveDraftWriteFiles(
       }),
     });
   }
+
+  const outside = files.find((file) => escapesConfinedRoot(projectRoot, file.absPath));
+  if (outside) return { ok: false, status: 400, error: `File path escapes project root (${outside.relPath})` };
 
   return { ok: true, files };
 }

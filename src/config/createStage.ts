@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { access, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -253,6 +254,10 @@ export async function createStage(
 
   const filePath = path.join(pipelineDirectory, path.basename(input.filename));
   const relPath = path.relative(projectRoot, filePath).replace(/\\/g, "/");
+
+  if (escapesConfinedRoot(projectRoot, filePath)) {
+    return { ok: false, status: 400, error: "pipeline_directory must be inside the project root" };
+  }
 
   const collision = await findStageIdCollision(
     pipelineDirectory,

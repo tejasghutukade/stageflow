@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { parseDocument } from "yaml";
 import type { RunStore } from "../runstore/port.js";
@@ -209,6 +210,9 @@ export async function updateTriggerEnabled(
     };
   }
 
+  if (escapesConfinedRoot(match.rootPath, match.path)) {
+    return { ok: false, status: 400, error: "trigger file must be inside the project root" };
+  }
   await writeFile(match.path, patched, "utf8");
 
   await store.upsertTrigger(owner, {
@@ -308,6 +312,9 @@ export async function updateTriggerDefinition(
     };
   }
 
+  if (escapesConfinedRoot(match.rootPath, match.path)) {
+    return { ok: false, status: 400, error: "trigger file must be inside the project root" };
+  }
   await writeFile(match.path, patched, "utf8");
 
   await store.upsertTrigger(owner, {

@@ -1,4 +1,4 @@
-import { isConfinedOwner } from "../../owner/confinement.js";
+import { isConfinedOwner } from "../../owner/context.js";
 import type { RunStore } from "../../runstore/port.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";

@@ -8,7 +8,7 @@ import {
 import { CatalogPathError, catalogPathErrorBody } from "../config/catalogRelativePath.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
-import { isConfinedOwner } from "../owner/confinement.js";
+import { isConfinedOwner } from "../owner/context.js";
 import { requestOwnerOr } from "../owner/context.js";
 import { hostBaseUrl } from "../server/ensureGlobalService.js";
 import type { McpToolDeps } from "./deps.js";

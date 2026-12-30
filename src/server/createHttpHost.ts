@@ -32,7 +32,7 @@ import {
   resolveClientBearerToken,
   type ControlTokens,
 } from "./controlToken.js";
-import { runWithOwner } from "../owner/context.js";
+import { runInHost, runWithOwner } from "../owner/context.js";
 import { resolveRequestOwner } from "./requestOwner.js";
 import {
   requestAuthFromBearer,
@@ -208,7 +208,9 @@ export async function createHttpHost(
     options.requestTimeoutMs ?? resolveRequestTimeoutMs();
   const maxConnections = options.maxConnections ?? resolveMaxConnections();
 
-  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const handleRequest = (req: IncomingMessage, res: ServerResponse): Promise<void> =>
+    runInHost(boot.hostOwner, () => serveRequest(req, res));
+  const serveRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? "GET";
     const url = new URL(req.url ?? "/", `http://${advertisedHost(host)}:${port}`);
     const pathname = url.pathname;

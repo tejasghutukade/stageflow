@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { readFile } from "node:fs/promises";
 import { Effect } from "effect";
 import { toUntypedFailure } from "../effect/errorTag.js";
@@ -229,6 +230,9 @@ async function ensureCatalogScanRootWork(
   }
   if (!changed) return { changed: false };
   const next = String(doc);
+  if (escapesConfinedRoot(projectRoot, manifestPath)) {
+    return { changed: false, warning: warningForKeys(keys, directory), manifestWriteFailed: true };
+  }
   try {
     await writeFileAtomic(
       manifestPath,

@@ -1,3 +1,5 @@
+import { isConfinedOwner } from "../owner/context.js";
+import { assertInsideProject } from "./evalWriteRoots.js";
 import { existsSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -140,6 +142,9 @@ export async function installEvalSample(input: {
         /^id: .*\n/m,
         (line) => `${line}model: ${input.catalog?.peekDefault() ?? LAST_RESORT_MODEL}\n`,
       );
+  if (isConfinedOwner()) {
+    for (const target of Object.values(targets)) assertInsideProject(projectRoot, target, "sample path");
+  }
   await writeFileAtomic(targets.pipeline, pipelineText);
   await writeFileAtomic(targets.dataset, texts.dataset);
   await writeFileAtomic(targets.eval, evalText);
@@ -223,6 +228,9 @@ async function installAgentEvalSample(input: {
 
   await agents.create(projectRoot, { ...agentDefinition, web_chat: { enabled: false } }, { source: "api" });
   await agents.setEnabled(projectRoot, AGENT_EVAL_SAMPLE_AGENT_ID, true, { source: "api" });
+  if (isConfinedOwner()) {
+    for (const target of Object.values(targets)) assertInsideProject(projectRoot, target, "sample path");
+  }
   await writeFileAtomic(targets.dataset, texts.dataset);
   await writeFileAtomic(targets.eval, evalText);
 

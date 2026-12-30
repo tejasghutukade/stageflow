@@ -1,4 +1,4 @@
-import { isConfinedOwner } from "../owner/confinement.js";
+import { isConfinedOwner } from "../owner/context.js";
 import { runInstalledSkillDoctor } from "../cli/skillsCommand.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { catalogPathErrorBody, CatalogPathError, resolveCatalogStartInput, resolveWritableCatalogRoot } from "../config/catalogRelativePath.js";

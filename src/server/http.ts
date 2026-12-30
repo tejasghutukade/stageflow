@@ -89,7 +89,7 @@ import { createHttpHost, DEFAULT_PORT, json, type HttpHostEnvelope, type HttpHos
 import { handleApiHealth, type HostActivity } from "./healthSurfaces.js";
 import { installShutdownController, makeDrainableHostFromOptional, type ShutdownController } from "./shutdown.js";
 import { logger as rootLogger } from "../logging/logger.js";
-import { getRequestOwner, runWithOwner } from "../owner/context.js";
+import { getRequestOwner, runWithOwner, runInHost } from "../owner/context.js";
 import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { runHiddenFrom, runNotFoundMessage } from "../owner/runOwner.js";
 import { resolveRequestOwner } from "./requestOwner.js";
@@ -340,7 +340,12 @@ export type OperatorRoutes = ((ctx: HttpHostRouteContext) => Promise<boolean | v
   dispose(): Promise<void>;
 };
 
-export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRoutes> {
+export function createOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRoutes> {
+  // What these routes start (agent schedules, their timers) is this Host's work.
+  return runInHost(deps.hostOwner, () => buildOperatorRoutes(deps));
+}
+
+async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRoutes> {
   const {
     manager,
     store,

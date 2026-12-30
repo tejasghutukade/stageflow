@@ -1,7 +1,7 @@
+import { isInsideProjectRoot } from "../agents/projectRoot.js";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { isConfinedOwner } from "../owner/confinement.js";
-import { isInsideProjectRoot } from "./pathContainment.js";
+import { isConfinedOwner } from "../owner/context.js";
 import type { LoadedManifest } from "../types/stageflowManifest.js";
 
 export type CatalogPathKind = "pipeline" | "task" | "trigger" | "eval" | "dataset";

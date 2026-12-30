@@ -299,7 +299,7 @@ Credentials are not shared. Model access, channel connections, trigger secrets, 
 
 ### Catalog of several owners
 
-Pipelines, tasks, triggers, evals and datasets follow the same ownership ([Agents of several owners](#agents-of-several-owners)), over HTTP, MCP and the Guide and Workshop tools. The Host owner, and a Host with one owner, see the catalog as a local Host does.
+Pipelines, tasks, triggers, evals and datasets follow the same ownership ([Agents of several owners](#agents-of-several-owners)), over HTTP, MCP and the Guide and Workshop tools. A Host with one owner sees the catalog as a local Host does. The Host owner does too, with one exception: **a root several owners registered is read-only for the Host owner as well**, so no one writes catalog definitions there through the Host.
 
 For every other owner:
 
@@ -307,8 +307,9 @@ For every other owner:
 - **With no `project_root`, a write goes to the owner's own default root**, never to the workspace. A default root with no `stageflow.yaml` gets one on the first such write. With no `defaultProjectRoot` it is refused with `400 project_root_required`.
 - **With `defaultProjectRoot`, the owner does not see the workspace catalog**: not in lists, in `catalog_roots` or by name. Its default root is created, registered and listed from its first request.
 - **Without `defaultProjectRoot`, the owner sees the workspace with `read_only: true`**, so shared pipelines keep running. A root several owners registered is `read_only: true` too.
-- **A root's definitions stay inside it.** A `catalog` entry of `stageflow.yaml`, a symbolic link, or a path in an eval that leads out of the root is not followed.
-- **The Host owner's folders are not another owner's.** A root that holds, or sits inside, the workspace catalog or the Host owner's default agent root is not listed for another owner and cannot be written by one, unless it is inside the default root the Host names for that owner.
+- **A root's definitions stay inside it.** A `catalog` entry of `stageflow.yaml`, a symbolic link, or a path in an eval that leads out of the root is neither read nor written through.
+- **The Host owner's folders are not another owner's.** Another owner can no longer use a root inside the Host's own project folder (the Host owner's default agent root) or inside the workspace catalog, nor one that holds either: it is not listed for them and they cannot write it. The one exception inside those folders is the default root the Host names for that owner, and what is below it.
+- **Roots are compared as the filesystem spells them**, so a link, or another letter case on a case-insensitive filesystem, names the same root.
 
 The Host decides which owner registers which root: an owner sees and runs what is in every root it registered.
 

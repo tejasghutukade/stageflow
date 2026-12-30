@@ -98,9 +98,6 @@
   "src/net/proxy.ts": {
     "installed": "host-constant"
   },
-  "src/owner/confinement.ts": {
-    "hostOwnerIds": "host-constant"
-  },
   "src/project/findManifestRoot.ts": {
     "cache": "path-lock"
   },

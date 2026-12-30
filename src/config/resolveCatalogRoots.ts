@@ -1,8 +1,9 @@
 import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
+import { realProjectRoot } from "../agents/projectRoot.js";
 import { isOwnerRootError } from "../agents/ownerRoots.js";
 import { catalogPolicy } from "./catalogPolicy.js";
-import { realpathSync, constants } from "node:fs";
+import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import type { RunStore } from "../runstore/port.js";
 import {
@@ -39,15 +40,6 @@ export type ResolveCatalogRootsOptions = {
   workspace?: WorkspaceCatalogState;
 };
 
-function realOrResolve(p: string): string {
-  const resolved = path.resolve(p);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
-
 export const REGISTERED_ROOT_MISSING_REASON = "This folder is not on this Host";
 
 /**
@@ -65,7 +57,7 @@ export async function resolveCatalogRoots(
   const seenPaths = new Set<string>();
   const seededRoots = options.seededRoots ?? [];
 
-  const workspaceAbs = realOrResolve(workspaceCatalogPath());
+  const workspaceAbs = realProjectRoot(workspaceCatalogPath());
 
   const owner = options.owner ?? getRequestOwner();
   const policy = catalogPolicy(options.store);
@@ -84,7 +76,7 @@ export async function resolveCatalogRoots(
     registered = [];
   }
   for (const root of registered) {
-    const abs = realOrResolve(root);
+    const abs = realProjectRoot(root);
     if (seenPaths.has(abs) || abs === workspaceAbs) continue;
     seenPaths.add(abs);
     const access = policy ? await policy.accessOfRegistered(owner, abs) : "owner";
@@ -118,7 +110,7 @@ export async function resolveCatalogRoots(
 
   seenPaths.add(workspaceAbs);
   for (const seeded of seededRoots) {
-    const abs = realOrResolve(seeded.path);
+    const abs = realProjectRoot(seeded.path);
     if (seenPaths.has(abs)) continue;
     seenPaths.add(abs);
     roots.push({
@@ -148,7 +140,7 @@ export function findCatalogRoot(
   if (!path.isAbsolute(projectRoot)) {
     return roots.find((r) => r.project_root === projectRoot);
   }
-  const normalized = realOrResolve(projectRoot);
+  const normalized = realProjectRoot(projectRoot);
   const resolved = path.resolve(projectRoot);
   return roots.find(
     (r) =>

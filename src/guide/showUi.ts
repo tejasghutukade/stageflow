@@ -12,7 +12,7 @@ import { buildEvalDetail, buildResultsPage, EvalApiError, locateEval, runByIdOr4
 import { buildRunDetail } from "../evals/read/runs.js";
 import { evalScope } from "../evals/storePort.js";
 import { getRequestOwner } from "../owner/context.js";
-import { isConfinedOwner } from "../owner/confinement.js";
+import { isConfinedOwner } from "../owner/context.js";
 import { implicitReadRoot, resolveReadRoot } from "../mcp/writeTarget.js";
 import type { OperatorAgentTool, OperatorAgentToolResult } from "../operatorAgent/types.js";
 import {

@@ -1,18 +1,10 @@
 import { bindCatalogPolicy } from "../config/catalogPolicy.js";
-import { isPathWithin, realpathOfNearest } from "../config/pathContainment.js";
-import { noteHostOwner } from "../owner/confinement.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { sameOwner } from "../owner/ownerScope.js";
 import { workspaceCatalogPath } from "../project/workspaceCatalog.js";
 import type { RunStore } from "../runstore/port.js";
-import {
-  defaultAgentProjectRoot,
-  ensureProjectRootDirectory,
-  realProjectRoot,
-  type AgentRoot,
-  type AgentRootsSource,
-} from "./projectRoot.js";
+import { defaultAgentProjectRoot, ensureProjectRootDirectory, realProjectRoot, type AgentRoot, type AgentRootsSource, isPathWithin, realpathOfNearest } from "./projectRoot.js";
 
 /**
  * The project root an embedding Host names as an owner's default, for agents, functions and channels written with no
@@ -70,7 +62,7 @@ export type RootAccess =
  *   that owner the first time it is used, and refused when another owner already registered it.
  * - The Host owner may also use a directory no owner registered, as a local Host always could.
  * - A folder that holds, or sits inside, the workspace catalog or the Host owner's default root is never another
- *   owner's, apart from the default root the Host names for that owner.
+ *   owner's, apart from the default root the Host names for that owner inside them (and what is below it).
  *
  * The same rules decide which catalog roots an owner sees and may write (`resolveCatalogRoots`, through
  * `bindCatalogPolicy` on the Host's store).
@@ -99,7 +91,6 @@ export class OwnerRoots {
     this.store = options.store;
     this.namedDefault = options.defaultProjectRoot;
     this.cacheMs = options.cacheMs ?? 1_000;
-    noteHostOwner(options.hostOwner.id);
     bindCatalogPolicy(options.store, this);
   }
 
@@ -117,13 +108,15 @@ export class OwnerRoots {
   /** True when `projectRoot` holds, or sits inside, a folder that is the Host owner's. */
   private async reachesHostRoots(owner: OwnerScope, projectRoot: string): Promise<boolean> {
     const root = realpathOfNearest(projectRoot);
-    const workspace = realpathOfNearest(workspaceCatalogPath());
-    if (isPathWithin(root, workspace) || isPathWithin(workspace, root)) return true;
-    const hostDefault = realpathOfNearest(defaultAgentProjectRoot(this.cwd));
-    if (isPathWithin(root, hostDefault)) return true;
-    if (!isPathWithin(hostDefault, root)) return false;
+    const hostFolders = [workspaceCatalogPath(), defaultAgentProjectRoot(this.cwd)].map((folder) => realpathOfNearest(folder));
+    if (hostFolders.some((folder) => isPathWithin(root, folder))) return true;
+    const around = hostFolders.filter((folder) => isPathWithin(folder, root));
+    if (around.length === 0) return false;
+    // Inside a Host folder: only what the Host itself named for this owner, itself or below it.
     const named = await this.namedDefaultFor(owner);
-    return named === undefined || !isPathWithin(realpathOfNearest(named), root);
+    if (named === undefined) return true;
+    const granted = realpathOfNearest(named);
+    return !isPathWithin(granted, root) || around.some((folder) => isPathWithin(granted, folder));
   }
 
   /** The Host owner's own roots: its default agent root and the workspace catalog. */

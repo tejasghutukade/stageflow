@@ -1,5 +1,4 @@
 import path from "node:path";
-import { realpathSync } from "node:fs";
 import type { CatalogRoot, ResolveCatalogRootsOptions } from "./resolveCatalogRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "./resolveCatalogRoots.js";
 import { defineErrorTag } from "../effect/errorTag.js";
@@ -8,7 +7,7 @@ import { getRequestOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { ensureCatalogManifest, WORKSPACE_CATALOG_ID } from "../project/workspaceCatalog.js";
 import { catalogPolicy } from "./catalogPolicy.js";
-import { isInsideProjectRoot } from "./pathContainment.js";
+import { isInsideProjectRoot, realProjectRoot } from "../agents/projectRoot.js";
 
 export type CatalogPathErrorCode =
   | "absolute_path_not_allowed"
@@ -36,14 +35,6 @@ export class CatalogPathError extends Error {
 }
 
 defineErrorTag(CatalogPathError, "CatalogPathError");
-
-function realOrResolve(p: string): string {
-  try {
-    return realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
 
 export { isInsideProjectRoot };
 
@@ -316,8 +307,8 @@ export function relativizeLocalPathForNetwork(
   cwd: string,
   inputPath: string,
 ): { path: string; project_root: string } {
-  const abs = realOrResolve(path.resolve(cwd, inputPath));
-  const cwdAbs = realOrResolve(cwd);
+  const abs = realProjectRoot(path.resolve(cwd, inputPath));
+  const cwdAbs = realProjectRoot(cwd);
   const rel = path.relative(cwdAbs, abs);
   if (rel.startsWith("..") || path.isAbsolute(rel)) {
     throw new Error(

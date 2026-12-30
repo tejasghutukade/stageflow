@@ -1,4 +1,4 @@
-import { isConfinedOwner } from "../owner/confinement.js";
+import { isConfinedOwner } from "../owner/context.js";
 import { contentHash } from "../config/atomicWrite.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import type { IncomingMessage, ServerResponse } from "node:http";

@@ -10,10 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.73.72] - 2026-12-30
 
 ### Changed
-- On a Host serving several owners, a write of a pipeline, task, trigger, eval, dataset or manifest (HTTP, MCP and the Workshop) needs a root its owner owns, and otherwise fails with `project_root_not_owned`. With no `project_root`, an owner other than the Host owner writes to its own default root, never to the workspace catalog. Such an owner sees the workspace catalog read-only, or, when the Host names it a `defaultProjectRoot`, not at all. The Host owner and a Host with one owner see no change. See [Embedding a Host: Catalog of several owners](docs/embedding-a-host.md#catalog-of-several-owners). ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- On a Host serving several owners, a write of a pipeline, task, trigger, eval, dataset or manifest (HTTP, MCP and the Workshop) needs a root its owner owns, and otherwise fails with `project_root_not_owned`. With no `project_root`, an owner other than the Host owner writes to its own default root, never to the workspace catalog. Such an owner sees the workspace catalog read-only, or, when the Host names it a `defaultProjectRoot`, not at all. A Host with one owner sees no change. See [Embedding a Host: Catalog of several owners](docs/embedding-a-host.md#catalog-of-several-owners). ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- **Breaking on such a Host:** a root several owners registered is now read-only for every one of them, the Host owner included, so the Host owner can no longer write catalog definitions there. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- **Breaking on such a Host:** an owner other than the Host owner can no longer use a root inside the Host's own project folder or the workspace catalog, unless it is, or is inside, the `defaultProjectRoot` the Host names for that owner. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
 
 ### Fixed
-- For an owner other than the Host owner, catalog definitions are read only from inside its own roots, and a root that holds or sits inside the Host owner's folders is not its own. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- For an owner other than the Host owner, catalog definitions are read and written only inside its own roots, and a root that holds or sits inside the Host owner's folders is not its own. Roots are compared as the filesystem spells them. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
 
 ## [0.73.71] - 2026-12-30
 

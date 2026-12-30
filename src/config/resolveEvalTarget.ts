@@ -1,5 +1,5 @@
-import { isConfinedOwner } from "../owner/confinement.js";
-import { isInsideProjectRoot } from "./pathContainment.js";
+import { isInsideProjectRoot } from "../agents/projectRoot.js";
+import { isConfinedOwner } from "../owner/context.js";
 import path from "node:path";
 import { canonicalJson, sha256Hex } from "../evals/canonical.js";
 import type { EvalFile } from "../evals/types.js";

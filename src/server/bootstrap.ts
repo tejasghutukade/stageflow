@@ -149,7 +149,7 @@ import { createInternalAgentCaseRunner } from "../evals/runner/internalAgentCase
 import { describeInternalAgents, internalAgentsVisible } from "../operatorAgent/internalAgents.js";
 import type { OperatorAgentHost } from "../operatorAgent/types.js";
 import { createJudgePriceLoader } from "../evals/engine/promptfoo/judgeServices.js";
-import { requestOwnerOr } from "../owner/context.js";
+import { requestOwnerOr, runInHost } from "../owner/context.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
 import { OwnerRoots, type DefaultProjectRootFor } from "../agents/ownerRoots.js";
 import type { AgentStorePort } from "../agents/storePort.js";
@@ -484,6 +484,16 @@ export async function bootstrapStageflowHost(
   const env = options.env ?? process.env;
   const ownerResolver = options.ownerResolver ?? localOwnerResolver;
   const hostOwner = await resolveOwnerOrThrow(ownerResolver, { surface: "system", callerId: null });
+  // Sources, timers and listeners started here keep knowing which Host they serve.
+  return runInHost(hostOwner, () => bootstrapAsHost(options, env, ownerResolver, hostOwner));
+}
+
+async function bootstrapAsHost(
+  options: StageflowHostOptions,
+  env: NodeJS.ProcessEnv,
+  ownerResolver: OwnerResolver,
+  hostOwner: OwnerScope,
+): Promise<StageflowHostBootstrap> {
   const invocationCwd = options.cwd ?? process.cwd();
   const ctx = await hostBootCall(() => resolveStageflowContext(invocationCwd));
   const cwd = ctx.invocationCwd;

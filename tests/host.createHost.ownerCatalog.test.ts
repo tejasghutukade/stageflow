@@ -1,10 +1,11 @@
-import { access, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
+import { access, mkdir, readFile, realpath, symlink, writeFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createWorkshopAuthorTools } from "../src/operatorAgent/profiles/workshopAuthor.js";
-import { runWithOwner } from "../src/owner/context.js";
+import { runInHost, runWithOwner } from "../src/owner/context.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import {
   ALICE,
@@ -82,7 +83,7 @@ async function seed(root: string, tag: string, options: { schedule?: boolean } =
   }
 }
 
-async function host(options: { defaults?: boolean } = {}) {
+async function host(options: { defaults?: boolean; blobs?: MemoryBlobStore } = {}) {
   const hostRoot = await project("sf-cat-host-");
   const base = await realpath(await scratch("sf-cat-owners-"));
   const rootA = path.join(base, "alice");
@@ -94,6 +95,7 @@ async function host(options: { defaults?: boolean } = {}) {
   process.env.STAGEFLOW_MCP_STATELESS = "1";
   const running = await startHost(hostRoot, new MemoryAgentStore(), new MemoryTimerStore(), {
     resolveOwner,
+    ...(options.blobs ? { blobs: options.blobs } : {}),
     ...(options.defaults ? { defaultProjectRoot: (owner) => path.join(base, owner.id) } : {}),
   });
   await seed(workspace, "host");
@@ -381,10 +383,10 @@ describe("the catalog of a Host that serves several owners", () => {
       const draft = { pipeline: { id: "added", stages: [STAGE] } };
       const saveAs = async (projectRoot?: string) => {
         let context: unknown = { draft, ...(projectRoot !== undefined ? { projectRoot } : {}) };
-        return runWithOwner(ALICE, () => save.handler({ directory: "pipelines", mode: "create" }, {
+        return runInHost(HOST_OWNER, () => runWithOwner(ALICE, () => save.handler({ directory: "pipelines", mode: "create" }, {
           getContext: () => context,
           setContext: (next: unknown) => { context = next; },
-        } as never));
+        } as never)));
       };
       for (const root of ["workspace", workspace, rootB, hostRoot]) {
         expect((await saveAs(root)).ok, root).toBe(false);
@@ -474,4 +476,83 @@ describe("the catalog of a Host that serves several owners", () => {
       await freshHome();
     }
   }, 120_000);
+
+  it("treats another letter case of a folder as that folder", async (context) => {
+    const { asAlice, asBob, rootA, hostRoot } = await host();
+    const upper = (folder: string) => path.join(path.dirname(folder), path.basename(folder).toUpperCase());
+    // Only a case-insensitive filesystem has a second spelling.
+    if (!(await exists(upper(workspace)))) context.skip();
+    for (const folder of [workspace, hostRoot, rootA]) {
+      await asBob("POST", "/api/projects", { project_root: upper(folder) });
+      const refused = await asBob("POST", "/api/tasks", { project_root: upper(folder), directory: "tasks", id: "added", goal: "added" });
+      expect(refused.body.code, folder).toBe("project_root_not_owned");
+      await expectNothingAdded(folder);
+    }
+    expect(JSON.stringify(await rootsOf(asBob))).not.toContain("HOST");
+    // The other spelling of the workspace is the workspace, not a second root.
+    expect((await rootsOf(asAlice)).map((root) => root.project_root.toLowerCase())).not.toContain(workspace.toLowerCase());
+  });
+
+  it("writes nothing through a link that leads out of the owner's root", async () => {
+    const { running, asBob, rootA, rootB } = await host();
+    for (const folder of ["tasks", "pipelines", "triggers", "evals", "datasets"]) {
+      await symlink(path.join(rootA, folder), path.join(rootB, folder, "out"));
+    }
+    // A link to a file that is not there yet would be created where it points.
+    await symlink(path.join(rootA, "tasks", "added.task.yaml"), path.join(rootB, "tasks", "added.task.yaml"));
+    const before = await Promise.all(["tasks", "pipelines", "triggers", "evals", "datasets"].map((folder) => readdir(path.join(rootA, folder))));
+    const to = { project_root: rootB };
+    const writes: Array<[string, Record<string, unknown>]> = [
+      ["/api/tasks", { ...to, directory: "tasks/out", id: "added", goal: "added" }],
+      ["/api/tasks", { ...to, directory: "tasks", id: "added", goal: "added" }],
+      ["/api/pipelines", { ...to, directory: "pipelines/out", id: "added", stages: [STAGE] }],
+      ["/api/stages", { ...to, pipeline_directory: "pipelines/out", filename: "added.yaml", id: "added", system_prompt: "x" }],
+      ["/api/triggers", { ...to, directory: "triggers/out", id: "added", pipeline: "bob-pipe", task: "bob-task", kind: "manual", enabled: true }],
+      ["/api/drafts/create", { ...to, directory: "pipelines/out", draft: { pipeline: { id: "added", stages: [STAGE] } }, pipelineFilename: "added.pipeline.yaml" }],
+      ["/api/evals", { ...to, directory: "evals/out", definition: { version: 1, id: "added", name: "a", type: "capability", target: { kind: "stage", pipeline: "../../pipelines/bob-pipe.pipeline.yaml", stage: "work" }, dataset: "../../datasets/bob-data.dataset.jsonl", graders: [{ id: "shape", type: "schema" }] } }],
+      ["/api/datasets", { ...to, directory: "datasets/out", name: "added", cases: [{ input: {} }] }],
+    ];
+    for (const [route, body] of writes) {
+      const response = await asBob("POST", route, body);
+      expect(response.status, `${route} ${JSON.stringify(response.body)}`).toBeGreaterThanOrEqual(400);
+    }
+    for (const [name, args] of [
+      ["write_task", { ...to, mode: "create", directory: "tasks/out", id: "added", goal: "added" }],
+      ["write_pipeline", { ...to, mode: "create", directory: "pipelines/out", id: "added", stages: [STAGE] }],
+    ] as const) {
+      const result = await mcpAs(running, BOB, name, args);
+      expect(result.isError, `${name} ${JSON.stringify(result.payload)}`).toBe(true);
+    }
+    const after = await Promise.all(["tasks", "pipelines", "triggers", "evals", "datasets"].map((folder) => readdir(path.join(rootA, folder))));
+    expect(after).toEqual(before);
+  });
+
+  it("confines by the Host serving the request, whatever other Hosts the process runs", async () => {
+    const blobs = new MemoryBlobStore();
+    const { asBob, rootB } = await host({ blobs });
+    // A second Host whose Host owner is Bob does not unconfine Bob on the first.
+    await startHost(await project("sf-cat-second-"), new MemoryAgentStore(), new MemoryTimerStore(), {
+      blobs,
+      resolveOwner: (input) => (input.surface === "system" ? BOB : resolveOwner(input)),
+    });
+    await writeFile(path.join(rootB, "stageflow.yaml"), MANIFEST.replace("tasks: [tasks]", "tasks: [../alice/tasks]"));
+    expect(JSON.stringify((await asBob("GET", `/api/tasks${at(rootB)}`)).body)).not.toContain("alice");
+  });
+
+  it("gives an owner the default root the Host names inside the workspace catalog", async () => {
+    const hostRoot = await project("sf-cat-host-");
+    const running = await startHost(hostRoot, new MemoryAgentStore(), new MemoryTimerStore(), {
+      resolveOwner,
+      defaultProjectRoot: (owner) => path.join(workspace, "owners", owner.id),
+    });
+    await seed(workspace, "host");
+    const asAlice = caller(running, ALICE);
+    const own = path.join(workspace, "owners", "alice");
+    const written = await asAlice("POST", "/api/tasks", { directory: "tasks", id: "added", goal: "added" });
+    expect(written.status, JSON.stringify(written.body)).toBe(201);
+    expect(await exists(path.join(own, "tasks", "added.task.yaml"))).toBe(true);
+    expect((await rootsOf(asAlice)).map((root) => [root.project_root, root.read_only])).toEqual([[own, false]]);
+    expect((await rootsOf(caller(running, BOB))).map((root) => root.project_root)).toEqual([path.join(workspace, "owners", "bob")]);
+    expect((await caller(running, BOB)("POST", "/api/tasks", { project_root: own, directory: "tasks", id: "b", goal: "b" })).status).toBe(400);
+  });
 });

@@ -1,5 +1,5 @@
-import { isConfinedOwner } from "../owner/confinement.js";
-import { isInsideProjectRoot } from "./pathContainment.js";
+import { isInsideProjectRoot } from "../agents/projectRoot.js";
+import { isConfinedOwner } from "../owner/context.js";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { CsvParseError, parseCsv } from "./csv.js";
