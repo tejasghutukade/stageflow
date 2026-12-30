@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -192,7 +193,15 @@ export class FunctionService {
   }
 
   /** Refuses a write to a root this owner does not own: another owner's, or a shared catalog root. */
+  /** Refuses a functions folder or file that a link takes out of the root of an owner held to it. */
+  private guardPath(projectRoot: string, target: string): void {
+    if (escapesConfinedRoot(projectRoot, target)) {
+      throw new FunctionError("function.not_found", "This function file is outside the project root");
+    }
+  }
+
   private async guardWrite(projectRoot: string): Promise<void> {
+    this.guardPath(projectRoot, path.join(projectRoot, "functions"));
     if (this.rootAccess && (await this.rootAccess(this.owner, projectRoot)) !== "owner") {
       throw new FunctionError("function.not_found", "Functions in this project root cannot be changed by this owner");
     }
@@ -204,6 +213,7 @@ export class FunctionService {
       // Another owner's root reads as empty-handed: nothing in it exists for this owner.
       throw new FunctionError("function.not_found", "This project root belongs to another owner");
     }
+    this.guardPath(projectRoot, path.join(projectRoot, "functions"));
     const projectKey = agentProjectKey(projectRoot);
     // With the store as the truth, an owned root's files are first made to match it. A shared catalog root is read
     // as it is: its files are catalog content, not this owner's to write.
@@ -217,6 +227,7 @@ export class FunctionService {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       names = [];
     }
+    names = names.filter((name) => !escapesConfinedRoot(projectRoot, path.join(directory, name)));
     const groups = groupFunctionDefinitionFiles(names);
     const seen = new Set(groups.keys());
     for (const [functionId, files] of [...groups.entries()].sort(([left], [right]) => left.localeCompare(right))) {
@@ -274,6 +285,7 @@ export class FunctionService {
           && (format === "js") === existing[0]!.endsWith(".function.js")
           ? existing[0]!
           : functionFilePath(projectRoot, row.functionId, format);
+        this.guardPath(projectRoot, preferred);
         for (const file of existing) if (file !== preferred) await rm(file, { force: true });
         const current = await readFile(preferred, "utf8").catch(() => undefined);
         if (current === revision.yaml) continue;
@@ -424,6 +436,7 @@ export class FunctionService {
     const onDiskFormat = await this.resolveWriteFormat(projectRoot, definition.id, format);
     const fileText = serializeFunctionDefinitionForFormat(definition, onDiskFormat);
     const target = functionFilePath(projectRoot, definition.id, onDiskFormat);
+    this.guardPath(projectRoot, target);
     await writeFileAtomic(target, fileText);
     await this.store.saveRevision(this.owner, agentProjectKey(projectRoot), {
       definition,

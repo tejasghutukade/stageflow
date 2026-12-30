@@ -1,3 +1,4 @@
+import { mayUseWorkshopRoot } from "../workshop/access.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { parseDraftPackageBody, type DraftPackage } from "../config/draftPackage.js";
@@ -90,6 +91,10 @@ export async function handleWorkshopBuildRoutes(
         resolveCatalogStartInput({ store, bootCwd: cwd }, projectRoot),
       );
       projectRoot = wireRoot.path;
+      if (!mayUseWorkshopRoot(projectRoot)) {
+        json(res, 400, { error: "A build needs a project root this owner owns", code: "project_root_not_owned" });
+        return true;
+      }
     } catch (err) {
       if (err instanceof CatalogPathError) {
         json(res, 400, { error: err.message });
@@ -152,7 +157,9 @@ export async function handleWorkshopBuildRoutes(
       json(res, 400, { error: relativePath.error });
       return true;
     }
-    const build = createWorkshopBuild(workshopBuildStoreRoot(), {
+    let build;
+    try {
+      build = createWorkshopBuild(workshopBuildStoreRoot(), {
       draft: draftParsed,
       ...(typeof body.id === "string" ? { id: body.id } : {}),
       ...(projectRoot.present ? { projectRoot: projectRoot.value } : {}),
@@ -160,6 +167,11 @@ export async function handleWorkshopBuildRoutes(
         ? { relativePath: relativePath.value }
         : {}),
     });
+    } catch (err) {
+      if (!(err instanceof WorkshopBuildStoreError)) throw err;
+      json(res, 400, { error: err.message, code: err.code });
+      return true;
+    }
     json(res, 201, { build });
     return true;
   }
@@ -243,6 +255,10 @@ export async function handleWorkshopBuildRoutes(
           code: err.code,
           buildId: err.buildId,
         });
+        return true;
+      }
+      if (err instanceof WorkshopBuildStoreError) {
+        json(res, 400, { error: err.message, code: err.code });
         return true;
       }
       throw err;

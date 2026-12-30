@@ -1,3 +1,5 @@
+import { isConfinedOwner, workshopRoots } from "../owner/context.js";
+import { mayUseWorkshopRoot } from "./access.js";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -48,7 +50,7 @@ export type WorkshopBuildUpdate = {
   relativePath?: string | null;
 };
 
-export type WorkshopBuildStoreErrorCode = "workshop_build_not_found";
+export type WorkshopBuildStoreErrorCode = "workshop_build_not_found" | "project_root_not_owned";
 
 export class WorkshopBuildStoreError extends Error {
   declare readonly _tag: "WorkshopBuildStoreError";
@@ -167,6 +169,11 @@ function writeBuild(storeRoot: string, record: WorkshopBuildRecord): void {
   );
 }
 
+function assertMayTie(projectRoot: string | null): void {
+  if (mayUseWorkshopRoot(projectRoot)) return;
+  throw new WorkshopBuildStoreError("A build needs a project root this owner owns", "project_root_not_owned");
+}
+
 export function readWorkshopBuild(
   storeRoot: string,
   buildId: string,
@@ -182,7 +189,7 @@ export function readWorkshopBuild(
   try {
     const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
     const parsed = parseWorkshopBuildRecord(raw);
-    if (!parsed || parsed.id !== id) return null;
+    if (!parsed || parsed.id !== id || !mayUseWorkshopRoot(parsed.projectRoot)) return null;
     return parsed;
   } catch {
     return null;
@@ -199,7 +206,8 @@ export function createWorkshopBuild(
   }
   const id = input.id?.trim() || randomUUID();
   guardBuildId(id);
-  if (readWorkshopBuild(storeRoot, id)) {
+  // For an owner held to its roots a build it cannot see is still there, and is not written over.
+  if (readWorkshopBuild(storeRoot, id) || (isConfinedOwner() && existsSync(workshopBuildFilePath(storeRoot, id)))) {
     throw new Error(`workshop build already exists: ${id}`);
   }
   const now = (input.now ?? new Date()).toISOString();
@@ -209,9 +217,10 @@ export function createWorkshopBuild(
     createdAt: now,
     updatedAt: now,
     draft,
-    projectRoot: normalizeTie(input.projectRoot),
+    projectRoot: normalizeTie(input.projectRoot) ?? (isConfinedOwner() ? (workshopRoots().tie ?? null) : null),
     relativePath: normalizeTie(input.relativePath),
   };
+  assertMayTie(record.projectRoot);
   writeBuild(storeRoot, record);
   return record;
 }
@@ -458,6 +467,7 @@ export function updateWorkshopBuild(
         ? record.relativePath
         : normalizeTie(patch.relativePath),
   };
+  assertMayTie(next.projectRoot);
   writeBuild(storeRoot, next);
   return next;
 }

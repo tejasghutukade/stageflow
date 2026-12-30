@@ -1335,7 +1335,7 @@ function resolveProjectRelativePath(
 ): string | null {
   const abs = path.resolve(projectRoot, relPath);
   const rel = path.relative(projectRoot, abs);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (rel.startsWith("..") || path.isAbsolute(rel) || escapesConfinedRoot(projectRoot, abs)) {
     return null;
   }
   return abs;
@@ -1471,7 +1471,7 @@ export async function loadDraftPackage(
 
     const stageAbs = path.resolve(packageDirectory, uses);
     const stageRelToRoot = path.relative(projectRoot, stageAbs);
-    if (stageRelToRoot.startsWith("..") || path.isAbsolute(stageRelToRoot)) {
+    if (stageRelToRoot.startsWith("..") || path.isAbsolute(stageRelToRoot) || escapesConfinedRoot(projectRoot, stageAbs)) {
       return {
         ok: false,
         status: 400,

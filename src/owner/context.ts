@@ -2,7 +2,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { OwnerScopeError, type OwnerScope } from "./ownerScope.js";
 
 /** What the current work serves: the request's owner, and the Host owner of the Host serving it. */
-const storage = new AsyncLocalStorage<{ owner?: OwnerScope; hostOwnerId?: string }>();
+const storage = new AsyncLocalStorage<{ owner?: OwnerScope; hostOwnerId?: string; workshop?: WorkshopRoots }>();
+
+/** For an owner held to its roots: the folders its Workshop state may be tied to, and the one a new build takes. */
+export type WorkshopRoots = { folders: readonly string[]; tie?: string };
 
 export function runWithOwner<T>(owner: OwnerScope, fn: () => T): T {
   return storage.run({ ...storage.getStore(), owner }, fn);
@@ -20,6 +23,20 @@ export function runInHost<T>(hostOwner: OwnerScope, fn: () => T): T {
 export function isConfinedOwner(): boolean {
   const { owner, hostOwnerId } = storage.getStore() ?? {};
   return owner !== undefined && hostOwnerId !== undefined && owner.id !== hostOwnerId;
+}
+
+export function runWithWorkshopRoots<T>(workshop: WorkshopRoots, fn: () => T): T {
+  return storage.run({ ...storage.getStore(), workshop }, fn);
+}
+
+export function workshopRoots(): WorkshopRoots {
+  return storage.getStore()?.workshop ?? { folders: [] };
+}
+
+/** The project this request's Workshop turn works in: a build it starts is tied to it. */
+export function tieWorkshopBuilds(projectRoot: string): void {
+  const { workshop } = storage.getStore() ?? {};
+  if (workshop) workshop.tie = projectRoot;
 }
 
 export function getRequestOwner(): OwnerScope {

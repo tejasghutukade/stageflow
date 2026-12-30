@@ -1,3 +1,4 @@
+import type { CheckoutPermit } from "../config/catalogPolicy.js";
 import { access, constants, stat } from "node:fs/promises";
 import path from "node:path";
 import { isCursorModelRef } from "../agent/cursorProvider.js";
@@ -285,10 +286,12 @@ export async function resolveAndValidateCheckout(
   task: TaskFile,
   override: string | undefined,
   factoryCwd: string,
+  permit?: CheckoutPermit,
 ): Promise<string | undefined> {
   const raw = override ?? task.checkout;
   if (raw === undefined) return undefined;
   if (typeof raw !== "string") {
+    await permit?.(undefined);
     return ensureWorktreeCheckout({
       projectRoot: factoryCwd,
       branch: raw.branch,
@@ -300,6 +303,7 @@ export async function resolveAndValidateCheckout(
     throw new Error("Invalid checkout: path is empty or whitespace-only");
   }
   const absPath = resolveCheckoutPath(raw, factoryCwd);
+  await permit?.(absPath);
   let st;
   try {
     st = await stat(absPath);

@@ -1,3 +1,4 @@
+import { normalizeProjectRoot } from "../runstore/normalizeCatalogPath.js";
 import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
 import { realProjectRoot } from "../agents/projectRoot.js";
@@ -76,9 +77,11 @@ export async function resolveCatalogRoots(
     registered = [];
   }
   for (const root of registered) {
-    const abs = realProjectRoot(root);
-    if (seenPaths.has(abs) || abs === workspaceAbs) continue;
-    seenPaths.add(abs);
+    // Listed as the run store spells it; compared as the filesystem does.
+    const abs = normalizeProjectRoot(root);
+    const identity = realProjectRoot(abs);
+    if (seenPaths.has(identity) || identity === workspaceAbs) continue;
+    seenPaths.add(identity);
     const access = policy ? await policy.accessOfRegistered(owner, abs) : "owner";
     if (access === "none") continue;
     // A registered folder this Host cannot read (deleted, or never on this machine) is listed but never chosen.
@@ -110,9 +113,9 @@ export async function resolveCatalogRoots(
 
   seenPaths.add(workspaceAbs);
   for (const seeded of seededRoots) {
-    const abs = realProjectRoot(seeded.path);
-    if (seenPaths.has(abs)) continue;
-    seenPaths.add(abs);
+    const abs = normalizeProjectRoot(seeded.path);
+    if (seenPaths.has(realProjectRoot(abs))) continue;
+    seenPaths.add(realProjectRoot(abs));
     roots.push({
       project_root: seeded.id,
       path: abs,
@@ -140,9 +143,9 @@ export function findCatalogRoot(
   if (!path.isAbsolute(projectRoot)) {
     return roots.find((r) => r.project_root === projectRoot);
   }
-  const normalized = realProjectRoot(projectRoot);
+  const normalized = normalizeProjectRoot(projectRoot);
   const resolved = path.resolve(projectRoot);
-  return roots.find(
+  const spelled = roots.find(
     (r) =>
       r.project_root === projectRoot ||
       r.path === projectRoot ||
@@ -151,4 +154,8 @@ export function findCatalogRoot(
       r.project_root === normalized ||
       r.path === normalized,
   );
+  // Another spelling of the same folder (letter case) still names it.
+  if (spelled) return spelled;
+  const identity = realProjectRoot(projectRoot);
+  return roots.find((r) => realProjectRoot(r.path) === identity);
 }

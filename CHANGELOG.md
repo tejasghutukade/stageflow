@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking on such a Host:** an owner other than the Host owner can no longer use a root inside the Host's own project folder or the workspace catalog, unless it is, or is inside, the `defaultProjectRoot` the Host names for that owner. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
 
 ### Fixed
-- For an owner other than the Host owner, catalog definitions are read and written only inside its own roots, and a root that holds or sits inside the Host owner's folders is not its own. Roots are compared as the filesystem spells them. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- For an owner other than the Host owner, a path, a `catalog` entry or a link that leads out of a root is not followed, for reading or writing. A task checkout and a run's project must be its own, and a worktree checkout is refused. Workshop builds and autosaves belong to the owner of their project root. Roots are compared as the filesystem spells them. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
 
 ## [0.73.71] - 2026-12-30
 
