@@ -168,6 +168,51 @@ describe.each(["current", "next"] as const)("stage overlap on the %s engine", (e
     expect(barrier.peak()).toBe(2);
   }, 30_000);
 
+  it("never runs more than 2 parallel clones at once with a limit of 2", async () => {
+    const barrier = barrierAgent(CLONES, 2, { "emit-items": emitItems });
+    const manager = newManager(engine, barrier.agent, await newStore(), 2);
+    const outcome = await (await start(manager, pipelinePath("clone-chain-parallel"))).done;
+    expect(outcome, outcome?.reason).toMatchObject({ outcome: "succeeded" });
+    expect(barrier.peak()).toBe(2);
+  }, 30_000);
+
+  it("keeps a limit of 2 after a retry by a new Host", async () => {
+    const barrier = barrierAgent(FANOUT_SIBLINGS, 2, { recon: { type: "throw", message: "scripted failure" } });
+    const store = await newStore();
+    const started = await start(newManager(engine, barrier.agent, store, 2), FANOUT);
+    expect((await started.done)?.outcome).toBe("failed");
+    const retried = await newManager(engine, barrier.agent, store, 2).retryStage(started.runId, "recon");
+    expect(retried.ok, JSON.stringify(retried)).toBe(true);
+    await waitForSuccess(store, started.runId);
+    expect(barrier.peak()).toBe(2);
+  }, 30_000);
+
+  it.each([0, -1, Number.NaN, 2.5])("accepts a maxActiveStagesPerRun of %s from runPipeline", (limit) =>
+    unlimited(async () => {
+      const barrier = barrierAgent(FANOUT_SIBLINGS, 3);
+      const result = await runPipeline({
+        owner: LOCAL_OWNER,
+        agent: barrier.agent,
+        store: await newStore(),
+        taskPath: SAMPLE_TASK,
+        pipeline: FANOUT,
+        cwd: FIXTURES_ROOT,
+        executionMode: "inprocess",
+        maxActiveStagesPerRun: limit,
+        engine,
+      });
+      expect(result, result.reason).toMatchObject({ outcome: "succeeded" });
+      expect(barrier.peak()).toBe(3);
+    }), 30_000);
+
+  it("rounds a fractional RunManager limit up", async () => {
+    const barrier = barrierAgent(FANOUT_SIBLINGS, 3);
+    const manager = newManager(engine, barrier.agent, await newStore(), 2.5);
+    const outcome = await (await start(manager, FANOUT)).done;
+    expect(outcome, outcome?.reason).toMatchObject({ outcome: "succeeded" });
+    expect(barrier.peak()).toBe(3);
+  }, 30_000);
+
   it("still starts them at once after a retry by a new Host", () =>
     unlimited(async () => {
       const barrier = barrierAgent(FANOUT_SIBLINGS, 3, { recon: { type: "throw", message: "scripted failure" } });

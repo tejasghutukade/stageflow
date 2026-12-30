@@ -53,6 +53,8 @@ describe("readMaxActiveStagesPerRun (U1)", () => {
     { name: "zero falls back to unlimited", env: { [ENV]: "0" }, override: undefined, expected: DEFAULT_MAX_ACTIVE_STAGES_PER_RUN },
     { name: "non-numeric falls back to unlimited", env: { [ENV]: "abc" }, override: undefined, expected: DEFAULT_MAX_ACTIVE_STAGES_PER_RUN },
     { name: "constructor override wins over env", env: { [ENV]: "5" }, override: 2, expected: 2 },
+    { name: "fractional override rounds up", env: {}, override: 2.5, expected: 3 },
+    { name: "override below 1 falls back to unlimited", env: { [ENV]: "5" }, override: 0, expected: DEFAULT_MAX_ACTIVE_STAGES_PER_RUN },
   ])("$name", ({ env, override, expected }) => {
     expect(readMaxActiveStagesPerRun(env, override)).toBe(expected);
   });
