@@ -621,7 +621,7 @@ export async function handleTriggerRoutes(
         action: "trigger_update",
         outcome: "error",
       });
-      json(res, result.status, { error: result.error });
+      json(res, result.status, { error: result.error, ...("code" in result && result.code ? { code: result.code } : {}) });
       return true;
     }
     writeAudit(auditLog, {
@@ -665,7 +665,7 @@ export async function handleTriggerRoutes(
         action: "trigger_patch",
         outcome: "error",
       });
-      json(res, result.status, { error: result.error });
+      json(res, result.status, { error: result.error, ...("code" in result && result.code ? { code: result.code } : {}) });
       return true;
     }
     writeAudit(auditLog, {

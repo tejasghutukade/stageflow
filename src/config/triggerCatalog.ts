@@ -1,4 +1,4 @@
-import { getRequestOwner } from "../owner/context.js";
+import { getRequestOwner, runWithOwner } from "../owner/context.js";
 import path from "node:path";
 import { getCatalogScanPaths } from "./browseCatalog.js";
 import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
@@ -84,7 +84,18 @@ async function triggersInRoot(root: CatalogRoot): Promise<CatalogTriggerMatch[]>
   return matches;
 }
 
+/** Work a timer starts has no request owner: the scan is still held to the roots of the owner it is for. */
+function asOwner<T>(owner: OwnerScope | undefined, run: () => Promise<T>): Promise<T> {
+  return owner === undefined ? run() : runWithOwner(owner, run);
+}
+
 export async function listCatalogTriggerMatches(
+  options: ResolveCatalogRootsOptions & { sourceRootsOnly?: boolean },
+): Promise<CatalogTriggerMatch[]> {
+  return asOwner(options.owner, () => scanTriggerMatches(options));
+}
+
+async function scanTriggerMatches(
   options: ResolveCatalogRootsOptions & { sourceRootsOnly?: boolean },
 ): Promise<CatalogTriggerMatch[]> {
   const roots = await resolveCatalogRoots(options);
@@ -132,7 +143,7 @@ export async function findCatalogTrigger(
         code: "unknown_project_root",
       };
     }
-    const inRoot = await triggersInRoot(match);
+    const inRoot = await asOwner(options.owner, () => triggersInRoot(match));
     const found = inRoot.find((t) => t.definition.id === options.triggerId);
     if (!found) {
       return { ok: false, status: 404, reason: `Trigger not found: ${options.triggerId}` };

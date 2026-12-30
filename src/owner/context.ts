@@ -19,3 +19,8 @@ export function getRequestOwner(): OwnerScope {
 export function requestOwnerOr(fallback: OwnerScope): OwnerScope {
   return storage.getStore() ?? fallback;
 }
+
+/** The request's owner, or `undefined` for work no request started. */
+export function currentOwner(): OwnerScope | undefined {
+  return storage.getStore();
+}

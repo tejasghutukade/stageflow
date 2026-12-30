@@ -1,3 +1,5 @@
+import { isConfinedOwner } from "../owner/confinement.js";
+import { isInsideProjectRoot } from "./pathContainment.js";
 import path from "node:path";
 import { canonicalJson, sha256Hex } from "../evals/canonical.js";
 import type { EvalFile } from "../evals/types.js";
@@ -57,6 +59,11 @@ export async function resolveEvalTarget(
   }
   const paths = resolveEvalPaths(file, evalAbsPath);
   const rel = (abs: string): string => path.relative(projectRoot, abs).split(path.sep).join("/");
+
+  const target = paths.pipelinePath ?? paths.stageFile;
+  if (target !== undefined && isConfinedOwner() && !isInsideProjectRoot(projectRoot, target)) {
+    return loadFailure([unresolved("Target is outside the project root")]);
+  }
 
   if (paths.pipelinePath !== undefined) {
     const pipelineRel = rel(paths.pipelinePath);

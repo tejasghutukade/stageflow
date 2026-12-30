@@ -51,6 +51,15 @@ catalog:
 `;
 }
 
+/** Writes the workspace manifest into `dir` when it has none, so what is saved there is listed. */
+export function ensureCatalogManifest(dir: string): void {
+  try {
+    writeFileSync(path.join(dir, "stageflow.yaml"), workspaceManifestYaml(), { encoding: "utf8", flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+}
+
 function workspaceNotWritableReason(resolvedPath: string): string {
   const uid = process.getuid?.() ?? 0;
   const gid = process.getgid?.() ?? 0;

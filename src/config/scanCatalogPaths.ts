@@ -1,5 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { isConfinedOwner } from "../owner/confinement.js";
+import { isInsideProjectRoot } from "./pathContainment.js";
 import type { LoadedManifest } from "../types/stageflowManifest.js";
 
 export type CatalogPathKind = "pipeline" | "task" | "trigger" | "eval" | "dataset";
@@ -137,6 +139,8 @@ export async function scanCatalogPaths(
       if (seen.has(normalized)) continue;
       const repoRel = normalizeRepoRel(path.relative(projectRoot, normalized));
       if (isExcluded(repoRel, exclude)) continue;
+      // An entry, or a link, that leads out of the root is not another owner's to discover.
+      if (isConfinedOwner() && !isInsideProjectRoot(projectRoot, normalized)) continue;
       seen.add(normalized);
       resolved.push(normalized);
     }

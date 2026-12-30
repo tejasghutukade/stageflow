@@ -134,6 +134,7 @@
     "src/config/mcpOAuth.ts",
     "src/config/mcpToolCache.ts",
     "src/config/migrateYaml.ts",
+    "src/config/pathContainment.ts",
     "src/config/readYamlObject.ts",
     "src/config/resolveAgentTarget.ts",
     "src/config/resolveCatalogRoots.ts",

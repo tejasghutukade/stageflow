@@ -29,7 +29,8 @@ import { describePipeline } from "../config/describePipeline.js";
 import { preflightFailureCode, runPipelinePreflight } from "../preflight/pipelinePreflight.js";
 import { memoryStoreOption, type McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
-import { workspaceWireRootDefault } from "./writeTarget.js";
+import { workspaceWireRootDefault, implicitReadRoot, resolveReadRoot } from "./writeTarget.js";
+import { isConfinedOwner } from "../owner/confinement.js";
 import { z } from "zod";
 import { validateFlatSchema } from "../toolkit/catalogToolModes.js";
 
@@ -62,7 +63,7 @@ async function projectRootForEval(deps: McpToolDeps, project_root?: string): Pro
     const match = roots.find((r) => r.project_root === project_root);
     if (match) return match.path;
   }
-  return deps.projectRoot ?? deps.cwd;
+  return implicitReadRoot(deps);
 }
 
 async function withDefaultProjectRoot(
@@ -232,7 +233,17 @@ async function runValidateDraft(deps: McpToolDeps, input: ValidateInput) {
   if ("ok" in parsed) {
     return textResult({ error: parsed.error, status: parsed.status }, true);
   }
-  const root = input.project_root ?? deps.projectRoot ?? deps.cwd;
+  let root = input.project_root ?? deps.projectRoot ?? deps.cwd;
+  if (isConfinedOwner()) {
+    try {
+      root = await validateDep(() =>
+        input.project_root === undefined ? implicitReadRoot(deps) : resolveReadRoot(deps, input.project_root),
+      );
+    } catch (error) {
+      if (error instanceof CatalogPathError) return textResult(catalogPathErrorBody(error), true);
+      throw error;
+    }
+  }
   const result = await validateDep(() =>
     validateDraftPackage(parsed, { cwd: root, projectRoot: root, strict: true, ...memoryStoreOption(deps) }),
   );

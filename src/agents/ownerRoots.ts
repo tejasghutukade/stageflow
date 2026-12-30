@@ -1,3 +1,6 @@
+import { bindCatalogPolicy } from "../config/catalogPolicy.js";
+import { isPathWithin, realpathOfNearest } from "../config/pathContainment.js";
+import { noteHostOwner } from "../owner/confinement.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { sameOwner } from "../owner/ownerScope.js";
@@ -66,6 +69,11 @@ export type RootAccess =
  * - Another owner's default root is the one the embedding Host names (`defaultProjectRoot`); it is registered for
  *   that owner the first time it is used, and refused when another owner already registered it.
  * - The Host owner may also use a directory no owner registered, as a local Host always could.
+ * - A folder that holds, or sits inside, the workspace catalog or the Host owner's default root is never another
+ *   owner's, apart from the default root the Host names for that owner.
+ *
+ * The same rules decide which catalog roots an owner sees and may write (`resolveCatalogRoots`, through
+ * `bindCatalogPolicy` on the Host's store).
  *
  * Registrations are read through `listRegisteredProjectsAllOwners`, cached for `cacheMs`, and forgotten on every
  * registration made through `register`.
@@ -91,10 +99,31 @@ export class OwnerRoots {
     this.store = options.store;
     this.namedDefault = options.defaultProjectRoot;
     this.cacheMs = options.cacheMs ?? 1_000;
+    noteHostOwner(options.hostOwner.id);
+    bindCatalogPolicy(options.store, this);
   }
 
-  private isHost(owner: OwnerScope): boolean {
+  isHost(owner: OwnerScope): boolean {
     return sameOwner(owner, this.hostOwner);
+  }
+
+  /** The default root the embedding Host names for `owner`, if it names one. */
+  async namedDefaultFor(owner: OwnerScope): Promise<string | undefined> {
+    if (this.isHost(owner)) return undefined;
+    const named = await this.namedDefault?.(owner);
+    return named === undefined || named.trim() === "" ? undefined : named;
+  }
+
+  /** True when `projectRoot` holds, or sits inside, a folder that is the Host owner's. */
+  private async reachesHostRoots(owner: OwnerScope, projectRoot: string): Promise<boolean> {
+    const root = realpathOfNearest(projectRoot);
+    const workspace = realpathOfNearest(workspaceCatalogPath());
+    if (isPathWithin(root, workspace) || isPathWithin(workspace, root)) return true;
+    const hostDefault = realpathOfNearest(defaultAgentProjectRoot(this.cwd));
+    if (isPathWithin(root, hostDefault)) return true;
+    if (!isPathWithin(hostDefault, root)) return false;
+    const named = await this.namedDefaultFor(owner);
+    return named === undefined || !isPathWithin(realpathOfNearest(named), root);
   }
 
   /** The Host owner's own roots: its default agent root and the workspace catalog. */
@@ -133,10 +162,19 @@ export class OwnerRoots {
   async access(owner: OwnerScope, projectRoot: string): Promise<RootAccess> {
     const root = realProjectRoot(projectRoot);
     if (this.hostRoots().has(root)) return this.isHost(owner) ? "owner" : "reader";
+    if (!this.isHost(owner) && (await this.reachesHostRoots(owner, root))) return "none";
     const registered = (await this.registrations()).get(root);
     if (registered === undefined || registered.size === 0) return this.isHost(owner) ? "owner" : "none";
     if (!registered.has(owner.id)) return "none";
     return registered.size === 1 ? "owner" : "reader";
+  }
+
+  /** `access` for a root read from `owner`'s own registrations, which the cache may not have seen yet. */
+  async accessOfRegistered(owner: OwnerScope, projectRoot: string): Promise<RootAccess> {
+    const access = await this.access(owner, projectRoot);
+    if (access !== "none") return access;
+    this.forget();
+    return this.access(owner, projectRoot);
   }
 
   /**

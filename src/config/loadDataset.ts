@@ -1,3 +1,5 @@
+import { isConfinedOwner } from "../owner/confinement.js";
+import { isInsideProjectRoot } from "./pathContainment.js";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { CsvParseError, parseCsv } from "./csv.js";
@@ -406,6 +408,9 @@ export async function loadDatasetFile(
       "dataset.load_error",
       `unknown dataset format "${path.extname(absPath)}"; use .jsonl, .json or .csv`,
     );
+  }
+  if (options.root !== undefined && isConfinedOwner() && !isInsideProjectRoot(options.root, absPath)) {
+    return fail("dataset.load_error", "cannot read dataset: it is outside the project root");
   }
   let size: number;
   try {

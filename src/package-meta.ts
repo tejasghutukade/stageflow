@@ -1,3 +1,3 @@
 export const PACKAGE_NAME = "stageflow";
-export const PACKAGE_VERSION = "0.73.71";
+export const PACKAGE_VERSION = "0.73.72";
 export const BUILD_SHA = process.env.STAGEFLOW_BUILD_SHA ?? "unknown";

@@ -1,5 +1,7 @@
 import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
+import { isOwnerRootError } from "../agents/ownerRoots.js";
+import { catalogPolicy } from "./catalogPolicy.js";
 import { realpathSync, constants } from "node:fs";
 import { access } from "node:fs/promises";
 import type { RunStore } from "../runstore/port.js";
@@ -51,6 +53,10 @@ export const REGISTERED_ROOT_MISSING_REASON = "This folder is not on this Host";
 /**
  * Root set = registered store roots ∪ seeded roots.
  * Wire project_root for seeded is the symbolic id; store/capacity use absolute paths.
+ *
+ * On a Host (`catalogPolicy`), a root the owner does not own is read-only, and one it may not read is left out.
+ * The workspace catalog is the Host owner's: another owner reads it, or, when the Host names that owner a default
+ * root, does not see it and has that root listed instead.
  */
 export async function resolveCatalogRoots(
   options: ResolveCatalogRootsOptions,
@@ -62,6 +68,15 @@ export async function resolveCatalogRoots(
   const workspaceAbs = realOrResolve(workspaceCatalogPath());
 
   const owner = options.owner ?? getRequestOwner();
+  const policy = catalogPolicy(options.store);
+  const otherOwner = policy !== undefined && !policy.isHost(owner);
+  const hasNamedDefault = otherOwner && (await policy.namedDefaultFor(owner)) !== undefined;
+  if (hasNamedDefault) {
+    // Listed from the first request: this registers it. One another owner holds is not listed.
+    await policy.defaultRoot(owner).catch((error: unknown) => {
+      if (!isOwnerRootError(error)) throw error;
+    });
+  }
   let registered: string[] = [];
   try {
     registered = await options.store.listRegisteredProjects(owner);
@@ -72,18 +87,20 @@ export async function resolveCatalogRoots(
     const abs = realOrResolve(root);
     if (seenPaths.has(abs) || abs === workspaceAbs) continue;
     seenPaths.add(abs);
+    const access = policy ? await policy.accessOfRegistered(owner, abs) : "owner";
+    if (access === "none") continue;
     // A registered folder this Host cannot read (deleted, or never on this machine) is listed but never chosen.
     const readable = await isRootReadable(abs);
     roots.push({
       project_root: abs,
       path: abs,
       kind: "registered",
-      read_only: false,
+      read_only: access !== "owner",
       ...(readable ? {} : { available: false, unavailable_reason: REGISTERED_ROOT_MISSING_REASON }),
     });
   }
 
-  if (!seenPaths.has(workspaceAbs)) {
+  if (!hasNamedDefault && !seenPaths.has(workspaceAbs)) {
     seenPaths.add(workspaceAbs);
     const provision = options.workspace ? lastWorkspaceProvisionResult(options.workspace) : undefined;
     const available = provision === undefined || provision.ok;
@@ -91,7 +108,7 @@ export async function resolveCatalogRoots(
       project_root: WORKSPACE_CATALOG_ID,
       path: workspaceCatalogPath(),
       kind: "workspace",
-      read_only: false,
+      read_only: otherOwner,
       available,
       ...(provision !== undefined && !provision.ok && provision.reason
         ? { unavailable_reason: provision.reason }
@@ -99,6 +116,7 @@ export async function resolveCatalogRoots(
     });
   }
 
+  seenPaths.add(workspaceAbs);
   for (const seeded of seededRoots) {
     const abs = realOrResolve(seeded.path);
     if (seenPaths.has(abs)) continue;

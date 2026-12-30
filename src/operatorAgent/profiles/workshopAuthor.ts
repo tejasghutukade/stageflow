@@ -407,7 +407,7 @@ export function createWorkshopAuthorTools(
   options: WorkshopAuthorToolOptions = {},
 ): OperatorAgentTool[] {
   return [
-    ...createWorkshopBuildTools(),
+    ...createWorkshopBuildTools(options),
     readDraftTool,
     validateDraftTool,
     ...createWorkshopAuthorMutatingTools(),
@@ -431,6 +431,7 @@ export function createWorkshopAuthorProfile(
     playbook: WORKSHOP_AUTHOR_PLAYBOOK,
     tools: createWorkshopAuthorTools(retriever, {
       projectRoot: options.projectRoot,
+      ...(options.hostStore ? { hostStore: options.hostStore } : {}),
     }),
     contextAdapter: workshopDraftContextAdapter,
     greeting: WORKSHOP_AUTHOR_GREETING,

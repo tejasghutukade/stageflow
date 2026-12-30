@@ -60,6 +60,9 @@
     "atomicWriteCounter": "static-registry",
     "packageDirChains": "path-lock"
   },
+  "src/config/catalogPolicy.ts": {
+    "policies": "host-constant"
+  },
   "src/config/hostLoginMcp.ts": {
     "byAttempt": "run-keyed"
   },
@@ -94,6 +97,9 @@
   },
   "src/net/proxy.ts": {
     "installed": "host-constant"
+  },
+  "src/owner/confinement.ts": {
+    "hostOwnerIds": "host-constant"
   },
   "src/project/findManifestRoot.ts": {
     "cache": "path-lock"
