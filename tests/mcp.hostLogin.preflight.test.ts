@@ -70,6 +70,20 @@ async function loaded() {
   return loadPipelineFromObject(pipeline, { cwd: root, projectRoot: root });
 }
 
+describe("preflight with a declared secret that is not set", () => {
+  it("reports the secret and still checks MCP servers", async () => {
+    await isolate();
+    const withSecret = { ...pipeline, stages: [{ ...pipeline.stages[0]!, secrets: ["GITHUB_TOKEN"] }] };
+    const result = await runPipelinePreflight(await loadPipelineFromObject(withSecret, { cwd: root, projectRoot: root }), {
+      projectRoot: root,
+      hostEnv: { PATH: process.env.PATH },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.checks).toContainEqual(expect.objectContaining({ kind: "secret", status: "secret_unavailable", secret: "GITHUB_TOKEN", stageId: "use" }));
+    expect(mcpCheck(result.checks)).toBeDefined();
+  });
+});
+
 function mcpCheck(checks: Array<{ kind: string; status: string; server?: string }>) {
   return checks.find((check) => check.kind === "mcp" && check.server === "docs");
 }

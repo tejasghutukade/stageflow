@@ -165,27 +165,21 @@ function checkStageMcpResolutionEffect(
 
     for (const stage of loaded.stages) {
       for (const decl of stage.secrets ?? []) {
-        try {
-          yield* Effect.tryPromise(() => assertSecretPresent(decl.name, registry, hostEnv));
-          const entry = registry.get(decl.name);
-          if (entry?.kind === "env") {
-            const plain = hostEnv[decl.name];
-            const fileKey = `${decl.name}_FILE`;
-            const filePath = hostEnv[fileKey];
-            if (plain !== undefined && plain.length > 0) {
-              stageEnv[decl.name] = plain;
-            } else if (filePath !== undefined && filePath.length > 0) {
-              yield* Effect.tryPromise({
-                try: async () => {
-                  const { readFileSync } = await import("node:fs");
-                  stageEnv[decl.name] = readFileSync(filePath, "utf8").replace(/\r?\n$/, "");
-                },
-                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-              }).pipe(Effect.catch(() => Effect.void));
-            }
-          }
-        } catch {
-          /* secret presence reported separately */
+        // A missing secret is reported by checkStageSecretsPresence. A try/catch would not see a failed yield*.
+        const present = yield* Effect.result(Effect.tryPromise(() => assertSecretPresent(decl.name, registry, hostEnv)));
+        if (Result.isFailure(present) || registry.get(decl.name)?.kind !== "env") continue;
+        const plain = hostEnv[decl.name];
+        const filePath = hostEnv[`${decl.name}_FILE`];
+        if (plain !== undefined && plain.length > 0) {
+          stageEnv[decl.name] = plain;
+        } else if (filePath !== undefined && filePath.length > 0) {
+          yield* Effect.tryPromise({
+            try: async () => {
+              const { readFileSync } = await import("node:fs");
+              stageEnv[decl.name] = readFileSync(filePath, "utf8").replace(/\r?\n$/, "");
+            },
+            catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+          }).pipe(Effect.catch(() => Effect.void));
         }
       }
     }

@@ -8,6 +8,7 @@ import {
   McpHostStateError,
   readHostMcpServers,
   readMcpSecrets,
+  removeHostMcpServer,
   saveHostMcpServer,
   setMcpSecret,
 } from "../src/config/mcpHostCatalog.js";
@@ -365,6 +366,20 @@ describe("host state files", () => {
     expect(filled("one")).toBe("tok-aaaaaaaaaaaa");
     expect(filled("two")).toBe("tok-bbbbbbbbbbbb");
     expect(secrets.OTHER).toBe("other-value");
+  });
+
+  it("keeps a server removed while another server's secrets were being stored removed", async () => {
+    await saveHostMcpServer("old", { command: "x" }, home);
+    const source = {
+      get: async () => undefined,
+      has: async () => false,
+      list: async () => [],
+      set: async () => undefined,
+      delete: async () => undefined,
+      setMany: async () => void removeHostMcpServer("old", home),
+    } as SecretSource;
+    await saveHostMcpServer("new", { command: "x", env: { MY_TOKEN: "tok-aaaaaaaaaaaa" } }, home, source);
+    expect(Object.keys(readHostMcpServers(home))).toEqual(["new"]);
   });
 
   it("changes each owner's own secrets when several owners wait for the same lock", async () => {

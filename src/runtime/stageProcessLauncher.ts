@@ -411,6 +411,8 @@ export class StageProcessLauncher {
   private readonly capacity: Semaphore.Semaphore | undefined;
   private readonly waiters = new Map<string, Set<Fiber.Fiber<number>>>();
   private readonly cancelledRuns = new Set<string>();
+  /** Launches that have no child yet. `cancelledRuns` is cleared when `cancelRun` returns, so each keeps its own mark. */
+  private readonly starting = new Set<{ runId: string; stageId: string; hasSlot: boolean; cancelled: boolean }>();
   private readonly heapMb: number;
   private readonly functionInvokerOption: StageFunctionHost | undefined;
   private resolvedFunctionInvoker: StageFunctionHost | undefined;
@@ -603,24 +605,27 @@ export class StageProcessLauncher {
       throw error;
     }
     input = { ...input, stage: input.stage ? structuredClone(input.stage) : undefined };
-    const acquired = await this.waitForCapacity(input.runId);
-    if (!acquired) {
-      return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
-    }
+    const start = { runId: input.runId, stageId: input.stageId, hasSlot: false, cancelled: false };
+    this.starting.add(start);
     let slotOwnedBySpawn = false;
     try {
-      if (this.cancelledRuns.has(input.runId)) {
+      start.hasSlot = await this.waitForCapacity(input.runId);
+      if (!start.hasSlot || start.cancelled || this.cancelledRuns.has(input.runId)) {
         return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
       }
-      // Read once a slot is free, so a key changed while this stage waited is used. spawnAndWait checks cancellation again.
+      // Read once a slot is free, so a key changed while this stage waited is used.
       const cursorApiKey = isCursorModelRef(input.model ?? "")
         ? await readCursorApiKey({ ...process.env, ...this.env }, undefined, input.owner)
         : undefined;
+      if (start.cancelled) {
+        return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
+      }
       const spawned = this.spawnAndWait(input, cursorApiKey);
       slotOwnedBySpawn = true;
       return spawned;
     } finally {
-      if (!slotOwnedBySpawn) {
+      this.starting.delete(start);
+      if (start.hasSlot && !slotOwnedBySpawn) {
         this.releaseCapacity();
       }
     }
@@ -631,6 +636,9 @@ export class StageProcessLauncher {
     stageId: string,
     killAfterMs = 5000,
   ): Promise<void> {
+    for (const start of this.starting) {
+      if (start.hasSlot && start.runId === runId && start.stageId === stageId) start.cancelled = true;
+    }
     const children = [...this.active.values()].filter(
       (entry) => entry.runId === runId && entry.stageId === stageId,
     );
@@ -639,6 +647,7 @@ export class StageProcessLauncher {
 
   async cancelRun(runId: string, killAfterMs = 5000): Promise<void> {
     this.cancelledRuns.add(runId);
+    for (const start of this.starting) if (start.runId === runId) start.cancelled = true;
     const waiting = this.waiters.get(runId);
     if (waiting !== undefined) {
       this.waiters.delete(runId);

@@ -62,6 +62,16 @@ describe("ConnectionEdits.apply", () => {
     expect(validated).toEqual(["version: 1\n# a\n"]);
   });
 
+  it("keeps a change made to the file while the secrets were being stored", async () => {
+    const setMany = store.setMany.bind(store);
+    store.setMany = async (changes) => {
+      await writeFile(file, "version: 1\n# other\n");
+      await setMany(changes);
+    };
+    await edits().apply({ secrets: { "connection.a.token": "t" }, rewrite: text => ({ text: `${text}# a\n` }) });
+    expect(await readFile(file, "utf8")).toBe("version: 1\n# other\n# a\n");
+  });
+
   it("validates before the file is touched and leaves no secret behind when validation fails", async () => {
     failValidate = true;
     await expect(edits().apply({ secrets: { "connection.a.token": "t" }, rewrite: text => ({ text: `${text}x` }) })).rejects.toThrow("CHANNEL_INVALID_INPUT");

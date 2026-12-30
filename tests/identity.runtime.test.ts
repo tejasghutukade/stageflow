@@ -182,9 +182,49 @@ describe("managed consumer identity runtime", () => {
     const again = runtimeFor(dir, { allowLoopback: true });
     again.init();
     expect(again.current()).toBeDefined();
-    const adapter = (again as unknown as { usableOrders(): Promise<unknown> });
-    await expect(adapter.usableOrders()).resolves.toBeUndefined();
     await expect(again.testOrders("order-a")).resolves.toEqual({ ok: false, reason: "no_signing_key" });
+  });
+
+  it("sends nothing to the order API from a signed-in conversation once the signing key is gone", async () => {
+    const dir = await home();
+    const requested: string[] = [];
+    const reply = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+    const runtime = runtimeFor(dir, {
+      allowLoopback: true,
+      fetch: (async (input) => {
+        const { pathname } = new URL(String(input));
+        requested.push(pathname);
+        if (pathname === "/stageflow/resolve-sender") return reply({ accountId: "account-a" });
+        if (pathname === "/stageflow/orders-list") return reply({ resources: [] });
+        return reply({ id: "order-a", workspaceId: "w", ownerAccountId: "account-a", assignedAccountIds: [], version: "v1" });
+      }) as typeof fetch,
+    });
+    runtime.init();
+    await runtime.enable();
+    await runtime.setOrders({ endpoint: "http://127.0.0.1:9", audience: "orders-api", credential: CREDENTIAL });
+    const auth = runtime.current()!;
+    await auth.registerChannel({
+      id: "sms-id", channelConnectionId: "sms", agentId: "help", provider: "imessage", unmappedReply: "Sign in first.",
+      permission: { scope: "own", agents: ["help"], actions: ["conversation:use", "order:read", "order:list"] },
+    });
+    const admitted = await auth.admitChannelSender({
+      agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: "+14155550123", signal: AbortSignal.timeout(3_000),
+    });
+    if (admitted.outcome !== "admitted") throw new Error("expected admission");
+    await auth.bind("conv", admitted.sessionId, "help", 1);
+    const signal = AbortSignal.timeout(5_000);
+    const list = auth.tools("conv", admitted.sessionId, "help").find((tool) => tool.name === "consumer_order_list")!;
+    const check = () => auth.check("conv", admitted.sessionId, "help", "orders.status", { orderId: "order-a" }, signal);
+    expect(await list.execute({}, signal)).toBe(JSON.stringify({ resources: [] }));
+    await check();
+
+    const file = path.join(dir, "secrets", "identity-secrets.json");
+    const { "identity-orders-signing-key": _key, ...rest } = JSON.parse(await readFile(file, "utf8")) as Record<string, string>;
+    await writeFile(file, JSON.stringify(rest));
+    requested.length = 0;
+    await expect(list.execute({}, signal)).rejects.toThrow("identity.not_available");
+    await expect(check()).rejects.toThrow("identity.not_available");
+    expect(requested).toEqual([]);
   });
 
   it("turns off without losing data and fails protected paths closed", async () => {
