@@ -9,6 +9,7 @@ import path from "node:path";
 import { afterEach, describe, expect } from "vitest";
 import { it } from "./helpers/localOwnerIt.js";
 import { httpFixture } from "./fixtures/httpFixture.js";
+import { setMcpSecret } from "../src/config/mcpHostCatalog.js";
 import { FunctionBroker } from "../src/functions/broker.js";
 import { createFunctionRunnerLauncher, type FunctionRunnerLauncher } from "../src/functions/runnerLauncher.js";
 import { stageFunctionCallPlace } from "../src/functions/stageCall.js";
@@ -907,6 +908,36 @@ export default async function execute(context) {
     expect(result).toMatchObject({ ok: false, code: "cancelled" });
     expect(sentBody).toBe(false);
     expect(JSON.stringify(result)).not.toContain(SLOW_BODY);
+  });
+
+  it("cancels a call that is still reading the secret names", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-fn-early-cancel-"));
+    track(() => rm(root, { recursive: true, force: true }));
+    const broker = new FunctionBroker({ env: {}, stageflowHome: root });
+    const pending = broker.invoke({
+      invocationId: "cancel-early",
+      kind: "tool",
+      source: "export default async function execute() { return { ran: true }; }",
+      context: {},
+    });
+    await broker.cancel("cancel-early");
+    expect(await pending).toMatchObject({ ok: false, code: "cancelled" });
+  });
+
+  it("refuses an environment binding named like a console secret saved after the broker's first call", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-fn-console-secret-"));
+    track(() => rm(root, { recursive: true, force: true }));
+    const broker = new FunctionBroker({ env: { API_REGION: "eu" }, stageflowHome: root });
+    const call = (invocationId: string) => broker.invoke({
+      invocationId,
+      kind: "tool",
+      source: "export default async function execute(context) { return { region: context.env.API_REGION }; }",
+      context: {},
+      grants: { env: [{ alias: "API_REGION", name: "API_REGION" }] },
+    });
+    expect(await call("before")).toMatchObject({ ok: true });
+    await setMcpSecret("API_REGION", "console-value", root);
+    expect(await call("after")).toMatchObject({ ok: false, code: "permission_denied" });
   });
 
   it("lists and reads through context.artifacts and context.workspace with the same grants", async () => {

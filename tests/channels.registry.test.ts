@@ -29,6 +29,11 @@ function code(fn: () => unknown): { code?: string; detail?: unknown } {
   return {};
 }
 
+async function rejected(work: Promise<unknown>): Promise<{ code?: string; detail?: unknown }> {
+  const failure = await work.then(() => undefined, (error: unknown) => ({ error }));
+  return failure ? code(() => { throw failure.error; }) : {};
+}
+
 const base = (extra = "") => `version: 1\nconnections:\n  - id: box\n    provider: fake\n    config: { inbox: a@b.test }\n    secrets: { token: env:BOX_TOKEN }\n${extra}`;
 
 describe("ChannelRegistry loading", () => {
@@ -86,7 +91,7 @@ describe("credentials", () => {
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), withCredential("photon", "photon-main"));
     const r = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: { T: "tok", PID: "proj" }, providers: [fakeChannelProvider({ credentialProvider: "photon" })] });
-    expect(r.resolve("box").credential?.secrets).toEqual({ projectId: "proj" });
+    expect((await r.resolve("box")).credential?.secrets).toEqual({ projectId: "proj" });
     expect(r.list()[0]?.credential).toBe("photon-main");
   });
 
@@ -132,27 +137,27 @@ describe("lookup and resolution", () => {
     const env: NodeJS.ProcessEnv = {};
     const r = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env, providers: [fakeChannelProvider()] });
     env.BOX_TOKEN = "first";
-    expect(r.resolve("box").secrets.token).toBe("first");
+    expect((await r.resolve("box")).secrets.token).toBe("first");
     delete env.BOX_TOKEN;
     env.BOX_TOKEN_FILE = file;
-    expect(r.resolve("box").secrets.token).toBe("from-file");
+    expect((await r.resolve("box")).secrets.token).toBe("from-file");
   });
 
   it("fails with a secret-free error when the variable is missing, empty, or ambiguous", async () => {
     const { registry: r } = await registry(base(), { env: { BOX_TOKEN: "" } });
-    expect(code(() => r.resolve("box"))).toEqual({ code: "CHANNEL_SECRET_UNAVAILABLE", detail: { connectionId: "box", field: "token" } });
+    expect(await rejected(r.resolve("box"))).toEqual({ code: "CHANNEL_SECRET_UNAVAILABLE", detail: { connectionId: "box", field: "token" } });
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), base());
     const both = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: { BOX_TOKEN: "plain-secret-value", BOX_TOKEN_FILE: "/nope" }, providers: [fakeChannelProvider()] });
-    const out = code(() => both.resolve("box"));
+    const out = await rejected(both.resolve("box"));
     expect(out.code).toBe("CHANNEL_SECRET_UNAVAILABLE");
-    try { both.resolve("box"); } catch (error) { expect(JSON.stringify(error) + String(error)).not.toContain("plain-secret-value"); }
+    try { await both.resolve("box"); } catch (error) { expect(JSON.stringify(error) + String(error)).not.toContain("plain-secret-value"); }
   });
 
   it("keeps secret values out of JSON and inspect output", async () => {
     const { registry: r } = await registry(base(), { env: { BOX_TOKEN: "super-secret-token" } });
-    const resolved = r.resolve("box");
+    const resolved = await r.resolve("box");
     expect(resolved.secrets.token).toBe("super-secret-token");
     expect(JSON.stringify(resolved)).not.toContain("super-secret-token");
     expect(inspect(resolved, { depth: 5, showHidden: true })).not.toContain("super-secret-token");
@@ -162,8 +167,8 @@ describe("lookup and resolution", () => {
 
   it("returns a copy of config", async () => {
     const { registry: r } = await registry(base(), { env: { BOX_TOKEN: "t" } });
-    (r.resolve("box").config as { inbox: string }).inbox = "changed";
-    expect((r.resolve("box").config as { inbox: string }).inbox).toBe("a@b.test");
+    ((await r.resolve("box")).config as { inbox: string }).inbox = "changed";
+    expect(((await r.resolve("box")).config as { inbox: string }).inbox).toBe("a@b.test");
   });
 
   it("validates targets through the provider", async () => {
@@ -182,10 +187,10 @@ describe("owner", () => {
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), yaml);
     const source = createFileSecretSource({ credentialRoot: path.join(root, "cred"), home: path.join(root, "home") });
-    new ChannelSecretStore(source, LOCAL_OWNER).set("box-token", "tok");
+    await new ChannelSecretStore(source, LOCAL_OWNER).set("box-token", "tok");
     const local = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: {}, providers: [fakeChannelProvider()], secretSource: source });
     expect(local.scope).toBe(path.resolve(root));
-    expect(local.resolve("box").secrets.token).toBe("tok");
+    expect((await local.resolve("box")).secrets.token).toBe("tok");
     // Another owner never reads the project's (or the Host's) connections: it has its own file.
     const tenant = ownerScope("tenant-9");
     const home = path.join(root, "home");
@@ -211,10 +216,10 @@ describe("owner", () => {
     const other = new ChannelRegistry({ owner: tenant, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
     expect(other.list().map((connection) => connection.id)).toEqual(["box"]);
     // The Host's environment is not this owner's: an env: reference never resolves.
-    expect(code(() => other.resolve("box")).code).toBe("CHANNEL_SECRET_UNAVAILABLE");
+    expect((await rejected(other.resolve("box"))).code).toBe("CHANNEL_SECRET_UNAVAILABLE");
     await writeFile(file, yaml);
-    new ChannelSecretStore(source, tenant).set("box-token", "tenant-tok");
+    await new ChannelSecretStore(source, tenant).set("box-token", "tenant-tok");
     const reread = new ChannelRegistry({ owner: tenant, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
-    expect(reread.resolve("box").secrets.token).toBe("tenant-tok");
+    expect((await reread.resolve("box")).secrets.token).toBe("tenant-tok");
   });
 });

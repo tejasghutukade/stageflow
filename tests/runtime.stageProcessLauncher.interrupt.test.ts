@@ -71,6 +71,21 @@ describe("StageProcessLauncher child lifetime", () => {
     expect(launcher.activeCount()).toBe(0);
   }, 20_000);
 
+  it.each([0, 1, 2, 3, 4, 5])("cancelRun %i microtasks into a launch starts no worker that outlives it", async (ticks) => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "sf-launch-early-cancel-"));
+    const launcher = new StageProcessLauncher({
+      cliEntry: mockWorker,
+      env: { MOCK_DELAY: "1500", MOCK_EXIT_CODE: "0", CURSOR_API_KEY: "" },
+      maxActiveStageProcesses: 1,
+    });
+    const pending = launcher.launch({ owner: LOCAL_OWNER, runId: "run-early", stageId: "s", rootDir, model: "cursor/auto" });
+    for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+    await launcher.cancelRun("run-early", 1000);
+    expect((await pending).type).toBe("failed");
+    expect(launcher.activeCount()).toBe(0);
+    expect(await launcher.launch({ owner: LOCAL_OWNER, runId: "run-early", stageId: "s", rootDir })).toEqual({ type: "succeeded" });
+  }, 20_000);
+
   it("with two slots and four launches two run and a finished launch wakes the oldest waiter", async () => {
     const rootDir = await mkdtemp(path.join(tmpdir(), "sf-launch-fifo-"));
     const launcher = new StageProcessLauncher({

@@ -35,15 +35,15 @@ export function secretRefError(ref: unknown): string | null {
  * name reads the environment or `NAME_FILE`. Returns undefined when unset. Throws only
  * `SecretFromEnvError`, whose message never holds a secret value.
  */
-export function resolveTriggerSecret(
+export async function resolveTriggerSecret(
   ref: string,
   options: { env: NodeJS.ProcessEnv; secrets?: SecretReader },
-): string | undefined {
+): Promise<string | undefined> {
   if (ref.startsWith(TRIGGER_STORE_PREFIX)) {
     const name = storeNameOfRef(ref);
     if (name === undefined || options.secrets === undefined) return undefined;
     try {
-      return options.secrets.get(name);
+      return await options.secrets.get(name);
     } catch (error) {
       const code = error instanceof ChannelError ? error.code : "CHANNEL_STORAGE_FAILED";
       throw new SecretFromEnvError(`secret store unavailable (${code})`);

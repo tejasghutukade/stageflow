@@ -60,7 +60,7 @@ export async function handleProviderRoutes(
 
   if (method === "GET" && pathname === "/api/providers/detect") {
     try {
-      json(res, 200, detectPiHome(cwd));
+      json(res, 200, await detectPiHome(cwd));
     } catch (err) {
       const mapped = mapProviderAuthError(err);
       json(res, mapped.status, mapped.body);

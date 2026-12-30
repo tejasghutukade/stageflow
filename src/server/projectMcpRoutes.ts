@@ -172,7 +172,7 @@ async function handleRoutes(
       const errors: Array<{ name: string; error: string }> = [];
       for (const [name, entry] of Object.entries(entries)) {
         try {
-          const saved = saveHostMcpServer(name, entry, home, secretSource);
+          const saved = await saveHostMcpServer(name, entry, home, secretSource);
           added.push(name);
           secretsStored.push(...saved.secretsStored);
         } catch (err) {
@@ -216,7 +216,7 @@ async function handleRoutes(
     const name = nameParam(secretMatch[1]);
     if (name === undefined) return true;
     if (method === "DELETE") {
-      if (!deleteMcpSecret(name, home, secretSource)) json(res, 404, { error: "Secret not found", code: "not_found" });
+      if (!(await deleteMcpSecret(name, home, secretSource))) json(res, 404, { error: "Secret not found", code: "not_found" });
       else json(res, 200, { name });
       return true;
     }
@@ -227,7 +227,7 @@ async function handleRoutes(
       return true;
     }
     try {
-      setMcpSecret(name, body.value, home, secretSource);
+      await setMcpSecret(name, body.value, home, secretSource);
       json(res, 200, { name });
     } catch (err) {
       if (!hostFailure(err)) throw err;
@@ -307,7 +307,7 @@ async function handleRoutes(
       return true;
     }
     try {
-      json(res, 200, saveHostMcpServer(name, body.config, home, secretSource));
+      json(res, 200, await saveHostMcpServer(name, body.config, home, secretSource));
     } catch (err) {
       if (!hostFailure(err)) throw err;
     }

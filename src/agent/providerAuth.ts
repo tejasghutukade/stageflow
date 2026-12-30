@@ -639,7 +639,7 @@ export async function logoutProvider(
   );
 }
 
-export function detectPiHome(cwd: string): ProvidersDetectResult {
+export async function detectPiHome(cwd: string): Promise<ProvidersDetectResult> {
   const projectCtx = resolveProjectContext(cwd);
   const binding = resolveCredentialBinding(projectCtx);
   const persisted = readPersistedCredentialSourceFromContext(projectCtx);
@@ -648,7 +648,7 @@ export function detectPiHome(cwd: string): ProvidersDetectResult {
     provisional: binding.provisional,
     source: binding.source,
     authConfigured: isUsableAuthFile(binding.authPath),
-    ...getCursorHostStatus(),
+    ...(await getCursorHostStatus()),
   };
 }
 

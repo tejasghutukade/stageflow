@@ -303,7 +303,7 @@ export class EmailSource implements TriggerSourcePort {
 
     let password: string | undefined;
     try {
-      password = resolveTriggerSecret(group.config.secretRef, { env: this.env, secrets: this.secrets });
+      password = await resolveTriggerSecret(group.config.secretRef, { env: this.env, secrets: this.secrets });
     } catch (err) {
       this.logError(
         `email: failed to read secret "${group.config.secretRef}" for mailbox "${mailboxKey}": ${errMsg(err)}`,
@@ -316,6 +316,9 @@ export class EmailSource implements TriggerSourcePort {
       );
       return;
     }
+
+    // The Host may have stopped while the secret was read.
+    if (conn.stopping || this.stopped || this.connections.get(mailboxKey) !== conn) return;
 
     const client = this.createEmailClient({
       host: group.config.host,

@@ -106,14 +106,15 @@ export function checkStageChannelsEffect(
       entries,
       ([id, targets]) =>
         Effect.gen(function* () {
-          let resolved;
-          let provider: AnyChannelProvider;
-          try {
-            provider = registry.providerFor(id);
-            resolved = registry.resolve(id);
-          } catch (error) {
-            return item(id, error instanceof ChannelError ? failed(error.code, false) : failed("CHANNEL_CONNECTION_FAILED", false));
-          }
+          const loaded = yield* Effect.promise(async () => {
+            try {
+              return { provider: registry.providerFor(id), resolved: await registry.resolve(id) };
+            } catch (error) {
+              return { failure: error instanceof ChannelError ? failed(error.code, false) : failed("CHANNEL_CONNECTION_FAILED", false) };
+            }
+          });
+          if (loaded.failure !== undefined) return item(id, loaded.failure);
+          const { provider, resolved } = loaded;
           const health = yield* withRetryEffect((signal) => provider.check(resolved, signal), retry);
           if (health.state !== "ok" || !provider.checkTargets) {
             return item(id, health);

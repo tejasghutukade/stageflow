@@ -104,7 +104,7 @@ export class ChannelHealthMonitor {
   private async runCheck(id: string): Promise<ConnectionHealth> {
     try {
       const provider = this.registry.providerFor(id);
-      const connection = this.registry.resolve(id);
+      const connection = await this.registry.resolve(id);
       const signal = this.controller.signal;
       return await runEffect(
         withDeadline(

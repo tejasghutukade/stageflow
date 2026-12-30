@@ -123,7 +123,7 @@ describe("stage MCP servers resolve against the curated environment", () => {
 
   it("cannot read a Host variable that is not on the allowlist", async () => {
     await runWithOwner(LOCAL_OWNER, async () => {
-      saveHostMcpServer("api", { url: "https://api.test/mcp", headers: { "X-Key": "${SF_TEST_HOST_ONLY}" } }, home);
+      await saveHostMcpServer("api", { url: "https://api.test/mcp", headers: { "X-Key": "${SF_TEST_HOST_ONLY}" } }, home);
       await expect(
         resolveStageMcpServers({ projectRoot: root, allowlist: ["api"], env, scope: { kind: "stage", secrets: [] } }),
       ).rejects.toMatchObject({ code: "unresolved_var" });
@@ -132,7 +132,7 @@ describe("stage MCP servers resolve against the curated environment", () => {
 
   it("reads a declared secret", async () => {
     await runWithOwner(LOCAL_OWNER, async () => {
-      saveHostMcpServer("api", { url: "https://api.test/mcp", headers: { "X-Key": "${DECLARED_TOKEN}" } }, home);
+      await saveHostMcpServer("api", { url: "https://api.test/mcp", headers: { "X-Key": "${DECLARED_TOKEN}" } }, home);
       const servers = await resolveStageMcpServers({
         projectRoot: root,
         allowlist: ["api"],

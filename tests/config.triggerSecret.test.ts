@@ -10,24 +10,24 @@ const VALUE = "very-secret-value-123";
 const refs = { pipelineIds: new Set(["p"]), taskIds: new Set<string>() };
 
 describe("resolveTriggerSecret", () => {
-  const secrets = { get: (name: string) => (name === "trigger.t.secret" ? VALUE : undefined) };
+  const secrets = { get: async (name: string) => (name === "trigger.t.secret" ? VALUE : undefined) };
 
-  it("reads store:NAME from the store and a plain name from the environment", () => {
-    expect(resolveTriggerSecret("store:trigger.t.secret", { env: {}, secrets })).toBe(VALUE);
-    expect(resolveTriggerSecret("TOKEN", { env: { TOKEN: "env-v" }, secrets })).toBe("env-v");
+  it("reads store:NAME from the store and a plain name from the environment", async () => {
+    expect(await resolveTriggerSecret("store:trigger.t.secret", { env: {}, secrets })).toBe(VALUE);
+    expect(await resolveTriggerSecret("TOKEN", { env: { TOKEN: "env-v" }, secrets })).toBe("env-v");
   });
 
-  it("returns undefined when unset", () => {
-    expect(resolveTriggerSecret("store:trigger.x.secret", { env: {}, secrets })).toBeUndefined();
-    expect(resolveTriggerSecret("store:trigger.t.secret", { env: {} })).toBeUndefined();
-    expect(resolveTriggerSecret("store:bad name", { env: {}, secrets })).toBeUndefined();
-    expect(resolveTriggerSecret("TOKEN", { env: {}, secrets })).toBeUndefined();
+  it("returns undefined when unset", async () => {
+    expect(await resolveTriggerSecret("store:trigger.x.secret", { env: {}, secrets })).toBeUndefined();
+    expect(await resolveTriggerSecret("store:trigger.t.secret", { env: {} })).toBeUndefined();
+    expect(await resolveTriggerSecret("store:bad name", { env: {}, secrets })).toBeUndefined();
+    expect(await resolveTriggerSecret("TOKEN", { env: {}, secrets })).toBeUndefined();
   });
 
-  it("turns a store failure into a code-only error", () => {
-    const failing = { get: () => { throw new ChannelError("CHANNEL_STORAGE_FAILED"); } };
+  it("turns a store failure into a code-only error", async () => {
+    const failing = { get: async () => { throw new ChannelError("CHANNEL_STORAGE_FAILED"); } };
     let caught: unknown;
-    try { resolveTriggerSecret("store:trigger.t.secret", { env: {}, secrets: failing }); } catch (e) { caught = e; }
+    try { await resolveTriggerSecret("store:trigger.t.secret", { env: {}, secrets: failing }); } catch (e) { caught = e; }
     expect(caught).toBeInstanceOf(SecretFromEnvError);
     expect((caught as Error).message).toBe("secret store unavailable (CHANNEL_STORAGE_FAILED)");
   });
@@ -65,10 +65,11 @@ describe("applyTriggerSecret", () => {
     const values = new Map<string, string>();
     return {
       values,
-      get: (n: string) => values.get(n),
-      set: (n: string, v: string) => void values.set(n, v),
-      delete: (n: string) => void values.delete(n),
-      deleteWithPrefix: () => undefined,
+      get: async (n: string) => values.get(n),
+      set: async (n: string, v: string) => void values.set(n, v),
+      delete: async (n: string) => void values.delete(n),
+      setMany: async () => undefined,
+      deleteWithPrefix: async () => undefined,
     };
   }
 
@@ -78,19 +79,19 @@ describe("applyTriggerSecret", () => {
     expect(store.values.size).toBe(0);
     store.values.set("trigger.t.secret", "old");
     await applyTriggerSecret(store, "t", { secret: "new", clear: false }, async () => ({ ok: false }));
-    expect(store.get("trigger.t.secret")).toBe("old");
+    expect(await store.get("trigger.t.secret")).toBe("old");
     await expect(
       applyTriggerSecret(store, "t", { secret: "new", clear: false }, async () => { throw new Error("boom"); }),
     ).rejects.toThrow("boom");
-    expect(store.get("trigger.t.secret")).toBe("old");
+    expect(await store.get("trigger.t.secret")).toBe("old");
   });
 
   it("clears only after the change succeeded", async () => {
     const store = memory();
     store.values.set("trigger.t.secret", "old");
     await applyTriggerSecret(store, "t", { clear: true }, async () => ({ ok: false }));
-    expect(store.get("trigger.t.secret")).toBe("old");
+    expect(await store.get("trigger.t.secret")).toBe("old");
     await applyTriggerSecret(store, "t", { clear: true }, async () => ({ ok: true }));
-    expect(store.get("trigger.t.secret")).toBeUndefined();
+    expect(await store.get("trigger.t.secret")).toBeUndefined();
   });
 });

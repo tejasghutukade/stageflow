@@ -192,7 +192,7 @@ describe("readCursorApiKey credential root", () => {
       await writeFile(credentialKey, "cursor-key-from-credential-root\n");
       await writeFile(dataKey, "cursor-key-from-data-dir\n");
 
-      expect(readCursorApiKey(process.env, undefined, LOCAL_OWNER)).toBe("cursor-key-from-credential-root");
+      expect(await readCursorApiKey(process.env, undefined, LOCAL_OWNER)).toBe("cursor-key-from-credential-root");
     });
   });
 
@@ -203,7 +203,7 @@ describe("readCursorApiKey credential root", () => {
       await writeFile(credentialKey, "cursor-key-from-credential-root\n");
       process.env.CURSOR_API_KEY = "cursor-key-from-env";
 
-      expect(readCursorApiKey(process.env, undefined, LOCAL_OWNER)).toBe("cursor-key-from-env");
+      expect(await readCursorApiKey(process.env, undefined, LOCAL_OWNER)).toBe("cursor-key-from-env");
     });
   });
 
@@ -213,13 +213,13 @@ describe("readCursorApiKey credential root", () => {
       await mkdir(path.dirname(dataKey), { recursive: true });
       await writeFile(dataKey, "cursor-key-from-data-dir\n");
 
-      expect(readCursorApiKey(process.env, undefined, LOCAL_OWNER)).toBeUndefined();
+      expect(await readCursorApiKey(process.env, undefined, LOCAL_OWNER)).toBeUndefined();
     });
   });
 
   it("returns undefined when the credential root has no key", async () => {
     await withDistinctRoots(async () => {
-      expect(readCursorApiKey(process.env, undefined, LOCAL_OWNER)).toBeUndefined();
+      expect(await readCursorApiKey(process.env, undefined, LOCAL_OWNER)).toBeUndefined();
       expect(cursorCredentialMissingReason()).toMatch(/Cursor API key is missing/);
     });
   });

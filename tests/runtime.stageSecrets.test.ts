@@ -80,10 +80,10 @@ describe("resolveStageSecrets", () => {
     try {
       const home = path.join(root, "home");
       mkdirSync(home, { recursive: true });
-      const registry = loadSecretRegistry({
+      const registry = await loadSecretRegistry({
         GITHUB_TOKEN: "ghp_test_token_value_xx",
       });
-      const result = resolveStageSecrets({
+      const result = await resolveStageSecrets({
         decls: [{ name: "GITHUB_TOKEN" }],
         registry,
         hostEnv: { GITHUB_TOKEN: "ghp_test_token_value_xx" },
@@ -106,10 +106,10 @@ describe("resolveStageSecrets", () => {
     try {
       const home = path.join(root, "home");
       mkdirSync(home, { recursive: true });
-      const registry = loadSecretRegistry({
+      const registry = await loadSecretRegistry({
         GITHUB_TOKEN: "ghp_as_env_token_xx",
       });
-      const result = resolveStageSecrets({
+      const result = await resolveStageSecrets({
         decls: [{ name: "GITHUB_TOKEN", as: "env" }],
         registry,
         hostEnv: { GITHUB_TOKEN: "ghp_as_env_token_xx" },
@@ -135,10 +135,10 @@ describe("resolveStageSecrets", () => {
     try {
       const home = path.join(root, "home");
       mkdirSync(home, { recursive: true });
-      const registry = loadSecretRegistry({
+      const registry = await loadSecretRegistry({
         GH_TOKEN: "ghp_gh_as_env_token_xx",
       });
-      const result = resolveStageSecrets({
+      const result = await resolveStageSecrets({
         decls: [{ name: "GH_TOKEN", as: "env" }],
         registry,
         hostEnv: { GH_TOKEN: "ghp_gh_as_env_token_xx" },
@@ -162,10 +162,10 @@ describe("resolveStageSecrets", () => {
   it("NPM_TOKEN as: env does not couple to GitHub askpass", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sec-npm-env-"));
     try {
-      const registry = loadSecretRegistry({
+      const registry = await loadSecretRegistry({
         NPM_TOKEN: "npm-as-env-token-xx",
       });
-      const result = resolveStageSecrets({
+      const result = await resolveStageSecrets({
         decls: [{ name: "NPM_TOKEN", as: "env" }],
         registry,
         hostEnv: { NPM_TOKEN: "npm-as-env-token-xx" },
@@ -187,11 +187,11 @@ describe("resolveStageSecrets", () => {
     try {
       const home = path.join(root, "home");
       mkdirSync(home, { recursive: true });
-      const registry = loadSecretRegistry({
+      const registry = await loadSecretRegistry({
         GITHUB_TOKEN: "ghp_undeclared_token_xx",
         NPM_TOKEN: "npm-declared-token-xx",
       });
-      const result = resolveStageSecrets({
+      const result = await resolveStageSecrets({
         decls: [{ name: "NPM_TOKEN", as: "env" }],
         registry,
         hostEnv: {
@@ -214,15 +214,15 @@ describe("resolveStageSecrets", () => {
   it("empty Host value → secret_unavailable", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sec-unavail-"));
     try {
-      const registry = loadSecretRegistry({});
-      expect(() =>
+      const registry = await loadSecretRegistry({});
+      await expect(
         resolveStageSecrets({
           decls: [{ name: "GITHUB_TOKEN" }],
           registry,
           hostEnv: {},
           attemptDir: root,
         }),
-      ).toThrow(SecretUnavailableError);
+      ).rejects.toThrow(SecretUnavailableError);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -243,8 +243,8 @@ describe("resolveStageSecrets", () => {
           NPM_TOKEN: { source, pointerVar: "NPM_TOKEN_FILE" },
         }),
       );
-      const registry = loadSecretRegistry({}, home);
-      const result = resolveStageSecrets({
+      const registry = await loadSecretRegistry({}, home);
+      const result = await resolveStageSecrets({
         decls: [{ name: "NPM_TOKEN" }],
         registry,
         hostEnv: {},
@@ -273,8 +273,8 @@ describe("resolveStageSecrets", () => {
           DUMMY_SECRET: { source, pointerVar: "DUMMY_SECRET_FILE" },
         }),
       );
-      const registry = loadSecretRegistry({}, home);
-      const result = resolveStageSecrets({
+      const registry = await loadSecretRegistry({}, home);
+      const result = await resolveStageSecrets({
         decls: [{ name: "DUMMY_SECRET", as: "env" }],
         registry,
         hostEnv: {},
@@ -296,14 +296,14 @@ describe("console secrets in the stage registry", () => {
   it("lets a stage declare a console secret without putting it in the stage environment", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "sf-console-secret-"));
     try {
-      setMcpSecret("LINEAR_KEY", "lin-secret-value-1", home);
-      const registry = loadSecretRegistry({}, home);
+      await setMcpSecret("LINEAR_KEY", "lin-secret-value-1", home);
+      const registry = await loadSecretRegistry({}, home);
       expect(registry.get("LINEAR_KEY")).toEqual({ kind: "console", name: "LINEAR_KEY" });
-      expect(() => assertSecretPresent("LINEAR_KEY", registry, {}, home)).not.toThrow();
-      const result = resolveStageSecrets({ decls: [{ name: "LINEAR_KEY" }], registry, hostEnv: {}, attemptDir: home, home });
+      await assertSecretPresent("LINEAR_KEY", registry, {}, home);
+      const result = await resolveStageSecrets({ decls: [{ name: "LINEAR_KEY" }], registry, hostEnv: {}, attemptDir: home, home });
       expect(result.grants.env.LINEAR_KEY).toBeUndefined();
       expect(result.knownValues).toEqual([{ name: "LINEAR_KEY", value: "lin-secret-value-1" }]);
-      expect(() => assertSecretPresent("NOPE", registry, {}, home)).toThrow(/unknown_secret/);
+      await expect(assertSecretPresent("NOPE", registry, {}, home)).rejects.toThrow(/unknown_secret/);
     } finally {
       await rm(home, { recursive: true, force: true });
     }

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.69] - 2026-12-29
+
+### Changed
+- The Host reads and writes every secret (channels, triggers, A2A callers, consumer identity, console MCP servers, the Cursor key) through the asynchronous `SecretSource`, not a synchronous view of the credential files. File names, formats and modes are unchanged. This is the first step to a Host that takes its own secret source. ([#360](https://github.com/tejasghutukade/stageflow/issues/360))
+- **`ConsumerIdentityRuntime`** (package root export): `status()`, `enable()`, `disable()`, `setEngine()` and `clearOrders()` now return promises. Breaking for an embedder that calls them directly. With no signing key after a restart, `testOrders()` answers `no_signing_key` instead of `not_configured`. ([#360](https://github.com/tejasghutukade/stageflow/issues/360))
+
+### Fixed
+- A console MCP secret saved after a Host's first function call is now refused as a function's environment binding at once, not after a restart. ([#360](https://github.com/tejasghutukade/stageflow/issues/360))
+
 ## [0.73.68] - 2026-12-29
 
 ### Added

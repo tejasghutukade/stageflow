@@ -219,7 +219,7 @@ describe("A2A management API", () => {
     expect(revoked.body).toEqual({ revoked: true, removed_from: ["supplier_assessment"] });
     expect(await agentCardStatus(url, acme)).toBe(401);
     expect(await agentCardStatus(url, beta)).toBe(200);
-    expect(secrets.get(A2A_CALLER_STORE_PREFIX + "acme")).toBeUndefined();
+    expect(await secrets.get(A2A_CALLER_STORE_PREFIX + "acme")).toBeUndefined();
     expect((await api("GET", "/api/a2a/publications/supplier_assessment")).body.allowed_callers).toEqual(["beta"]);
 
     expect((await api("DELETE", "/api/a2a/callers/beta")).status).toBe(200);
@@ -386,7 +386,7 @@ describe("A2A management API", () => {
     expect(JSON.parse(stored)[A2A_CALLER_STORE_PREFIX + "acme"]).toBe(tokenDigestHex(token));
     expect((await stat(path.join(base, "creds", "channel-secrets.json"))).mode & 0o777).toBe(0o600);
     expect(await readFile(configFile, "utf8")).not.toContain(token);
-    expect(secrets.get(A2A_CALLER_STORE_PREFIX + "acme")).not.toBe(token);
+    expect(await secrets.get(A2A_CALLER_STORE_PREFIX + "acme")).not.toBe(token);
 
     const home = storeRootFor(storeRoot);
     await writeFile(path.join(home, "settings.json"), "{}\n");
@@ -452,7 +452,7 @@ describe("A2A management API", () => {
     expect(host.registry()).toBeUndefined();
     expect(await agentCardStatus(url, token)).toBe(404);
     expect(parse(await readFile(configFile, "utf8"))).toMatchObject({ enabled: false, callers: [{ id: "acme" }], publications: [{ id: "supplier_assessment" }] });
-    expect(secrets.get(A2A_CALLER_STORE_PREFIX + "acme")).toMatch(/^[0-9a-f]{64}$/);
+    expect(await secrets.get(A2A_CALLER_STORE_PREFIX + "acme")).toMatch(/^[0-9a-f]{64}$/);
     expect((await api("POST", "/api/a2a/disable")).status).toBe(200);
     const blocked = await api("POST", "/api/a2a/callers", { id: "beta" });
     expect(blocked.status).toBe(409);
@@ -699,9 +699,9 @@ describe("token_store callers", () => {
     const { configPath, secrets } = await writeConfig([{ id: "procurement", token_store: "a2a-caller.procurement" }, { id: "other", token_env: "OTHER_TOKEN" }]);
     const token = "t".repeat(48);
     await expect(loadPublicationRegistry(configPath, { OTHER_TOKEN: "o".repeat(40) }, secrets)).rejects.toThrow("a2a-caller.procurement");
-    secrets.set("a2a-caller.procurement", token);
+    await secrets.set("a2a-caller.procurement", token);
     await expect(loadPublicationRegistry(configPath, { OTHER_TOKEN: "o".repeat(40) }, secrets)).rejects.toThrow(/no token digest/);
-    secrets.set("a2a-caller.procurement", tokenDigestHex(token));
+    await secrets.set("a2a-caller.procurement", tokenDigestHex(token));
     const registry = await loadPublicationRegistry(configPath, { OTHER_TOKEN: "o".repeat(40) }, secrets);
     expect(registry.authenticate(`Bearer ${token}`)).toBe("procurement");
     expect(registry.authenticate(`Bearer ${tokenDigestHex(token)}`)).toBeUndefined();

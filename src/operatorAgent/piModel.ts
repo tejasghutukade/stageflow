@@ -492,7 +492,7 @@ async function applyCursorRuntimeKey(
   owner: OwnerScope,
 ): Promise<void> {
   if (!isCursorModelRef(modelId)) return;
-  const key = readCursorApiKey(process.env, undefined, owner);
+  const key = await readCursorApiKey(process.env, undefined, owner);
   if (!key) throw new Error(cursorCredentialMissingReason());
   await runtime.setRuntimeApiKey("cursor", key);
 }

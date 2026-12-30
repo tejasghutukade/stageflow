@@ -146,10 +146,10 @@ export class ChannelRegistry {
   }
 
   /** Resolves a shared credential by id, for providers that reference one. */
-  resolveCredential(id: string): ResolvedCredential {
+  async resolveCredential(id: string): Promise<ResolvedCredential> {
     const entry = this.credentials.get(id);
     if (!entry) throw new ChannelError("CHANNEL_INVALID_INPUT", false, { field: "credential" });
-    return { id: entry.id, provider: entry.provider, secrets: resolveSecrets(entry.secrets, this.env, `credential:${entry.id}`, this.secretStore) };
+    return { id: entry.id, provider: entry.provider, secrets: await resolveSecrets(entry.secrets, this.env, `credential:${entry.id}`, this.secretStore) };
   }
 
   hasConnection(id: string): boolean {
@@ -166,15 +166,15 @@ export class ChannelRegistry {
     return result.value;
   }
 
-  /** Reads secrets from the environment at call time. Values are never cached on the registry. */
-  resolve(id: string, requireEnabled = true): ResolvedConnection {
+  /** Reads secrets from the environment or the secret source at call time. Values are never cached on the registry. */
+  async resolve(id: string, requireEnabled = true): Promise<ResolvedConnection> {
     const entry = this.entry(id, requireEnabled);
-    const secrets = resolveSecrets(entry.secrets, this.env, entry.id, this.secretStore);
+    const secrets = await resolveSecrets(entry.secrets, this.env, entry.id, this.secretStore);
     const credentialEntry = entry.credential ? this.credentials.get(entry.credential) : undefined;
     const credential: ResolvedCredential | undefined = credentialEntry && {
       id: credentialEntry.id,
       provider: credentialEntry.provider,
-      secrets: resolveSecrets(credentialEntry.secrets, this.env, `credential:${credentialEntry.id}`, this.secretStore),
+      secrets: await resolveSecrets(credentialEntry.secrets, this.env, `credential:${credentialEntry.id}`, this.secretStore),
     };
     return sealed({
       id: entry.id, scope: this.scope, provider: entry.provider, displayName: entry.displayName,

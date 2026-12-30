@@ -7,11 +7,11 @@ const hashOf = (parts: unknown): string => createHash("sha256").update(JSON.stri
 /** Inbound lookups and replies over the Host's connections (`connections.yaml`). */
 export function channelInboundConnections(hostFor: () => ChannelHost | undefined): InboundConnections {
   return {
-    find(connectionId) {
+    async find(connectionId) {
       try {
         const host = hostFor();
         if (!host) return undefined;
-        const connection = host.registry.resolve(connectionId);
+        const connection = await host.registry.resolve(connectionId);
         return { provider: connection.provider, secret: connection.secrets.inboundSecret };
       } catch {
         return undefined;
@@ -21,7 +21,7 @@ export function channelInboundConnections(hostFor: () => ChannelHost | undefined
       const host = hostFor();
       if (!host) return;
       const provider = host.registry.providerFor(connectionId);
-      const connection = host.registry.resolve(connectionId);
+      const connection = await host.registry.resolve(connectionId);
       const message = { text };
       // A provider that can answer inside the conversation does; otherwise the reply is a new message to the sender.
       const submit = provider.reply
@@ -35,16 +35,16 @@ export function channelInboundConnections(hostFor: () => ChannelHost | undefined
         if (!host) return undefined;
         const provider = host.registry.providerFor(connectionId);
         if (!provider.contact) return undefined;
-        return await provider.contact(host.registry.resolve(connectionId, false));
+        return await provider.contact(await host.registry.resolve(connectionId, false));
       } catch {
         return undefined;
       }
     },
-    resolve(connectionId) {
+    async resolve(connectionId) {
       try {
         const host = hostFor();
         if (!host) return undefined;
-        const connection = host.registry.resolve(connectionId);
+        const connection = await host.registry.resolve(connectionId);
         return { id: connection.id, provider: connection.provider, config: connection.config, secrets: connection.secrets, credential: connection.credential ? { secrets: connection.credential.secrets } : undefined };
       } catch {
         return undefined;

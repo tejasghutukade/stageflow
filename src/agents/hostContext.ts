@@ -87,7 +87,7 @@ export function createAgentEnvironment(options: {
     async connectionIdentity(connectionId) {
       try {
         const host = options.channelHost?.();
-        const connection = host?.registry.resolve(connectionId, false);
+        const connection = await host?.registry.resolve(connectionId, false);
         if (!connection) return undefined;
         return channelIdentity({ id: connection.id, provider: connection.provider, config: connection.config, credential: connection.credential ? { secrets: connection.credential.secrets } : undefined });
       } catch {

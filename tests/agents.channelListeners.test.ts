@@ -80,7 +80,7 @@ describe("channel supervisor", () => {
     const supervisor = new ChannelSupervisor({
       service: { list: async () => agents as never, onChange: (listener) => void (changed = listener) },
       projectRoot: "/p",
-      resolve: (id) => (connections[id] ? { id, provider: connections[id]!.provider, config: connections[id]!.config ?? {}, secrets: {} } : undefined),
+      resolve: async (id) => (connections[id] ? { id, provider: connections[id]!.provider, config: connections[id]!.config ?? {}, secrets: {} } : undefined),
       deliver: async () => undefined,
       log: () => undefined,
       factories: { agentmail: factory, imessage: factory },
@@ -122,7 +122,7 @@ describe("channel supervisor", () => {
     const supervisor = new ChannelSupervisor({
       service: { list: async () => [{ id: "a", enabled: true, channelConnection: "mail-b" }, { id: "b", enabled: true, channelConnection: "mail-a" }] as never, onChange: () => undefined },
       projectRoot: "/p",
-      resolve: (id) => ({ id, provider: "agentmail", config: { inbox: "Support@agentmail.to" }, secrets: {} }),
+      resolve: async (id) => ({ id, provider: "agentmail", config: { inbox: "Support@agentmail.to" }, secrets: {} }),
       deliver: async () => undefined,
       log: (message) => void logs.push(message),
       factories: { agentmail: factory },

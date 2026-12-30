@@ -234,7 +234,7 @@ export async function runProvidersCommand(
         }
       }
       case "detect": {
-        const detected = detectPiHome(cwd);
+        const detected = await detectPiHome(cwd);
         const sourceLine =
           detected.credentialSource !== undefined
             ? `credentialSource=${detected.credentialSource}`

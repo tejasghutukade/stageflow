@@ -19,14 +19,14 @@ export type WebhookAcceptResult =
   | { kind: "no_match" }
   | { kind: "fire"; task?: TaskFile };
 
-export function acceptWebhook(input: {
+export async function acceptWebhook(input: {
   trigger: TriggerFile;
   rawBody: Buffer;
   headers: WebhookHeaderMap;
   env: NodeJS.ProcessEnv;
   secrets?: SecretReader;
   now?: () => number;
-}): WebhookAcceptResult {
+}): Promise<WebhookAcceptResult> {
   const { trigger, rawBody, headers, env } = input;
   const now = input.now ?? Date.now;
   const config = trigger.event?.config;
@@ -39,7 +39,7 @@ export function acceptWebhook(input: {
 
   let secret: string | undefined;
   try {
-    secret = resolveTriggerSecret(secretRef, { env, secrets: input.secrets });
+    secret = await resolveTriggerSecret(secretRef, { env, secrets: input.secrets });
   } catch {
     secret = undefined;
   }

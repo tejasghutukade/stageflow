@@ -77,7 +77,7 @@ export async function applyTriggerSecret<R extends { ok: boolean }>(
     const result = await run();
     if (result.ok && request.clear) {
       try {
-        secrets.delete(name);
+        await secrets.delete(name);
       } catch (error) {
         return failure(error);
       }
@@ -86,35 +86,35 @@ export async function applyTriggerSecret<R extends { ok: boolean }>(
   }
   let previous: string | undefined;
   try {
-    previous = secrets.get(name);
-    secrets.set(name, request.secret);
+    previous = await secrets.get(name);
+    await secrets.set(name, request.secret);
   } catch (error) {
     return failure(error);
   }
-  const undo = () => {
+  const undo = async () => {
     try {
-      if (previous === undefined) secrets.delete(name);
-      else secrets.set(name, previous);
+      if (previous === undefined) await secrets.delete(name);
+      else await secrets.set(name, previous);
     } catch {
       /* the original failure is the one to report */
     }
   };
   try {
     const result = await run();
-    if (!result.ok) undo();
+    if (!result.ok) await undo();
     return result;
   } catch (error) {
-    undo();
+    await undo();
     throw error;
   }
 }
 
-export function triggerSecretIsSet(trigger: TriggerFile, secrets: SecretReader): boolean {
+export async function triggerSecretIsSet(trigger: TriggerFile, secrets: SecretReader): Promise<boolean> {
   const ref = trigger.event?.config?.secretRef;
   const name = typeof ref === "string" ? storeNameOfRef(ref) : undefined;
   if (name === undefined) return false;
   try {
-    return secrets.get(name) !== undefined;
+    return (await secrets.get(name)) !== undefined;
   } catch {
     return false;
   }

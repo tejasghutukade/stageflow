@@ -11,15 +11,15 @@ class FakeStore implements SecretWriter {
   failDeletePrefix = false;
   failOnSetNumber?: number;
   private setCalls = 0;
-  get(name: string) { return this.values.get(name); }
-  set(name: string, value: string) {
+  async get(name: string) { return this.values.get(name); }
+  async set(name: string, value: string) {
     if (name === this.failSetOn) throw new ChannelError("CHANNEL_STORAGE_FAILED");
     this.setCalls += 1;
     if (this.setCalls === this.failOnSetNumber) throw new ChannelError("CHANNEL_STORAGE_FAILED");
     this.values.set(name, value);
   }
-  delete(name: string) { this.values.delete(name); }
-  setMany(changes: Array<{ name: string; value: string | null }>) {
+  async delete(name: string) { this.values.delete(name); }
+  async setMany(changes: Array<{ name: string; value: string | null }>) {
     if (changes.some(change => change.name === this.failSetOn)) throw new ChannelError("CHANNEL_STORAGE_FAILED");
     this.setCalls += 1;
     if (this.setCalls === this.failOnSetNumber) throw new ChannelError("CHANNEL_STORAGE_FAILED");
@@ -28,7 +28,7 @@ class FakeStore implements SecretWriter {
       else this.values.set(name, value);
     }
   }
-  deleteWithPrefix(prefix: string) {
+  async deleteWithPrefix(prefix: string) {
     if (this.failDeletePrefix) throw new ChannelError("CHANNEL_STORAGE_FAILED");
     for (const key of [...this.values.keys()]) if (key.startsWith(prefix)) this.values.delete(key);
   }
@@ -56,15 +56,25 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 describe("ConnectionEdits.apply", () => {
   it("writes the secrets and the file together", async () => {
-    edits().apply({ secrets: { "connection.a.token": "t" }, rewrite: text => ({ text: `${text}# a\n` }) });
-    expect(store.get("connection.a.token")).toBe("t");
+    await edits().apply({ secrets: { "connection.a.token": "t" }, rewrite: text => ({ text: `${text}# a\n` }) });
+    expect(await store.get("connection.a.token")).toBe("t");
     expect(await readFile(file, "utf8")).toBe("version: 1\n# a\n");
     expect(validated).toEqual(["version: 1\n# a\n"]);
   });
 
+  it("keeps a change made to the file while the secrets were being stored", async () => {
+    const setMany = store.setMany.bind(store);
+    store.setMany = async (changes) => {
+      await writeFile(file, "version: 1\n# other\n");
+      await setMany(changes);
+    };
+    await edits().apply({ secrets: { "connection.a.token": "t" }, rewrite: text => ({ text: `${text}# a\n` }) });
+    expect(await readFile(file, "utf8")).toBe("version: 1\n# other\n# a\n");
+  });
+
   it("validates before the file is touched and leaves no secret behind when validation fails", async () => {
     failValidate = true;
-    expect(() => edits().apply({ secrets: { "connection.a.token": "t" }, rewrite: text => ({ text: `${text}x` }) })).toThrow("CHANNEL_INVALID_INPUT");
+    await expect(edits().apply({ secrets: { "connection.a.token": "t" }, rewrite: text => ({ text: `${text}x` }) })).rejects.toThrow("CHANNEL_INVALID_INPUT");
     expect(await readFile(file, "utf8")).toBe("version: 1\n");
     expect(store.values.size).toBe(0);
   });
@@ -72,14 +82,14 @@ describe("ConnectionEdits.apply", () => {
   it("restores a secret that already existed instead of deleting it", async () => {
     store.values.set("connection.a.token", "old");
     failValidate = true;
-    expect(() => edits().apply({ secrets: { "connection.a.token": "new" }, rewrite: text => ({ text }) })).toThrow();
-    expect(store.get("connection.a.token")).toBe("old");
+    await expect(edits().apply({ secrets: { "connection.a.token": "new" }, rewrite: text => ({ text }) })).rejects.toThrow();
+    expect(await store.get("connection.a.token")).toBe("old");
   });
 
   it("undoes the first secret when the second fails to write", async () => {
     store.values.set("b", "keep");
     store.failSetOn = "c";
-    expect(() => edits().apply({ secrets: { a: "1", b: "2", c: "3" }, rewrite: text => ({ text: `${text}x` }) })).toThrow("CHANNEL_STORAGE_FAILED");
+    await expect(edits().apply({ secrets: { a: "1", b: "2", c: "3" }, rewrite: text => ({ text: `${text}x` }) })).rejects.toThrow("CHANNEL_STORAGE_FAILED");
     expect([...store.values]).toEqual([["b", "keep"]]);
     expect(await readFile(file, "utf8")).toBe("version: 1\n");
     expect(validated).toEqual([]);
@@ -90,7 +100,7 @@ describe("ConnectionEdits.apply", () => {
     await writeFile(path.join(tmpdir(), `sf-edits-block-${process.pid}`), "x");
     file = path.join(tmpdir(), `sf-edits-block-${process.pid}`, "nested", "connections.yaml");
     try {
-      expect(() => edits().apply({ secrets: { a: "1" }, rewrite: () => ({ text: "version: 1\n" }) })).toThrow("CHANNEL_STORAGE_FAILED");
+      await expect(edits().apply({ secrets: { a: "1" }, rewrite: () => ({ text: "version: 1\n" }) })).rejects.toThrow("CHANNEL_STORAGE_FAILED");
       expect(store.values.size).toBe(0);
     } finally {
       await rm(path.join(tmpdir(), `sf-edits-block-${process.pid}`), { force: true });
@@ -98,34 +108,34 @@ describe("ConnectionEdits.apply", () => {
     }
   });
 
-  it("reports the original error even if restoring a secret also fails", () => {
+  it("reports the original error even if restoring a secret also fails", async () => {
     store.values.set("a", "old");
     failValidate = true;
     store.failOnSetNumber = 2;
-    expect(() => edits().apply({ secrets: { a: "new" }, rewrite: text => ({ text }) })).toThrow("CHANNEL_INVALID_INPUT");
+    await expect(edits().apply({ secrets: { a: "new" }, rewrite: text => ({ text }) })).rejects.toThrow("CHANNEL_INVALID_INPUT");
   });
 
   it("drops secret prefixes only after the file has committed", async () => {
     store.values.set("connection.a.token", "t");
     store.values.set("connection.b.token", "u");
     failValidate = true;
-    expect(() => edits().apply({ rewrite: text => ({ text, dropSecretPrefixes: ["connection.a."] }) })).toThrow();
-    expect(store.get("connection.a.token")).toBe("t");
+    await expect(edits().apply({ rewrite: text => ({ text, dropSecretPrefixes: ["connection.a."] }) })).rejects.toThrow();
+    expect(await store.get("connection.a.token")).toBe("t");
     failValidate = false;
-    edits().apply({ rewrite: text => ({ text, dropSecretPrefixes: ["connection.a."] }) });
+    await edits().apply({ rewrite: text => ({ text, dropSecretPrefixes: ["connection.a."] }) });
     expect([...store.values.keys()]).toEqual(["connection.b.token"]);
   });
 
   it("does not fail a committed edit if cleanup of dropped secrets fails", async () => {
     store.values.set("connection.a.token", "t");
     store.failDeletePrefix = true;
-    expect(() => edits().apply({ rewrite: () => ({ text: "version: 1\n# removed\n", dropSecretPrefixes: ["connection.a."] }) })).not.toThrow();
+    await edits().apply({ rewrite: () => ({ text: "version: 1\n# removed\n", dropSecretPrefixes: ["connection.a."] }) });
     expect(await readFile(file, "utf8")).toContain("# removed");
   });
 
   it("works when the file does not exist yet", async () => {
     await rm(file);
-    edits().apply({ rewrite: text => ({ text: `${text || "version: 1\n"}# created\n` }) });
+    await edits().apply({ rewrite: text => ({ text: `${text || "version: 1\n"}# created\n` }) });
     expect(await readFile(file, "utf8")).toContain("# created");
   });
 });

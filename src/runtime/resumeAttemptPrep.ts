@@ -64,10 +64,10 @@ export async function prepareResumeAttemptHome(
   const cleanup = resumeAttemptCleanup(attemptDir);
 
   try {
-    const resolved = resolveStageSecrets({
+    const resolved = await resolveStageSecrets({
       decls: input.secrets,
       registry:
-        input.registry ?? loadSecretRegistry(input.hostEnv, input.home),
+        input.registry ?? (await loadSecretRegistry(input.hostEnv, input.home)),
       hostEnv: input.hostEnv,
       attemptDir,
       ...(input.home !== undefined ? { home: input.home } : {}),

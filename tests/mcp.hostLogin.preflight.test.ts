@@ -45,7 +45,7 @@ const prev = {
 let home: string;
 let root: string;
 
-afterEach(() => {
+afterEach(async () => {
   if (prev.home === undefined) delete process.env.STAGEFLOW_HOME;
   else process.env.STAGEFLOW_HOME = prev.home;
   if (prev.agent === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -63,12 +63,26 @@ async function isolate(): Promise<void> {
   process.env[OAUTH_FILE_KEY_ENV] = Buffer.alloc(32, 7).toString("base64");
   resetGlobalStageflowHomeForTests();
   useHostMcpGrantEnv();
-  saveHostMcpServer("docs", { url: "https://boards.example/mcp" });
+  await saveHostMcpServer("docs", { url: "https://boards.example/mcp" });
 }
 
 async function loaded() {
   return loadPipelineFromObject(pipeline, { cwd: root, projectRoot: root });
 }
+
+describe("preflight with a declared secret that is not set", () => {
+  it("reports the secret and still checks MCP servers", async () => {
+    await isolate();
+    const withSecret = { ...pipeline, stages: [{ ...pipeline.stages[0]!, secrets: ["GITHUB_TOKEN"] }] };
+    const result = await runPipelinePreflight(await loadPipelineFromObject(withSecret, { cwd: root, projectRoot: root }), {
+      projectRoot: root,
+      hostEnv: { PATH: process.env.PATH },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.checks).toContainEqual(expect.objectContaining({ kind: "secret", status: "secret_unavailable", secret: "GITHUB_TOKEN", stageId: "use" }));
+    expect(mcpCheck(result.checks)).toBeDefined();
+  });
+});
 
 function mcpCheck(checks: Array<{ kind: string; status: string; server?: string }>) {
   return checks.find((check) => check.kind === "mcp" && check.server === "docs");
@@ -91,9 +105,9 @@ describe("project MCP list", () => {
         proj: { url: "https://secret-host.example/mcp", headers: { Authorization: `Bearer ${sentinel}` } },
       },
     }));
-    saveHostMcpServer("u5live", { url: "https://live.example/mcp" });
-    saveHostMcpServer("u5old", { url: "https://old.example/mcp" });
-    saveHostMcpServer("u5fresh", { url: "https://fresh.example/mcp" });
+    await saveHostMcpServer("u5live", { url: "https://live.example/mcp" });
+    await saveHostMcpServer("u5old", { url: "https://old.example/mcp" });
+    await saveHostMcpServer("u5fresh", { url: "https://fresh.example/mcp" });
     const future = Math.floor(Date.now() / 1000) + 3600;
     await updateMcpOAuthTokensForUrl("u5live", "https://live.example/mcp", {
       accessToken: sentinel, refreshToken: refreshSentinel, expiresAt: future,

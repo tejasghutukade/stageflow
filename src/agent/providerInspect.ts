@@ -39,7 +39,7 @@ export async function inspectProviderReadiness(
   const statusById = new Map(
     statuses.map((status) => [status.providerId, status]),
   );
-  const detect = detectPiHome(cwd);
+  const detect = await detectPiHome(cwd);
   return {
     authShell: listed.authShell,
     via: listed.via,

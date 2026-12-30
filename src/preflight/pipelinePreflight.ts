@@ -88,12 +88,12 @@ function toolchainItems(checks: ToolchainCheck[]): PreflightItem[] {
   }));
 }
 
-export function checkStageSecretsPresence(
+export async function checkStageSecretsPresence(
   loaded: LoadedPipeline,
   hostEnv: NodeJS.ProcessEnv = process.env,
   owner?: OwnerScope,
-): PreflightItem[] {
-  const registry = loadSecretRegistry(hostEnv, globalStageflowHome(), owner);
+): Promise<PreflightItem[]> {
+  const registry = await loadSecretRegistry(hostEnv, globalStageflowHome(), owner);
   const items: PreflightItem[] = [];
   for (const stage of loaded.stages) {
     for (const decl of stage.secrets ?? []) {
@@ -108,7 +108,7 @@ export function checkStageSecretsPresence(
         continue;
       }
       try {
-        assertSecretPresent(decl.name, registry, hostEnv);
+        await assertSecretPresent(decl.name, registry, hostEnv);
         items.push({
           kind: "secret",
           status: "ok",
@@ -161,31 +161,25 @@ function checkStageMcpResolutionEffect(
   return Effect.gen(function* () {
     const hostEnv = options.hostEnv ?? process.env;
     const stageEnv: NodeJS.ProcessEnv = { ...curatedStageEnv(hostEnv) };
-    const registry = loadSecretRegistry(hostEnv, globalStageflowHome(), options.owner);
+    const registry = yield* Effect.promise(() => loadSecretRegistry(hostEnv, globalStageflowHome(), options.owner));
 
     for (const stage of loaded.stages) {
       for (const decl of stage.secrets ?? []) {
-        try {
-          assertSecretPresent(decl.name, registry, hostEnv);
-          const entry = registry.get(decl.name);
-          if (entry?.kind === "env") {
-            const plain = hostEnv[decl.name];
-            const fileKey = `${decl.name}_FILE`;
-            const filePath = hostEnv[fileKey];
-            if (plain !== undefined && plain.length > 0) {
-              stageEnv[decl.name] = plain;
-            } else if (filePath !== undefined && filePath.length > 0) {
-              yield* Effect.tryPromise({
-                try: async () => {
-                  const { readFileSync } = await import("node:fs");
-                  stageEnv[decl.name] = readFileSync(filePath, "utf8").replace(/\r?\n$/, "");
-                },
-                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-              }).pipe(Effect.catch(() => Effect.void));
-            }
-          }
-        } catch {
-          /* secret presence reported separately */
+        // A missing secret is reported by checkStageSecretsPresence. A try/catch would not see a failed yield*.
+        const present = yield* Effect.result(Effect.tryPromise(() => assertSecretPresent(decl.name, registry, hostEnv)));
+        if (Result.isFailure(present) || registry.get(decl.name)?.kind !== "env") continue;
+        const plain = hostEnv[decl.name];
+        const filePath = hostEnv[`${decl.name}_FILE`];
+        if (plain !== undefined && plain.length > 0) {
+          stageEnv[decl.name] = plain;
+        } else if (filePath !== undefined && filePath.length > 0) {
+          yield* Effect.tryPromise({
+            try: async () => {
+              const { readFileSync } = await import("node:fs");
+              stageEnv[decl.name] = readFileSync(filePath, "utf8").replace(/\r?\n$/, "");
+            },
+            catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+          }).pipe(Effect.catch(() => Effect.void));
         }
       }
     }
@@ -298,7 +292,7 @@ function runPipelinePreflightEffect(
       failOnUnknownVersion: forStart ? false : strict,
     });
 
-    const secretChecks = checkStageSecretsPresence(loaded, hostEnv, options.owner);
+    const secretChecks = yield* Effect.promise(() => checkStageSecretsPresence(loaded, hostEnv, options.owner));
     const mcpChecks = yield* checkStageMcpResolutionEffect(loaded, {
       projectRoot: options.projectRoot,
       hostEnv,

@@ -1319,7 +1319,7 @@ async function prepareStageSessionWiring(
     process.env[SF_STAGE_WORKER] === "1" &&
     provider &&
     isCursorModelRef(input.stage.model) &&
-    !readCursorApiKey(process.env, undefined, input.owner)
+    !(await readCursorApiKey(process.env, undefined, input.owner))
   ) {
     return {
       ok: false,

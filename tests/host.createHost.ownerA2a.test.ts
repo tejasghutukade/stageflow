@@ -69,8 +69,8 @@ describe("A2A on an embedded Host serving several owners", () => {
     expect(await readFile(ownerA2aConfigFile(globalStageflowHome(), ALICE), "utf8")).toContain("acme");
     expect(await exists(path.join(globalStageflowHome(), "a2a.yaml"))).toBe(false);
     const secrets = createFileSecretSource({ credentialRoot: globalCredentialRoot(), home: globalStageflowHome() });
-    expect(new ChannelSecretStore(secrets, ALICE).list().some((name) => name.startsWith("a2a-caller."))).toBe(true);
-    expect(new ChannelSecretStore(secrets, HOST_OWNER).list().some((name) => name.startsWith("a2a-caller."))).toBe(false);
+    expect((await new ChannelSecretStore(secrets, ALICE).list()).some((name) => name.startsWith("a2a-caller."))).toBe(true);
+    expect((await new ChannelSecretStore(secrets, HOST_OWNER).list()).some((name) => name.startsWith("a2a-caller."))).toBe(false);
 
     // Revoking Bob's caller leaves Alice's.
     expect((await asBob("DELETE", "/api/a2a/callers/acme")).status).toBe(200);

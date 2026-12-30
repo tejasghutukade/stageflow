@@ -39,8 +39,8 @@ describe("managed consumer identity runtime", () => {
     const runtime = runtimeFor(await home());
     runtime.init();
     expect(runtime.current()).toBeUndefined();
-    expect(runtime.status()).toMatchObject({ mode: "managed", enabled: false, workspaceId: "w", engine: { kind: "scope" } });
-    expect(() => runtime.setEngine({ kind: "scope" })).toThrowError("identity.setup_required");
+    expect(await runtime.status()).toMatchObject({ mode: "managed", enabled: false, workspaceId: "w", engine: { kind: "scope" } });
+    await expect(runtime.setEngine({ kind: "scope" })).rejects.toThrowError("identity.setup_required");
     await expect(runtime.setOrders({ endpoint: "https://orders.example", audience: "orders", credential: "k" })).rejects.toThrowError("identity.setup_required");
   });
 
@@ -48,13 +48,13 @@ describe("managed consumer identity runtime", () => {
     const dir = await home();
     const first = runtimeFor(dir);
     first.init();
-    first.enable();
+    await first.enable();
     await first.current()!.registerService("nightly", "acct-reports", { scope: "workspace", agents: ["support"], actions: ["order:read", "conversation:use"] });
     first.close();
 
     const second = runtimeFor(dir);
     second.init();
-    expect(second.status().enabled).toBe(true);
+    expect((await second.status()).enabled).toBe(true);
     expect((await second.current()!.listConnections()).map((row) => row.id)).toEqual(["nightly"]);
     expect(await second.current()!.listAssignments()).toEqual([expect.objectContaining({ subject: "service:nightly", accountId: "acct-reports" })]);
     expect((await stat(path.join(dir, "identity"))).mode & 0o077).toBe(0);
@@ -64,9 +64,9 @@ describe("managed consumer identity runtime", () => {
     const orders = await fixture();
     const runtime = runtimeFor(await home(), { allowLoopback: true });
     runtime.init();
-    runtime.enable();
+    await runtime.enable();
     const authorization = runtime.current();
-    runtime.setEngine({ kind: "scope" });
+    await runtime.setEngine({ kind: "scope" });
     await runtime.setOrders({ endpoint: orders.url, audience: "orders-api", credential: CREDENTIAL });
     expect(runtime.current()).toBe(authorization);
   });
@@ -74,10 +74,10 @@ describe("managed consumer identity runtime", () => {
   it("validates the engine choice and reports a scope engine as sound", async () => {
     const runtime = runtimeFor(await home());
     runtime.init();
-    runtime.enable();
-    expect(() => runtime.setEngine({ kind: "cerbos", endpoint: "https://pdp.example.com" })).toThrowError("identity.setup_required");
-    expect(() => runtime.setEngine({ kind: "cerbos", endpoint: "not a url" })).toThrowError("identity.setup_required");
-    expect(runtime.status().engine).toEqual({ kind: "scope" });
+    await runtime.enable();
+    await expect(runtime.setEngine({ kind: "cerbos", endpoint: "https://pdp.example.com" })).rejects.toThrowError("identity.setup_required");
+    await expect(runtime.setEngine({ kind: "cerbos", endpoint: "not a url" })).rejects.toThrowError("identity.setup_required");
+    expect((await runtime.status()).engine).toEqual({ kind: "scope" });
     await expect(runtime.testEngine()).resolves.toEqual({ ok: true, allowsOwn: true, deniesOther: true, reason: "ok" });
   });
 
@@ -92,8 +92,8 @@ describe("managed consumer identity runtime", () => {
 
     const down = runtimeFor(dir, { fetch: respond(null) });
     down.init();
-    down.enable();
-    down.setEngine({ kind: "cerbos", endpoint: "http://127.0.0.1:3592" });
+    await down.enable();
+    await down.setEngine({ kind: "cerbos", endpoint: "http://127.0.0.1:3592" });
     await expect(down.testEngine()).resolves.toMatchObject({ ok: false, reason: "unreachable" });
     down.close();
 
@@ -107,7 +107,7 @@ describe("managed consumer identity runtime", () => {
     const dir = await home();
     const runtime = runtimeFor(dir, { allowLoopback: true });
     runtime.init();
-    runtime.enable();
+    await runtime.enable();
     const status = await runtime.setOrders({ endpoint: orders.url, audience: "orders-api", credential: CREDENTIAL });
     expect(status.orders).toMatchObject({ configured: true, endpoint: orders.url, audience: "orders-api", hasCredential: true });
     expect(status.orders.signingKey?.publicJwk).toMatchObject({ kty: "EC", crv: "P-256", alg: "ES256" });
@@ -122,18 +122,18 @@ describe("managed consumer identity runtime", () => {
   it("refuses plain-http endpoints unless loopback is allowed and requires a first credential", async () => {
     const runtime = runtimeFor(await home());
     runtime.init();
-    runtime.enable();
+    await runtime.enable();
     await expect(runtime.setOrders({ endpoint: "http://127.0.0.1:9", audience: "o", credential: "k" })).rejects.toThrowError("identity.setup_required");
     await expect(runtime.setOrders({ endpoint: "https://orders.example", audience: "o" })).rejects.toThrowError("identity.setup_required");
     await expect(runtime.setOrders({ endpoint: "https://orders.example", audience: "o", credential: "line\nbreak" })).rejects.toThrowError("identity.setup_required");
-    expect(runtime.status().orders.configured).toBe(false);
+    expect((await runtime.status()).orders.configured).toBe(false);
   });
 
   it("tests the order API contract and verifies its own signature", async () => {
     const orders = await fixture();
     const runtime = runtimeFor(await home(), { allowLoopback: true });
     runtime.init();
-    runtime.enable();
+    await runtime.enable();
     await expect(runtime.testOrders("order-a")).resolves.toEqual({ ok: false, reason: "not_configured" });
     await runtime.setOrders({ endpoint: orders.url, audience: "orders-api", credential: CREDENTIAL });
     await expect(runtime.testOrders("order-a")).resolves.toEqual({ ok: true, signingVerified: true, ownership: { version: "v1", assignedAccounts: 0 } });
@@ -147,7 +147,7 @@ describe("managed consumer identity runtime", () => {
     const orders = await fixture();
     const runtime = runtimeFor(await home(), { allowLoopback: true });
     runtime.init();
-    runtime.enable();
+    await runtime.enable();
     const before = (await runtime.setOrders({ endpoint: orders.url, audience: "orders-api", credential: CREDENTIAL })).orders.signingKey!;
     const after = (await runtime.rotateSigningKey()).orders.signingKey!;
     expect(after.keyId).not.toBe(before.keyId);
@@ -160,22 +160,82 @@ describe("managed consumer identity runtime", () => {
     const dir = await home();
     const runtime = runtimeFor(dir, { allowLoopback: true });
     runtime.init();
-    runtime.enable();
+    await runtime.enable();
     await runtime.setOrders({ endpoint: orders.url, audience: "orders-api", credential: CREDENTIAL });
-    const status = runtime.clearOrders();
+    const status = await runtime.clearOrders();
     expect(status.orders).toEqual({ configured: false, endpoint: null, audience: null, hasCredential: false, signingKey: null });
     expect(await readFile(path.join(dir, "secrets", "identity-secrets.json"), "utf8")).not.toContain(CREDENTIAL);
+  });
+
+  it("makes no order call without a signing key, also after a restart", async () => {
+    const orders = await fixture();
+    const dir = await home();
+    const runtime = runtimeFor(dir, { allowLoopback: true });
+    runtime.init();
+    await runtime.enable();
+    await runtime.setOrders({ endpoint: orders.url, audience: "orders-api", credential: CREDENTIAL });
+    const file = path.join(dir, "secrets", "identity-secrets.json");
+    const { "identity-orders-signing-key": _key, ...rest } = JSON.parse(await readFile(file, "utf8")) as Record<string, string>;
+    await writeFile(file, JSON.stringify(rest));
+    await expect(runtime.testOrders("order-a")).resolves.toEqual({ ok: false, reason: "no_signing_key" });
+    runtime.close();
+    const again = runtimeFor(dir, { allowLoopback: true });
+    again.init();
+    expect(again.current()).toBeDefined();
+    await expect(again.testOrders("order-a")).resolves.toEqual({ ok: false, reason: "no_signing_key" });
+  });
+
+  it("sends nothing to the order API from a signed-in conversation once the signing key is gone", async () => {
+    const dir = await home();
+    const requested: string[] = [];
+    const reply = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+    const runtime = runtimeFor(dir, {
+      allowLoopback: true,
+      fetch: (async (input) => {
+        const { pathname } = new URL(String(input));
+        requested.push(pathname);
+        if (pathname === "/stageflow/resolve-sender") return reply({ accountId: "account-a" });
+        if (pathname === "/stageflow/orders-list") return reply({ resources: [] });
+        return reply({ id: "order-a", workspaceId: "w", ownerAccountId: "account-a", assignedAccountIds: [], version: "v1" });
+      }) as typeof fetch,
+    });
+    runtime.init();
+    await runtime.enable();
+    await runtime.setOrders({ endpoint: "http://127.0.0.1:9", audience: "orders-api", credential: CREDENTIAL });
+    const auth = runtime.current()!;
+    await auth.registerChannel({
+      id: "sms-id", channelConnectionId: "sms", agentId: "help", provider: "imessage", unmappedReply: "Sign in first.",
+      permission: { scope: "own", agents: ["help"], actions: ["conversation:use", "order:read", "order:list"] },
+    });
+    const admitted = await auth.admitChannelSender({
+      agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: "+14155550123", signal: AbortSignal.timeout(3_000),
+    });
+    if (admitted.outcome !== "admitted") throw new Error("expected admission");
+    await auth.bind("conv", admitted.sessionId, "help", 1);
+    const signal = AbortSignal.timeout(5_000);
+    const list = auth.tools("conv", admitted.sessionId, "help").find((tool) => tool.name === "consumer_order_list")!;
+    const check = () => auth.check("conv", admitted.sessionId, "help", "orders.status", { orderId: "order-a" }, signal);
+    expect(await list.execute({}, signal)).toBe(JSON.stringify({ resources: [] }));
+    await check();
+
+    const file = path.join(dir, "secrets", "identity-secrets.json");
+    const { "identity-orders-signing-key": _key, ...rest } = JSON.parse(await readFile(file, "utf8")) as Record<string, string>;
+    await writeFile(file, JSON.stringify(rest));
+    requested.length = 0;
+    await expect(list.execute({}, signal)).rejects.toThrow("identity.not_available");
+    await expect(check()).rejects.toThrow("identity.not_available");
+    expect(requested).toEqual([]);
   });
 
   it("turns off without losing data and fails protected paths closed", async () => {
     const dir = await home();
     const runtime = runtimeFor(dir);
     runtime.init();
-    runtime.enable();
+    await runtime.enable();
     await runtime.current()!.registerService("nightly", "acct", { scope: "own", agents: ["support"], actions: ["order:read", "conversation:use"] });
-    runtime.disable();
+    await runtime.disable();
     expect(runtime.current()).toBeUndefined();
-    runtime.enable();
+    await runtime.enable();
     expect(await runtime.current()!.listConnections()).toHaveLength(1);
   });
 
@@ -191,18 +251,18 @@ describe("managed consumer identity runtime", () => {
     }, null, 2)}\n`, { mode: 0o600 });
     const runtime = runtimeFor(dir);
     runtime.init();
-    expect(() => runtime.enable()).toThrowError("identity.setup_required");
+    await expect(runtime.enable()).rejects.toThrowError("identity.setup_required");
   });
 
   it("refuses a database that belongs to another Workspace", async () => {
     const dir = await home();
     const first = runtimeFor(dir);
     first.init();
-    first.enable();
+    await first.enable();
     first.close();
     const other = runtimeFor(dir, { workspaceId: "someone-else" });
     other.init();
-    expect(other.status().enabled).toBe(false);
+    expect((await other.status()).enabled).toBe(false);
     expect(other.current()).toBeUndefined();
   });
 });

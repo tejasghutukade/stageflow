@@ -34,8 +34,8 @@ import { defineErrorTag } from "../effect/errorTag.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type A2aSecretStore = SecretReader & {
-  set(name: string, value: string): void;
-  delete(name: string): void;
+  set(name: string, value: string): Promise<void>;
+  delete(name: string): Promise<void>;
 };
 
 export class A2aManagementError extends Error {
@@ -222,13 +222,13 @@ export class A2aManagement {
       }
       const token = randomBytes(24).toString("hex");
       const name = A2A_CALLER_STORE_PREFIX + id;
-      this.options.secrets.set(name, tokenDigestHex(token));
+      await this.options.secrets.set(name, tokenDigestHex(token));
       const entry: Record<string, unknown> = { id, token_store: name };
       if (allow_run_stage) entry.allow_run_stage = true;
       try {
         await this.commit({ ...config, callers: [...config.callers, entry] });
       } catch (error) {
-        this.options.secrets.delete(name);
+        await this.options.secrets.delete(name);
         throw error;
       }
       return { id, token, token_source: "store" as const, allow_run_stage };
@@ -269,7 +269,7 @@ export class A2aManagement {
       const store = caller.token_store;
       if (typeof store === "string" && store.startsWith(A2A_CALLER_STORE_PREFIX)) {
         try {
-          this.options.secrets.delete(store);
+          await this.options.secrets.delete(store);
         } catch {
           // The caller is already gone from the configuration; a leftover digest authenticates nobody.
         }

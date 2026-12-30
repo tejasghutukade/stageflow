@@ -60,11 +60,11 @@ function readEnvSecretValue(
 }
 
 /** Host-owned secret registry: env NAME/_FILE plus file-credentials under $STAGEFLOW_HOME. */
-export function loadSecretRegistry(
+export async function loadSecretRegistry(
   env: NodeJS.ProcessEnv = process.env,
   home: string = globalStageflowHome(),
   owner?: import("../owner/ownerScope.js").OwnerScope,
-): SecretRegistry {
+): Promise<SecretRegistry> {
   const registry: SecretRegistry = new Map();
   const fileCreds = readFileCredentialRegistry(home);
   for (const [name, entry] of Object.entries(fileCreds)) {
@@ -100,7 +100,7 @@ export function loadSecretRegistry(
   }
   // Console-stored MCP secrets: a stage may declare them so its `mcp:` servers can be filled.
   try {
-    for (const name of Object.keys(readMcpSecrets(home, undefined, owner))) {
+    for (const name of Object.keys(await readMcpSecrets(home, undefined, owner))) {
       if (!isForeverDeniedSecret(name) && !registry.has(name)) registry.set(name, { kind: "console", name });
     }
   } catch {
@@ -125,12 +125,12 @@ export type ResolveStageSecretsResult = {
 };
 
 /** Presence-only check (no materialisation) for preflight / start gates. */
-export function assertSecretPresent(
+export async function assertSecretPresent(
   name: string,
   registry: SecretRegistry,
   hostEnv: NodeJS.ProcessEnv,
   home?: string,
-): void {
+): Promise<void> {
   if (isForeverDeniedSecret(name)) {
     throw new Error(`secret "${name}" is permanently denied`);
   }
@@ -147,7 +147,7 @@ export function assertSecretPresent(
     return;
   }
   if (entry.kind === "console") {
-    if (!readMcpSecretValue(name, home)) throw new SecretUnavailableError(name);
+    if (!(await readMcpSecretValue(name, home))) throw new SecretUnavailableError(name);
     return;
   }
   const value = readEnvSecretValue(name, hostEnv);
@@ -156,9 +156,9 @@ export function assertSecretPresent(
   }
 }
 
-function readMcpSecretValue(name: string, home?: string): string | undefined {
+async function readMcpSecretValue(name: string, home?: string): Promise<string | undefined> {
   try {
-    return readMcpSecrets(home)[name];
+    return (await readMcpSecrets(home))[name];
   } catch {
     return undefined;
   }
@@ -186,9 +186,9 @@ function materialiseGitAskpassGrant(
   grantEnv.STAGEFLOW_GIT_ASKPASS_TOKEN_FILE = tokenFile.destPath;
 }
 
-export function resolveStageSecrets(
+export async function resolveStageSecrets(
   input: ResolveStageSecretsInput,
-): ResolveStageSecretsResult {
+): Promise<ResolveStageSecretsResult> {
   const decls = input.decls ?? [];
   const warnings: string[] = [];
   const grantEnv: Record<string, string> = {};
@@ -207,7 +207,7 @@ export function resolveStageSecrets(
     }
 
     if (entry.kind === "console") {
-      const stored = readMcpSecretValue(decl.name, input.home);
+      const stored = await readMcpSecretValue(decl.name, input.home);
       if (!stored) throw new SecretUnavailableError(decl.name);
       if (shouldRegisterValue(stored)) knownValues.push({ name: decl.name, value: stored });
       warnings.push(`secrets: ${decl.name} is a console secret; it fills MCP servers only and is not set in the stage environment`);
