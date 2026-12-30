@@ -368,7 +368,7 @@ export class NextEngineHost {
           invoker: ctx.functionRouteInvoker,
         }),
         clock: now,
-        maxActiveStages: Number.isInteger(ctx.maxActiveStages) && ctx.maxActiveStages >= 1 ? ctx.maxActiveStages : 1,
+        maxActiveStages: ctx.maxActiveStages,
         signal: live.controller.signal,
         nudge: {
           subscribe: (listener) => {

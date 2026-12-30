@@ -129,6 +129,7 @@ export type EngineRunInput = {
   /** Required when a stage has a routing function. */
   routes?: RouteFunctionPort;
   clock: () => string;
+  /** A positive integer, or `Infinity` for no limit. Anything else is `ENGINE_INVALID_INPUT`. */
   maxActiveStages: number;
   signal: AbortSignal;
   /** A waiting outcome fails the attempt instead of opening gates. Default false. */
@@ -213,7 +214,8 @@ export async function runEngine(
     const routed = pipeline.dag.nodes.filter((node) => node.routeFunction !== undefined).map((node) => node.id);
     if (routed.length > 0) throw new EngineError("ENGINE_ROUTE_PORT_MISSING", routed);
   }
-  if (!Number.isInteger(input.maxActiveStages) || input.maxActiveStages < 1) {
+  const limit = input.maxActiveStages;
+  if (limit !== Number.POSITIVE_INFINITY && (!Number.isInteger(limit) || limit < 1)) {
     throw new EngineError("ENGINE_INVALID_INPUT", ["maxActiveStages"]);
   }
 

@@ -59,7 +59,7 @@ export function readMaxActiveStagesPerRun(
   override?: number,
 ): number {
   if (override !== undefined) {
-    if (Number.isFinite(override) && override >= 1) return override;
+    if (Number.isFinite(override) && override >= 1) return Math.ceil(override);
     return DEFAULT_MAX_ACTIVE_STAGES_PER_RUN;
   }
   const raw = env[MAX_ACTIVE_STAGES_PER_RUN_ENV];

@@ -608,7 +608,7 @@ async function drivePreparedNextEngine(
     task: prepared.task,
     agent: prepared.agent,
     store: prepared.store,
-    maxActiveStages: options?.maxActiveStagesPerRun ?? readMaxActiveStagesPerRun(process.env),
+    maxActiveStages: readMaxActiveStagesPerRun(process.env, options?.maxActiveStagesPerRun),
     skipGates: prepared.skipGates,
     executionMode,
     factoryCwd: prepared.projectRoot,
