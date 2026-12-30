@@ -24,6 +24,9 @@ export class SecretSourceError extends Error {
 
 defineErrorTag(SecretSourceError, "SecretSourceError");
 
+/** One write in a `setMany`; null deletes the name. */
+export type SecretChange = { name: string; value: string | null };
+
 export interface SecretSource {
   get(owner: OwnerScope, ns: SecretNamespace, name: string): Promise<string | undefined>;
   has(owner: OwnerScope, ns: SecretNamespace, name: string): Promise<boolean>;
@@ -32,5 +35,5 @@ export interface SecretSource {
   set(owner: OwnerScope, ns: SecretNamespace, name: string, value: string): Promise<void>;
   delete(owner: OwnerScope, ns: SecretNamespace, name: string): Promise<void>;
   /** Apply several writes in one namespace atomically: all or none. */
-  setMany(owner: OwnerScope, ns: SecretNamespace, changes: Array<{ name: string; value: string | null }>): Promise<void>;
+  setMany(owner: OwnerScope, ns: SecretNamespace, changes: SecretChange[]): Promise<void>;
 }

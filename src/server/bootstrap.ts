@@ -36,8 +36,8 @@ import type { RunTerminalHook } from "../runstore/port.js";
 import { noteRunTerminal } from "../telemetry/productEvents.js";
 import { a2aWriteTargetPath, resolveA2aConfigPath } from "../a2a/configDiscovery.js";
 import { ensureProjectRootsFromEnv } from "../project/ensureProjectRootsFromEnv.js";
-import { ensureGlobalHome, globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
-import { createFileSecretSource } from "../secrets/fileSecretSource.js";
+import { ensureGlobalHome, globalStageflowHome } from "../project/globalHome.js";
+import { hostSecretSource } from "../secrets/hostSecretSource.js";
 import {
   createWorkspaceCatalogState,
   type WorkspaceCatalogState,
@@ -362,7 +362,7 @@ export type StageflowHostBootstrap = {
   channels?: ChannelService;
   /** Host secret source; HTTP/MCP routes reuse it instead of opening their own. */
   secretSource?: import("../secrets/secretSource.js").SecretSource;
-  /** Channel-namespace sync view of `secretSource` for trigger routes: the secrets of the current owner. */
+  /** Channel-namespace view of `secretSource` for trigger routes: the secrets of the current owner. */
   secrets?: import("../channels/secretStore.js").ChannelSecretStore;
   /** Webhook and agent delivery dedupe. Same database as the run store when SQLite is open. */
   inboundEvents?: InboundEventStore;
@@ -489,10 +489,7 @@ export async function bootstrapStageflowHost(
   const cwd = ctx.invocationCwd;
   void globalStageflowHome();
   ensureGlobalHome();
-  const secretSource = createFileSecretSource({
-    credentialRoot: globalCredentialRoot(),
-    home: ctx.globalHome,
-  });
+  const secretSource = hostSecretSource(ctx.globalHome);
   assertTmpdirUsable(env);
   const hostConfig =
     options.hostConfig ??

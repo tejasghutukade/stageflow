@@ -63,6 +63,8 @@ See also [CLI reference — Storage locations](cli-reference.md#storage-location
 | `workshop/sessions/` | **keep** | Workshop Author chat sessions (History / New): per-id directory with `session.json` (title, timestamps, transcript, `piSessionId`, optional `activeBuildId`) and optional `pi-session.jsonl`. The session points at a build; it does not embed the draft. Always under `$STAGEFLOW_HOME`. |
 | `workshop/autosave/` | disposable | Older Workshop WIP slots (draft package + chat messages). The studio uses builds. For git catalog projects this usually lives under `<git-root>/.stageflow/workshop/autosave/`; otherwise under `$STAGEFLOW_HOME/workshop/autosave/`. |
 
+An embedded Host started with `createHost({ secrets })` reads and writes none of `channel-secrets.json`, `identity-secrets.json`, `owners/<digest>/*-secrets.json`, `secrets/mcp-secrets.json` and `agent/cursor-api-key`: those secrets live in its own source ([Embedding a Host](embedding-a-host.md#secrets)). `sf archive --include-secrets` copies only files, so it does not include them.
+
 ## Back up, archive or export?
 
 | | `sf backup` | `sf archive` | `sf export` |

@@ -1,6 +1,6 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
-import { STORE_NAME_PATTERN, type SecretChange } from "../secrets/fileSecretSource.js";
-import { SecretSourceError, type SecretNamespace, type SecretSource } from "../secrets/secretSource.js";
+import { STORE_NAME_PATTERN } from "../secrets/secretRules.js";
+import { SecretSourceError, type SecretChange, type SecretNamespace, type SecretSource } from "../secrets/secretSource.js";
 import { ChannelError, type ChannelErrorCode } from "./errors.js";
 
 export { STORE_NAME_PATTERN };

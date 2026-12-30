@@ -156,6 +156,11 @@
   "src/runtime/stageMcpHost.ts": {
     "upstream": "test-only"
   },
+  "src/secrets/hostSecretSource.ts": {
+    "guarded": "host-constant",
+    "holders": "host-constant",
+    "injected": "host-constant"
+  },
   "src/server/artifactRoutes.ts": {
     "refreshInvokeForTests": "test-only"
   },

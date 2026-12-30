@@ -5,6 +5,7 @@ import {
   registerNamedSecrets,
   REDACTION_SECRETS_FILENAME,
 } from "../logging/namedSecrets.js";
+import { secretSourceInjected } from "../secrets/hostSecretSource.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import type { ResolvedStageGrants } from "./stageEnvironment.js";
 import type { StageSecretDecl } from "./stageSecretDecl.js";
@@ -73,11 +74,14 @@ export async function prepareResumeAttemptHome(
       ...(input.home !== undefined ? { home: input.home } : {}),
     });
     registerNamedSecrets(resolved.knownValues);
-    await writeFile(
-      path.join(attemptDir, REDACTION_SECRETS_FILENAME),
-      `${JSON.stringify(resolved.knownValues)}\n`,
-      { encoding: "utf8", mode: 0o600 },
-    );
+    // A startup handoff to the stage worker, which a Host on an injected secret source never starts.
+    if (!secretSourceInjected()) {
+      await writeFile(
+        path.join(attemptDir, REDACTION_SECRETS_FILENAME),
+        `${JSON.stringify(resolved.knownValues)}\n`,
+        { encoding: "utf8", mode: 0o600 },
+      );
+    }
     for (const warning of resolved.warnings) {
       rootLogger.warn("stage.secrets", warning, input.logContext);
     }

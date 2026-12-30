@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { OAuthClientProvider } from "@modelcontextprotocol/client";
 import { globalStageflowHome } from "../project/globalHome.js";
-import { assertServerName, readMcpSecrets } from "./mcpHostCatalog.js";
+import { assertServerName, MCP_HOST_FAILURE_STATUS, readMcpSecrets } from "./mcpHostCatalog.js";
 import { assertSafeMcpUrl, collectSecretValues, isBlockedMcpHost, McpUrlPolicyError, oauthDefinition, scrubText } from "./mcpRedaction.js";
 import {
   loadMcpCatalog,
@@ -34,7 +34,8 @@ export type McpOAuthErrorCode =
   | "flow_failed"
   | "invalid_input"
   | "blocked_url"
-  | "host_state_corrupt";
+  | "host_state_corrupt"
+  | "secret_store_unavailable";
 
 /** HTTP status for each OAuth error code; the routes use this one table. */
 export const MCP_OAUTH_HTTP_STATUS: Record<McpOAuthErrorCode, number> = {
@@ -44,7 +45,7 @@ export const MCP_OAUTH_HTTP_STATUS: Record<McpOAuthErrorCode, number> = {
   invalid_input: 400,
   blocked_url: 400,
   store_unavailable: 500,
-  host_state_corrupt: 409,
+  ...MCP_HOST_FAILURE_STATUS,
 };
 
 export class McpOAuthError extends Error {
@@ -508,6 +509,10 @@ async function consoleSecretValues(): Promise<string[]> {
   }
 }
 
+function isHostFailureCode(code: string): code is keyof typeof MCP_HOST_FAILURE_STATUS {
+  return Object.hasOwn(MCP_HOST_FAILURE_STATUS, code);
+}
+
 /** Confirm `name` is a known URL server; no secrets are resolved. */
 async function requireRemoteEntry(projectRoot: string, name: string): Promise<Record<string, unknown>> {
   try {
@@ -520,7 +525,7 @@ async function requireRemoteEntry(projectRoot: string, name: string): Promise<Re
     catalog = await loadMcpCatalog(projectRoot, { scope: { kind: "validate" } });
   } catch (err) {
     if (err instanceof StageMcpError) {
-      if (err.code === "host_state_corrupt") throw new McpOAuthError(err.message, "host_state_corrupt");
+      if (isHostFailureCode(err.code)) throw new McpOAuthError(err.message, err.code);
       throw new McpOAuthError(`Server "${name}" not found`, "not_found");
     }
     throw err;
@@ -551,8 +556,8 @@ async function remoteServer(projectRoot: string, name: string): Promise<RemoteSe
       scope: { kind: "agent" },
     });
   } catch (err) {
-    if (err instanceof StageMcpError && err.code === "host_state_corrupt") {
-      throw new McpOAuthError(err.message, "host_state_corrupt");
+    if (err instanceof StageMcpError && isHostFailureCode(err.code)) {
+      throw new McpOAuthError(err.message, err.code);
     }
     if (err instanceof StageMcpError && err.code === "invalid_config") {
       throw new McpOAuthError(err.message, "blocked_url");

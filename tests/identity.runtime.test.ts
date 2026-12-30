@@ -6,7 +6,9 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ConsumerIdentityRuntime } from "../src/identity/runtime.js";
+import { ConsumerIdentityRuntime, MemoryIdentitySettingsStore } from "../src/identity/runtime.js";
+import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
+import type { SecretChange } from "../src/secrets/secretSource.js";
 import { handleIdentitySetupRoutes } from "../src/server/identitySetupRoutes.js";
 import { startOrderApiFixture, type OrderApiFixture } from "./helpers/orderApiFixture.js";
 
@@ -265,6 +267,157 @@ describe("managed consumer identity runtime", () => {
     expect((await other.status()).enabled).toBe(false);
     expect(other.current()).toBeUndefined();
   });
+});
+
+/** A networked source: every call takes a while, and a test may act during, or fail, a write. */
+class SlowSecretSource extends MemorySecretSource {
+  onWrite: (() => Promise<void> | void) | undefined;
+  /** Runs once, inside the next read of the order credential, before its value is read. */
+  onCredentialRead: (() => Promise<unknown>) | undefined;
+  private wait() { return new Promise((resolve) => setTimeout(resolve, 3)); }
+  override async get(...args: Parameters<MemorySecretSource["get"]>) {
+    await this.wait();
+    const hook = this.onCredentialRead;
+    if (hook && args[2] === "identity-orders-credential") {
+      this.onCredentialRead = undefined;
+      await hook();
+    }
+    return super.get(...args);
+  }
+  override async has(...args: Parameters<MemorySecretSource["has"]>) { await this.wait(); return super.has(...args); }
+  override async setMany(owner: Parameters<MemorySecretSource["setMany"]>[0], ns: "identity", changes: SecretChange[]) {
+    await this.wait();
+    await super.setMany(owner, ns, changes);
+    await this.onWrite?.();
+  }
+}
+
+describe("order API setup on a slow secret source", () => {
+  const OLD = "http://127.0.0.1:9";
+  const NEW = "http://127.0.0.1:10";
+
+  async function started(extra: Partial<ConstructorParameters<typeof ConsumerIdentityRuntime>[0]> = {}) {
+    const secrets = new SlowSecretSource();
+    const sent: string[] = [];
+    const dir = await home();
+    const open = () => runtimeFor(dir, {
+      allowLoopback: true, secretSource: secrets, ...extra,
+      fetch: (async (input, init) => {
+        sent.push(`${new URL(String(input)).origin} ${new Headers(init?.headers).get("authorization")}`);
+        return new Response(JSON.stringify({ id: "order-a", workspaceId: "w", ownerAccountId: "a", assignedAccountIds: [], version: "v1" }), { headers: { "Content-Type": "application/json" } });
+      }) as typeof fetch,
+    });
+    /** What a restarted Host would run: the saved settings and the same secrets. */
+    const restarted = async () => {
+      const again = open();
+      again.init(await extra.settingsStore?.get(LOCAL_OWNER));
+      return again;
+    };
+    const runtime = open();
+    runtime.init();
+    await runtime.enable();
+    await runtime.setOrders({ endpoint: OLD, audience: "orders-api", credential: "old-key" });
+    return { runtime, secrets, sent, restarted };
+  }
+
+  it("runs a setup, a clear and a rotation one after another", async () => {
+    const { runtime } = await started();
+    const setup = { endpoint: NEW, audience: "orders-api", credential: "new-key" };
+    const [cleared, , rotated] = await Promise.all([runtime.clearOrders(), runtime.setOrders(setup), runtime.rotateSigningKey()]);
+    expect(cleared.orders).toMatchObject({ configured: false, hasCredential: false, signingKey: null });
+    expect(rotated.orders).toMatchObject({ configured: true, endpoint: NEW, hasCredential: true });
+    const [, last] = await Promise.all([runtime.setOrders(setup), runtime.clearOrders()]);
+    expect(last.orders).toEqual({ configured: false, endpoint: null, audience: null, hasCredential: false, signingKey: null });
+  });
+
+  it("never sends a new credential to the old address", async () => {
+    const { runtime, secrets, sent } = await started();
+    await runtime.testOrders("order-a");
+    let changing = true;
+    const calls: Array<Promise<unknown>> = [];
+    const caller = (async () => {
+      while (changing) {
+        calls.push(runtime.testOrders("order-a"));
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+    })();
+    secrets.onWrite = () => new Promise((resolve) => setTimeout(resolve, 20));
+    await runtime.setOrders({ endpoint: NEW, audience: "orders-api", credential: "new-key" });
+    changing = false;
+    await caller;
+    await Promise.all(calls);
+    await expect(runtime.testOrders("order-a")).resolves.toMatchObject({ ok: true });
+    expect(new Set(sent)).toEqual(new Set([`${OLD} Bearer old-key`, `${NEW} Bearer new-key`]));
+  });
+
+  it("stops a call that read the new credential for the old address", async () => {
+    const { runtime, secrets, sent } = await started();
+    secrets.onCredentialRead = () => runtime.setOrders({ endpoint: NEW, audience: "orders-api", credential: "new-key" });
+    await expect(runtime.testOrders("order-a")).resolves.toEqual({ ok: false, reason: "failed" });
+    expect((await runtime.status()).orders.endpoint).toBe(NEW);
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ["the secrets cannot be stored", (secrets: SlowSecretSource) => { secrets.onWrite = () => { secrets.onWrite = undefined; throw new Error("timed out"); }; }, {}],
+    ["the settings cannot be saved", () => { settings.fail = true; }, { settingsStore: undefined as never }],
+  ])("keeps the old address with its own credential when %s", async (_label, breakIt, extra) => {
+    settings.fail = false;
+    const { runtime, secrets, sent } = await started("settingsStore" in extra ? { settingsStore: settings } : {});
+    breakIt(secrets);
+    await expect(runtime.setOrders({ endpoint: NEW, audience: "orders-api", credential: "new-key" })).rejects.toThrow();
+    settings.fail = false;
+    expect((await runtime.status()).orders.endpoint).toBe(OLD);
+    await expect(runtime.testOrders("order-a")).resolves.toMatchObject({ ok: true });
+    expect(new Set(sent)).toEqual(new Set([`${OLD} Bearer old-key`]));
+  });
+
+  it("makes no order call when a failed setup cannot be undone", async () => {
+    const { runtime, secrets, sent, restarted } = await started();
+    secrets.onWrite = async () => {
+      // The undo lands nothing: the source keeps the new credential.
+      await MemorySecretSource.prototype.setMany.call(secrets, LOCAL_OWNER, "identity", [{ name: "identity-orders-credential", value: "new-key" }]);
+      throw new Error("gone");
+    };
+    await expect(runtime.setOrders({ endpoint: NEW, audience: "orders-api", credential: "new-key" })).rejects.toThrow();
+    await runtime.testOrders("order-a");
+    await runtime.disable();
+    expect((await runtime.enable()).orders).toMatchObject({ configured: false, endpoint: null });
+    await runtime.testOrders("order-a");
+    await (await restarted()).testOrders("order-a");
+    expect(sent).toEqual([]);
+  });
+
+  it("comes back with no order API when the Host stops between the credential and the address", async () => {
+    const { runtime, secrets, sent, restarted } = await started();
+    let after: ConsumerIdentityRuntime | undefined;
+    secrets.onWrite = async () => { after = await restarted(); };
+    await runtime.setOrders({ endpoint: NEW, audience: "orders-api", credential: "new-key" });
+    await expect(after!.testOrders("order-a")).resolves.toEqual({ ok: false, reason: "not_configured" });
+    expect(sent).toEqual([]);
+  });
+
+  it("puts the saved address back when a save lands but reports failure", async () => {
+    const { runtime, sent, restarted } = await started({ settingsStore: settings });
+    settings.failAfter = true;
+    await expect(runtime.setOrders({ endpoint: NEW, audience: "orders-api", credential: "new-key" })).rejects.toThrow();
+    settings.failAfter = false;
+    await expect(runtime.testOrders("order-a")).resolves.toMatchObject({ ok: true });
+    await expect((await restarted()).testOrders("order-a")).resolves.toMatchObject({ ok: true });
+    expect(new Set(sent)).toEqual(new Set([`${OLD} Bearer old-key`]));
+  });
+
+  it("says the test failed, not that nothing is set up, while the credential alone is being replaced", async () => {
+    const { runtime, secrets } = await started();
+    let during: unknown;
+    secrets.onWrite = async () => { during = await runtime.testOrders("order-a"); };
+    await runtime.setOrders({ endpoint: OLD, audience: "orders-api", credential: "new-key" });
+    expect(during).toEqual({ ok: false, reason: "failed" });
+  });
+
+  const settings = Object.assign(new MemoryIdentitySettingsStore(), { fail: false, failAfter: false });
+  const put = settings.put.bind(settings);
+  settings.put = async (owner, value) => { if (settings.fail) throw new Error("disk gone"); await put(owner, value); if (settings.failAfter && value.orders?.endpoint === NEW) throw new Error("timed out"); };
 });
 
 type Reply = { status: number; body: Record<string, any> };

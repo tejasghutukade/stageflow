@@ -6,9 +6,10 @@ import { ChannelError } from "./errors.js";
 import { channelProviders } from "./providers.js";
 import { resolveSecrets } from "./secrets.js";
 import { ChannelSecretStore, type SecretReader } from "./secretStore.js";
-import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
+import { globalStageflowHome } from "../project/globalHome.js";
 import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
-import { createFileSecretSource, ownerSecretsDirName } from "../secrets/fileSecretSource.js";
+import { ownerSecretsDirName } from "../secrets/fileSecretSource.js";
+import { hostSecretSource } from "../secrets/hostSecretSource.js";
 import type { SecretSource } from "../secrets/secretSource.js";
 import type {
   AnyChannelProvider, ConnectionEntry, ConnectionSummary, CredentialEntry,
@@ -51,15 +52,8 @@ export function connectionsFilePath(cwd: string, env: NodeJS.ProcessEnv = proces
   return hostConnectionsFile(env) ?? project;
 }
 
-export function defaultSecretSource(): SecretSource {
-  return createFileSecretSource({
-    credentialRoot: globalCredentialRoot(),
-    home: globalStageflowHome(),
-  });
-}
-
 export function defaultSecretStore(owner: OwnerScope): ChannelSecretStore {
-  return new ChannelSecretStore(defaultSecretSource(), owner);
+  return new ChannelSecretStore(hostSecretSource(), owner);
 }
 
 export type ChannelRegistryOptions = {
@@ -78,7 +72,7 @@ export type ChannelRegistryOptions = {
   /** Already parsed content, used to validate an edit before it is written. */
   parsed?: ConnectionsFile;
   secretStore?: SecretReader;
-  /** Where `store:` references are read when no `secretStore` is given. Defaults to the credential files. */
+  /** Where `store:` references are read when no `secretStore` is given. Defaults to the Host's source (`hostSecretSource`). */
   secretSource?: SecretSource;
 };
 
@@ -100,7 +94,7 @@ export class ChannelRegistry {
     const hostEnv = options.env ?? process.env;
     this.env = readsHostConnections(this.owner) ? hostEnv : {};
     for (const provider of options.providers ?? channelProviders()) this.providers.set(provider.id, provider);
-    this.secretStore = options.secretStore ?? new ChannelSecretStore(options.secretSource ?? defaultSecretSource(), this.owner);
+    this.secretStore = options.secretStore ?? new ChannelSecretStore(options.secretSource ?? hostSecretSource(), this.owner);
     const file = options.parsed ?? loadConnectionsFile(options.file ?? connectionsFilePath(options.cwd, hostEnv, this.owner));
     for (const credential of file.credentials) this.addCredential(credential);
     for (const entry of file.connections) this.addConnection(entry);

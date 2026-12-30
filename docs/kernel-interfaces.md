@@ -23,7 +23,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `TimerStore` | `MemoryTimerStore` | `TimerRecord`, `ClaimedTimer`, `TIMER_KINDS` |
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |
 | `RunQueue` | `LocalRunQueue` | `QueueEntry`, `ClaimedEntry`, `ReleaseOutcome` |
-| `SecretSource` | none | `SecretNamespace`, `SecretSourceError` |
+| `SecretSource` | `MemorySecretSource` | `SecretNamespace`, `SecretChange`, `SecretSourceError` |
 | `EmailTriggerStorePort` | `MemoryEmailTriggerStore` | `EmailTriggerRule`, `EmailDispatch`, `StoredEmailDispatch`, `EmailEvaluation`, `EmailReceivedEvent` |
 | `ModelAccess` | none | `OpenModelRuntimeInput` (with optional `attribution`), `ModelAttribution`, `ModelPurpose`, `ModelAccessError` |
 | `ToolExecutor` | `createRefusingToolExecutor` (refuses every call) | `ToolWorkspace`, `ToolExecInput`, `ToolProcess`, `toolExecTimeoutError` |

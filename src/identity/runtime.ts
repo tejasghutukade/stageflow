@@ -3,10 +3,13 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import path from "node:path";
 import { SignJWT, exportJWK, generateKeyPair, importJWK, jwtVerify, type JWK } from "jose";
 import { z } from "zod";
+import { Effect, Semaphore } from "effect";
 import { ChannelSecretStore } from "../channels/secretStore.js";
+import { toUntypedFailure } from "../effect/errorTag.js";
+import { runEffect } from "../effect/runEffect.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { createFileSecretSource } from "../secrets/fileSecretSource.js";
-import type { SecretSource } from "../secrets/secretSource.js";
+import type { SecretChange, SecretSource } from "../secrets/secretSource.js";
 import { ConsumerAuthorization } from "./authorization.js";
 import { createCerbosAuthorizationEngine } from "./cerbos.js";
 import { createCustomerApiAdapter, type CustomerDataAdapter } from "./customerApi.js";
@@ -14,7 +17,7 @@ import { DEFAULT_RESOURCE_TYPES, parseResourceTypes, type ResourceTypeDefinition
 import { createScopeAuthorizationEngine, previewAuthority } from "./scope.js";
 import { SqliteIdentityStore } from "../runstore/sqlite/identityStore.js";
 import type { IdentityAccess, IdentityStorePort } from "./storePort.js";
-import { identityAwait } from "./identityEffect.js";
+import { identityAwait, type IdentityFailure } from "./identityEffect.js";
 import { ConsumerAccessError, type AuthorizationEngine, type OwnedResource } from "./types.js";
 
 export const POLICY_REVISION = "consumer_v1";
@@ -125,6 +128,12 @@ function atomicWrite(file: string, text: string): void {
   chmodSync(file, 0o600);
 }
 
+async function newSigningKey(): Promise<string> {
+  const { privateKey } = await generateKeyPair("ES256", { extractable: true });
+  const jwk = await exportJWK(privateKey);
+  return JSON.stringify({ ...jwk, kid: `ctx-${randomUUID().slice(0, 8)}`, alg: "ES256" });
+}
+
 function setupRequired(): never {
   throw new ConsumerAccessError("identity.setup_required");
 }
@@ -153,6 +162,7 @@ export class ConsumerIdentityRuntime {
   private readonly settingsStore: IdentitySettingsStore | undefined;
   private writes: Promise<void> = Promise.resolve();
   private writeError: unknown;
+  private readonly changes = Semaphore.makeUnsafe(1);
 
   constructor(options: ConsumerIdentityRuntimeOptions) {
     this.owner = options.owner;
@@ -221,28 +231,43 @@ export class ConsumerIdentityRuntime {
     };
   }
 
-  async enable(): Promise<IdentitySetupStatus> {
-    if (!this.settings.enabled) {
+  /** One setup change at a time, so a clear, a rotation or a second setup never runs between another's steps. */
+  private change(work: () => Promise<void>): Promise<IdentitySetupStatus> {
+    return runEffect(
+      this.changes.withPermits(1)(
+        Effect.tryPromise({
+          try: async () => {
+            await work();
+            return this.status();
+          },
+          catch: (cause): IdentityFailure => toUntypedFailure(cause),
+        }),
+      ),
+    );
+  }
+
+  enable(): Promise<IdentitySetupStatus> {
+    return this.change(async () => {
+      if (this.settings.enabled) return;
       this.open();
       this.save({ ...this.settings, enabled: true });
-    }
-    return this.status();
+    });
   }
 
-  async disable(): Promise<IdentitySetupStatus> {
-    if (this.settings.enabled) {
+  disable(): Promise<IdentitySetupStatus> {
+    return this.change(async () => {
+      if (!this.settings.enabled) return;
       this.save({ ...this.settings, enabled: false });
       this.close();
-    }
-    return this.status();
+    });
   }
 
-  async setEngine(choice: IdentityEngineChoice): Promise<IdentitySetupStatus> {
-    this.requireEnabled();
-    const engine = this.buildEngine(choice);
-    this.engine = engine;
-    this.save({ ...this.settings, engine: choice });
-    return this.status();
+  setEngine(choice: IdentityEngineChoice): Promise<IdentitySetupStatus> {
+    return this.change(async () => {
+      this.requireEnabled();
+      this.engine = this.buildEngine(choice);
+      this.save({ ...this.settings, engine: choice });
+    });
   }
 
   testEngine(): Promise<EngineTestResult> {
@@ -268,10 +293,10 @@ export class ConsumerIdentityRuntime {
   }
 
   setOrders(input: OrdersSetupInput): Promise<IdentitySetupStatus> {
-    return identityAwait(() => this.setOrdersWork(input));
+    return this.change(() => this.setOrdersWork(input));
   }
 
-  private async setOrdersWork(input: OrdersSetupInput): Promise<IdentitySetupStatus> {
+  private async setOrdersWork(input: OrdersSetupInput): Promise<void> {
     this.requireEnabled();
     const endpoint = input.endpoint.trim();
     const audience = input.audience.trim();
@@ -290,31 +315,68 @@ export class ConsumerIdentityRuntime {
     } else if (!(await this.secrets.has(CREDENTIAL_SECRET))) {
       setupRequired();
     }
-    if (credential !== undefined) await this.secrets.set(CREDENTIAL_SECRET, credential);
-    if (!(await this.secrets.has(SIGNING_SECRET))) await this.generateSigningKey();
-    this.save({ ...this.settings, orders: { endpoint, audience } });
-    this.orders = this.buildOrders();
-    return this.status();
+    const changes: SecretChange[] = [];
+    if (credential !== undefined) changes.push({ name: CREDENTIAL_SECRET, value: credential });
+    if (!(await this.secrets.has(SIGNING_SECRET))) changes.push({ name: SIGNING_SECRET, value: await newSigningKey() });
+    await this.changeOrders(changes, { ...this.settings, orders: { endpoint, audience } });
   }
 
-  async clearOrders(): Promise<IdentitySetupStatus> {
-    this.requireEnabled();
-    await this.secrets.delete(CREDENTIAL_SECRET);
-    await this.secrets.delete(SIGNING_SECRET);
-    const { orders: _removed, ...rest } = this.settings;
-    this.save(rest);
+  clearOrders(): Promise<IdentitySetupStatus> {
+    return this.change(async () => {
+      this.requireEnabled();
+      const { orders: _removed, ...rest } = this.settings;
+      await this.changeOrders([{ name: CREDENTIAL_SECRET, value: null }, { name: SIGNING_SECRET, value: null }], rest);
+    });
+  }
+
+  /**
+   * Changes the order API secrets and settings together, so a credential is never paired with another's address:
+   * not by a call in flight (`buildOrders`), and not by a restart part way. When the address changes, the settings
+   * are saved without one before the secrets change, and get the new one after. On failure both are put back; if the
+   * secrets cannot be, the order API stays unconfigured.
+   */
+  private async changeOrders(changes: SecretChange[], next: Settings): Promise<void> {
+    const before = await Promise.all(changes.map(async ({ name }) => ({ name, value: (await this.secrets.get(name)) ?? null })));
+    const settings = this.settings;
+    const { orders, ...withdrawn } = settings;
+    const moves = orders !== undefined && (orders.endpoint !== next.orders?.endpoint || orders.audience !== next.orders.audience);
     this.orders = undefined;
-    return this.status();
+    try {
+      if (moves) await this.persist(withdrawn);
+      await this.secrets.setMany(changes);
+      await this.persist(next);
+    } catch (error) {
+      // A save that reported failure may have landed, so the new address goes before the old secrets come back.
+      if (moves) await this.persist(withdrawn).catch(() => undefined);
+      const undone: Settings = (await this.putBack(before)) || !moves ? settings : withdrawn;
+      await this.persist(undone).catch(() => undefined);
+      this.settings = undone;
+      this.orders = undone.orders ? this.buildOrders() : undefined;
+      throw error;
+    }
+    this.orders = next.orders ? this.buildOrders() : undefined;
+  }
+
+  private async persist(next: Settings): Promise<void> {
+    this.save(next);
+    await this.flush();
+  }
+
+  private async putBack(before: SecretChange[]): Promise<boolean> {
+    try {
+      const now = await Promise.all(before.map(({ name }) => this.secrets.get(name)));
+      if (before.some(({ value }, index) => (now[index] ?? null) !== value)) await this.secrets.setMany(before);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   rotateSigningKey(): Promise<IdentitySetupStatus> {
-    return identityAwait(() => this.rotateSigningKeyWork());
-  }
-
-  private async rotateSigningKeyWork(): Promise<IdentitySetupStatus> {
-    this.requireEnabled();
-    await this.generateSigningKey();
-    return this.status();
+    return this.change(async () => {
+      this.requireEnabled();
+      await this.secrets.set(SIGNING_SECRET, await newSigningKey());
+    });
   }
 
   testOrders(orderId: string): Promise<OrdersTestResult> {
@@ -324,7 +386,8 @@ export class ConsumerIdentityRuntime {
   private async testOrdersWork(orderId: string): Promise<OrdersTestResult> {
     this.requireEnabled();
     const orders = this.settings.orders;
-    if (!orders || !this.orders) return { ok: false, reason: "not_configured" };
+    if (!orders) return { ok: false, reason: "not_configured" };
+    if (!this.orders) return { ok: false, reason: "failed" };
     if (!(await this.secrets.has(CREDENTIAL_SECRET))) return { ok: false, reason: "no_credential" };
     const signing = await this.publicSigningKey();
     if (!signing) return { ok: false, reason: "no_signing_key" };
@@ -424,15 +487,21 @@ export class ConsumerIdentityRuntime {
     const orders = this.settings.orders;
     if (!orders) setupRequired();
     this.resourceTypes = this.effectiveResourceTypes();
-    return createCustomerApiAdapter({
+    const adapter = createCustomerApiAdapter({
       endpoint: orders.endpoint,
       audience: orders.audience,
-      credential: async () => (await this.secrets.get(CREDENTIAL_SECRET)) ?? "",
+      credential: async () => {
+        const credential = await this.secrets.get(CREDENTIAL_SECRET);
+        // A setup that began since may have stored a credential meant for another address.
+        if (this.orders !== adapter) throw new Error("order_unavailable");
+        return credential ?? "";
+      },
       signContext: (claims) => this.signContext(claims),
       allowLoopback: this.allowLoopback,
       resourceTypes: this.resourceTypes,
       ...(this.fetcher ? { fetch: this.fetcher } : {}),
     });
+    return adapter;
   }
 
   private save(next: Settings): void {
@@ -472,12 +541,6 @@ export class ConsumerIdentityRuntime {
     if (!key || !key.kid) return null;
     const { kty, crv, x, y, kid } = key;
     return { keyId: kid, publicJwk: { kty, crv, x, y, kid, alg: "ES256", use: "sig" } };
-  }
-
-  private async generateSigningKey(): Promise<void> {
-    const { privateKey } = await generateKeyPair("ES256", { extractable: true });
-    const jwk = await exportJWK(privateKey);
-    await this.secrets.set(SIGNING_SECRET, JSON.stringify({ ...jwk, kid: `ctx-${randomUUID().slice(0, 8)}`, alg: "ES256" }));
   }
 
   private async signContext(claims: Record<string, unknown>): Promise<string> {

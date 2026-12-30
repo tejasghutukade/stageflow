@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { STAGEFLOW_MCP_SERVER_NAME } from "../agent/claudeTools.js";
 import {
-  isMcpHostStateError,
+  isMcpHostFailure,
   mcpEnvAllowNames,
   readHostMcpServers,
   readMcpSecrets,
@@ -27,6 +27,7 @@ export type StageMcpErrorCode =
   | "untrusted_config_origin"
   | "connect_failed"
   | "host_state_corrupt"
+  | "secret_store_unavailable"
   | "capability_disabled"
   | "mcp_setup_changed";
 
@@ -153,7 +154,7 @@ function hostServersOrThrow(): Record<string, Record<string, unknown>> {
   try {
     return readHostMcpServers();
   } catch (err) {
-    if (isMcpHostStateError(err)) throw new StageMcpError(err.message, "host_state_corrupt");
+    if (isMcpHostFailure(err)) throw new StageMcpError(err.message, err.code);
     throw err;
   }
 }
@@ -162,7 +163,7 @@ async function hostSecretsOrThrow(): Promise<Record<string, string>> {
   try {
     return await readMcpSecrets();
   } catch (err) {
-    if (isMcpHostStateError(err)) throw new StageMcpError(err.message, "host_state_corrupt");
+    if (isMcpHostFailure(err)) throw new StageMcpError(err.message, err.code);
     throw err;
   }
 }

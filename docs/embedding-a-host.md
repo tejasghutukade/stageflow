@@ -39,9 +39,10 @@ await host.close();
 | `stores.agents` | `AgentStorePort`: project agents. Definitions, revisions, sessions, messages, turns, approvals, deliveries, spans and eval scores behind every `/api/agents` route, agent chat and public web chat, agent schedules and inbound agent messages (`/api/agent-inbound/<id>`). See [Project agents](#project-agents) | SQLite when `stores.run` is SQLite; otherwise the Host has no agents, and those routes answer `503 agent.store_unavailable` |
 | `stores.authorSessions` | `AuthorSessionStorePort`: Agent Author sessions and their unsaved drafts, per owner (`/api/agent-author`). Must pass `defineAuthorSessionStoreConformance`; `MemoryAuthorSessionStore` keeps them in memory | Files under `$STAGEFLOW_HOME/agents/author-sessions`, another owner's under `$STAGEFLOW_HOME/owners/<digest>/agents/author-sessions` |
 | `stores.memories` | `MemoryStorePort`: memories (each one's cover, cards and the copy kept before the last write), per owner. The console, `/mcp`, catalog and draft validation, a run's stages (in the Host or in a stage worker) and agent sessions all use it. Must pass `defineMemoryStoreConformance`; `InMemoryMemoryStore` keeps them in memory, `createFileMemoryStore(home)` is the default | Folders under `$STAGEFLOW_HOME/memories`, another owner's under `$STAGEFLOW_HOME/memories/.owners/<owner id>` |
-| `stores.identity` | `{ store: IdentityStorePort, settings: IdentitySettingsStore }`: managed consumer identity's database (people, sessions, bindings; checked by `defineIdentityStoreConformance`, `MemoryIdentityStore`) and each owner's settings (on or off, engine, order API address; checked by `defineIdentitySettingsStoreConformance`, `MemoryIdentitySettingsStore`), for every owner. The Host reads every owner's settings at start, and a setup change answers once it is saved. The order API credential and signing key stay in the Host's secret files | Per owner, a SQLite database and `settings.json` under `$STAGEFLOW_HOME` |
+| `stores.identity` | `{ store: IdentityStorePort, settings: IdentitySettingsStore }`: managed consumer identity's database (people, sessions, bindings; checked by `defineIdentityStoreConformance`, `MemoryIdentityStore`) and each owner's settings (on or off, engine, order API address; checked by `defineIdentitySettingsStoreConformance`, `MemoryIdentitySettingsStore`), for every owner. The Host reads every owner's settings at start, and a setup change answers once it is saved. The order API credential and signing key go to `secrets` | Per owner, a SQLite database and `settings.json` under `$STAGEFLOW_HOME` |
 | `stores.catalog` | `CatalogDefinitionStore`: live pipeline, task, trigger, eval and dataset files, per owner. Used when `pipelineDefinitions`, `taskDefinitions`, `triggerDefinitions` or `evalDefinitions` is `"store"`. Must keep a dataset of up to 50 MB. Must pass `defineCatalogDefinitionStoreConformance`; `MemoryCatalogDefinitionStore` keeps them in memory | SQLite on the run store, or memory with an injected run store that has none |
 | `blobs` | `BlobStore` that holds artifact content (namespace `artifacts`) and A2A artifact content (namespace `a2a-artifacts`). It must accept both namespaces (since 0.73.40) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
+| `secrets` | `SecretSource`: every secret the Host is given, for every owner. See [Secrets](#secrets) (since 0.73.70) | Files under `$STAGEFLOW_CREDENTIAL_HOME` and `$STAGEFLOW_HOME/secrets` |
 | `modelAccess` | `ModelAccess`, how the Host and its stages open model runtimes. See [Model access](#model-access) | The local implementation, with credentials under `$STAGEFLOW_CREDENTIAL_HOME` |
 | `agent` | `StagePort` that runs the stage attempts whose loop runs in the Host | The Pi stage port, on `modelAccess`. Claude stages and `cursor/...` models never use it: they run in the stage worker |
 | `listen` | `{ host, port }` | `127.0.0.1` and port 3847. Port `0` picks a free port |
@@ -78,9 +79,36 @@ import { createHost, createPiStagePort } from "stageflow/host";
 const host = await createHost({ modelAccess, agent: createPiStagePort({ modelAccess }) });
 ```
 
+## Secrets
+
+By default the Host keeps the secrets it is given in files, so a Host whose disk is replaced loses them. Pass `secrets` to keep them in your own store:
+
+```ts
+const host = await createHost({ stores, secrets: myVaultSource });
+```
+
+The Host then reads and writes no secret file, for any owner. The source holds, by owner and namespace:
+
+| Namespace | What it holds |
+|-----------|---------------|
+| `channels` | Channel connection secrets, trigger secrets, and the SHA-256 digests of A2A caller tokens |
+| `identity` | Consumer identity's order API credential and signing key |
+| `mcp` | Console MCP secrets. Names are environment variable names; a value may have several lines and be up to 16 KB |
+| `cursor` | The Cursor key (`api-key`). The Host only reads it |
+
+- The Host reads a secret each time it needs one and never caches it, so a value you rotate or delete takes effect on the next read. Every use is a call to your source.
+- `setMany` must be atomic: channel connections and the order API setup change several secrets at once and undo them together.
+- An error that is not a `SecretSourceError` reaches the Host as `SECRET_STORAGE_FAILED`. Its message is dropped, because it could hold a value or an address.
+- Unlike the files, your source may serve the `mcp` and `cursor` namespaces for every owner. Refuse an owner with `SECRET_OWNER_UNSUPPORTED`.
+- `env:` references in `connections.yaml` are read from the Host's environment as before, for the local owner only.
+- Secrets already in files are not copied into your source.
+- Do not serve one owner's consumer identity from two Hosts at once. The Hosts do not tell each other about an order API change, so one could send the new credential to the old address.
+
+Test your source with `defineSecretSourceConformance`. `MemorySecretSource` (`stageflow/kernel`) keeps secrets in memory, for tests. Provider credentials (`agent/auth.json`, `models.json`) are not secrets of this kind: pass `modelAccess`. MCP sign-in tokens stay in `agent/mcp-oauth-encrypted`.
+
 ## The stage worker
 
-Claude stages (`agent: claude`), Cursor models (`cursor/...`) and every stage under the deprecated `STAGEFLOW_STAGE_EXECUTION=process` run in the stage worker, a child process that opens the SQLite store under `$STAGEFLOW_HOME` and the local credentials itself. It would not see your stores or your model access. So when you inject any store, `blobs` or `modelAccess` (since 0.73.41):
+Claude stages (`agent: claude`), Cursor models (`cursor/...`) and every stage under the deprecated `STAGEFLOW_STAGE_EXECUTION=process` run in the stage worker, a child process that opens the SQLite store under `$STAGEFLOW_HOME` and the local credentials itself. It would not see your stores or your model access. So when you inject any store, `blobs`, `secrets` or `modelAccess` (since 0.73.41; `secrets` since 0.73.70):
 
 - `createHost` throws `CreateHostError` if `STAGEFLOW_STAGE_EXECUTION=process` is set, in `process.env` or in `env`.
 - The Host reports `agent_backend:claude` and `model_provider:cursor` as unavailable (`reason: "not_configured"`), so a pipeline with a Claude or Cursor stage fails validation with `stage.capability_unavailable`, and a stage that reaches launch anyway fails with the same code. A pipeline that sets `agent: pi` under a manifest `agent: claude` runs its stages on the Pi port, on your model access.
@@ -267,7 +295,7 @@ Every owner shares the pipeline catalog the Host serves, settings and retention 
 
 Memories are kept per owner: the local owner's under `$STAGEFLOW_HOME/memories/<id>`, any other owner's under `$STAGEFLOW_HOME/memories/.owners/<owner id>/<id>`. An owner lists, reads, writes and attaches (from a pipeline or an agent) only its own; two owners may each have a memory with the same id. On an embedded Host whose Host owner is not the local owner, memories made before they were kept per owner stay with the local owner. Saved browser logins (`/api/browser/profiles`) are the request owner's, the same scope that owner's stages use. A Host that must not offer browser sessions sets `STAGEFLOW_DISABLED_CAPABILITIES=browser_sessions` ([Host capabilities](host-capabilities.md)).
 
-Credentials are not shared. Model access, channel connections, trigger secrets, console MCP servers and the Cursor key are read as the owner of the run or request. The local model access serves the local owner only (`MODEL_ACCESS_OWNER_UNSUPPORTED`): for another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. The local secret store keeps the local owner's channel and identity secrets in `$STAGEFLOW_CREDENTIAL_HOME`, and every other owner's in `$STAGEFLOW_CREDENTIAL_HOME/owners/<digest of the owner id>/`; it refuses console MCP secrets and the Cursor key for any other owner (`SECRET_OWNER_UNSUPPORTED`). Console MCP servers are not available to other owners yet. Channels are kept per owner ([Channels of several owners](#channels-of-several-owners)).
+Credentials are not shared. Model access, channel connections, trigger secrets, console MCP servers and the Cursor key are read as the owner of the run or request. The local model access serves the local owner only (`MODEL_ACCESS_OWNER_UNSUPPORTED`): for another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. Without `secrets`, the local secret store keeps the local owner's channel and identity secrets in `$STAGEFLOW_CREDENTIAL_HOME`, and every other owner's in `$STAGEFLOW_CREDENTIAL_HOME/owners/<digest of the owner id>/`; it refuses console MCP secrets and the Cursor key for any other owner (`SECRET_OWNER_UNSUPPORTED`). Every owner shares the console MCP servers and fills them with its own secrets, so only the Host owner may save, import or remove one (`403 host_owner_only`); any other owner uses its project's `.mcp.json`. Channels are kept per owner ([Channels of several owners](#channels-of-several-owners)).
 
 ### Channels of several owners
 
@@ -307,7 +335,9 @@ When every store is injected, the Host opens no SQLite database and writes nothi
 - Browser sessions and profile locks, which are shared by every Host on the machine. A Host with an injected `stores.run` does not reclaim profile locks or close leftover browser sessions at start: it cannot see another Host's runs, so it would take a local Host's live session for an orphan. Only a Host on the local run store does that cleanup.
 - Email trigger rules, which are kept in memory when `stores.run` is not SQLite, so they do not survive a restart.
 - Agents' Pi session files under `$STAGEFLOW_HOME/agents/pi-sessions`, only on a Host without `stores.agents`: they are a transcript, and a session is always rebuilt from the agent store's messages, so a Host with an injected agent store writes none. With `modelAccess`, agents need no `auth.json`; without it, an agent whose model provider Stageflow does not know needs a usable `auth.json` under `$STAGEFLOW_CREDENTIAL_HOME`.
-- Consumer identity keeps its settings and database under `$STAGEFLOW_HOME/identity`, and another owner's under `$STAGEFLOW_HOME/owners/<digest>/identity`, unless you pass `stores.identity`. Its order API credential and signing key are in the Host's secret files either way.
+- Consumer identity keeps its settings and database under `$STAGEFLOW_HOME/identity`, and another owner's under `$STAGEFLOW_HOME/owners/<digest>/identity`, unless you pass `stores.identity`. Its order API credential and signing key are in the Host's secret files unless you pass `secrets`.
+- Secrets: `channel-secrets.json`, `identity-secrets.json` and `agent/cursor-api-key` under `$STAGEFLOW_CREDENTIAL_HOME` (another owner's under its `owners/<digest>/`) and `$STAGEFLOW_HOME/secrets/mcp-secrets.json`, unless you pass `secrets` ([Secrets](#secrets)). MCP sign-in tokens and their key stay on disk either way.
+- Console MCP servers, in `$STAGEFLOW_HOME/mcp/.mcp.json`. It names secrets and never holds one.
 - Other owners' A2A configuration, under `$STAGEFLOW_HOME/owners/<digest>/a2a.yaml`.
 - Other owners' channel connections, under `$STAGEFLOW_HOME/owners/<digest>/connections.yaml` ([Channels of several owners](#channels-of-several-owners)).
 - Memories, under `$STAGEFLOW_HOME/memories`, per owner ([Several owners](#several-owners)), unless you pass `stores.memories`.
@@ -318,5 +348,6 @@ The artifact search index needs the SQLite connection and is off when `stores.ru
 ## Limits
 
 - Hosts in one process share where artifact content lives. A `createHost` whose `blobs` differs from a running Host's, including one that leaves `blobs` out while another passed one, throws `CreateHostError` until the other Host is closed. Hosts given the same `BlobStore` run side by side.
-- A Host on injected stores, blobs or `modelAccess` turns off Claude and Cursor stages for every Host in the process. See [The stage worker](#the-stage-worker).
+- Hosts in one process share where secrets live, under the same rule: a `createHost` whose `secrets` differs from a running Host's throws `CreateHostError`.
+- A Host on injected stores, blobs, `secrets` or `modelAccess` turns off Claude and Cursor stages for every Host in the process. See [The stage worker](#the-stage-worker).
 - `createHost` installs the same `SIGTERM` and `SIGINT` handling as `sf ui`, and removes it on `close()`.

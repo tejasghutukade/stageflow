@@ -15,12 +15,13 @@ import { KeyedMutex } from "../effect/keyedMutex.js";
 import { runEffect } from "../effect/runEffect.js";
 import { getRequestOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
+import { globalStageflowHome } from "../project/globalHome.js";
 import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
 import {
-  createFileSecretSource,
   mcpSecretsFilePath,
 } from "../secrets/fileSecretSource.js";
+import { hostSecretSource, secretSourceInjected } from "../secrets/hostSecretSource.js";
+import { MAX_MCP_SECRET_BYTES, MCP_SECRET_NAME } from "../secrets/secretRules.js";
 import { SecretSourceError, type SecretSource } from "../secrets/secretSource.js";
 import {
   assertSafeMcpUrl,
@@ -58,9 +59,26 @@ export class McpHostStateError extends Error {
   }
 }
 
-export function isMcpHostStateError(err: unknown): err is McpHostStateError {
-  return err instanceof McpHostStateError;
+/** The Host's injected secret source failed. Nothing is wrong on disk, and a retry may work. */
+export class McpSecretStoreError extends Error {
+  readonly code = "secret_store_unavailable" as const;
+  constructor() {
+    super("The Host's secret source could not be read. Nothing was changed; try again.");
+    this.name = "McpSecretStoreError";
+  }
 }
+
+export type McpHostFailure = McpHostStateError | McpSecretStoreError;
+
+/** Host MCP state could not be read, so it must not be taken for empty. */
+export function isMcpHostFailure(err: unknown): err is McpHostFailure {
+  return err instanceof McpHostStateError || err instanceof McpSecretStoreError;
+}
+
+export const MCP_HOST_FAILURE_STATUS: Record<McpHostFailure["code"], number> = {
+  host_state_corrupt: 409,
+  secret_store_unavailable: 503,
+};
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -74,7 +92,7 @@ type McpSecretsCall = { secrets: SecretSource; owner: OwnerScope };
 
 function mcpSecrets(home: string, source?: SecretSource, owner?: OwnerScope): McpSecretsCall {
   return {
-    secrets: source ?? createFileSecretSource({ credentialRoot: globalCredentialRoot(), home }),
+    secrets: source ?? hostSecretSource(home),
     owner: owner ?? getRequestOwner(),
   };
 }
@@ -92,7 +110,9 @@ function withCatalogLock<T>(home: string, work: (owner: OwnerScope) => Promise<T
   );
 }
 
-function corruptSecrets(home: string): McpHostStateError {
+/** The MCP secrets could not be read: the file is corrupt, or an injected secret source failed. */
+export function unreadableMcpSecrets(home: string): McpHostFailure {
+  if (secretSourceInjected()) return new McpSecretStoreError();
   return new McpHostStateError(
     mcpSecretsFilePath(home),
     "is not a JSON object of secret names to values",
@@ -109,7 +129,7 @@ async function readableMcpSecrets<T>(
   try {
     return await read(mcpSecrets(home, source, owner));
   } catch (err) {
-    if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") throw corruptSecrets(home);
+    if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") throw unreadableMcpSecrets(home);
     throw err;
   }
 }
@@ -202,8 +222,6 @@ export function mcpEnvAllowNames(env: NodeJS.ProcessEnv = process.env): string[]
 }
 
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const MAX_SECRET_BYTES = 16 * 1024;
 const PLACEHOLDER = /\$\{([^}]*)\}/g;
 
 export function assertServerName(name: string): void {
@@ -323,7 +341,7 @@ function placeholderNames(entry: Record<string, unknown>): string[] {
     if (typeof value !== "string") return;
     for (const m of value.matchAll(PLACEHOLDER)) {
       const inner = (m[1] ?? "").split(":-")[0] ?? "";
-      if (SECRET_NAME.test(inner)) found.add(inner);
+      if (MCP_SECRET_NAME.test(inner)) found.add(inner);
     }
   };
   scan(entry.command);
@@ -383,7 +401,7 @@ export function requiredVars(entry: Record<string, unknown>): string[] {
     if (typeof value !== "string") return;
     for (const m of value.matchAll(PLACEHOLDER)) {
       const inner = m[1] ?? "";
-      if (SECRET_NAME.test(inner)) found.add(inner);
+      if (MCP_SECRET_NAME.test(inner)) found.add(inner);
     }
   };
   scan(entry.command);
@@ -456,7 +474,8 @@ async function saveServerLocked(
     writeServer();
   } catch (err) {
     try {
-      if (!hadSecretsFile) {
+      // No file even now means the secrets went to an injected source, which is undone like a file that was there.
+      if (!hadSecretsFile && existsSync(secretsFile)) {
         rmSync(secretsFile, { force: true });
       } else {
         await changeMcpSecrets(
@@ -530,10 +549,10 @@ export async function readMcpSecrets(
 }
 
 function assertUsableSecret(name: string, value: string): void {
-  if (!SECRET_NAME.test(name) || isForeverDeniedSecret(name)) {
+  if (!MCP_SECRET_NAME.test(name) || isForeverDeniedSecret(name)) {
     throw hostError("invalid_secret", `"${name}" is not a usable secret name`);
   }
-  if (value.length === 0 || Buffer.byteLength(value) > MAX_SECRET_BYTES) {
+  if (value.length === 0 || Buffer.byteLength(value) > MAX_MCP_SECRET_BYTES) {
     throw hostError("invalid_secret", "Secret value must be 1 byte to 16 KB");
   }
 }

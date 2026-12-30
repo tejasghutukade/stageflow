@@ -6,12 +6,13 @@ import { capabilityDisabledBody, isCapabilityEnabled, isLocalToolServerEntry, lo
 import {
   assertServerName,
   deleteMcpSecret,
-  isMcpHostStateError,
-  McpHostStateError,
+  isMcpHostFailure,
+  MCP_HOST_FAILURE_STATUS,
   mcpEnvAllowNames,
   parsePastedMcpJson,
   readHostMcpServers,
   removeHostMcpServer,
+  unreadableMcpSecrets,
   requiredVars,
   saveHostMcpServer,
   setMcpSecret,
@@ -35,9 +36,10 @@ import {
 } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
 import { getRequestOwner } from "../owner/context.js";
-import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
+import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
+import { globalStageflowHome } from "../project/globalHome.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
-import { createFileSecretSource, mcpSecretsFilePath } from "../secrets/fileSecretSource.js";
+import { hostSecretSource } from "../secrets/hostSecretSource.js";
 import { SecretSourceError } from "../secrets/secretSource.js";
 import { SecretSourceService, secretSourceFromInstance } from "../secrets/secretSourceEffect.js";
 import { HttpBodyError } from "./routeSupport.js";
@@ -46,6 +48,8 @@ export type ProjectMcpRoutesCtx = {
   projectRoot: string;
   readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   json: (res: ServerResponse, status: number, body: unknown) => void;
+  /** The only owner that may change the console's servers, which every owner shares. */
+  hostOwner: OwnerScope;
   secretSource?: import("../secrets/secretSource.js").SecretSource;
 };
 
@@ -53,7 +57,7 @@ async function listedMcpSecretNames(
   home: string,
   source: ProjectMcpRoutesCtx["secretSource"],
 ): Promise<string[]> {
-  const resolved = source ?? createFileSecretSource({ credentialRoot: globalCredentialRoot(), home });
+  const resolved = source ?? hostSecretSource(home);
   try {
     const names = await runEffect(
       Effect.gen(function* () {
@@ -64,10 +68,7 @@ async function listedMcpSecretNames(
     return names.sort();
   } catch (err) {
     if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") {
-      throw new McpHostStateError(
-        mcpSecretsFilePath(home),
-        "is not a JSON object of secret names to values",
-      );
+      throw unreadableMcpSecrets(home);
     }
     throw err;
   }
@@ -104,9 +105,9 @@ export async function handleProjectMcpRoutes(
   try {
     return await handleRoutes(req, res, ctx);
   } catch (err) {
-    // A corrupt host-state file is never read as empty and never overwritten.
-    if (isMcpHostStateError(err)) {
-      ctx.json(res, 409, { error: err.message, code: err.code });
+    // Host state that cannot be read is never taken for empty and never overwritten.
+    if (isMcpHostFailure(err)) {
+      ctx.json(res, MCP_HOST_FAILURE_STATUS[err.code], { error: err.message, code: err.code });
       return true;
     }
     throw err;
@@ -121,6 +122,18 @@ async function handleRoutes(
   const { projectRoot, json, readJsonBody, secretSource } = ctx;
   const home = globalStageflowHome();
 
+  /**
+   * Every owner resolves the same console servers, each with its own secrets. One owner changing a server's address
+   * would be sent another owner's token.
+   */
+  const refusedToOtherOwner = (): boolean => {
+    if (sameOwner(getRequestOwner(), ctx.hostOwner)) return false;
+    json(res, 403, {
+      error: "Only the Host's owner can change console MCP servers. Add the server to your project's .mcp.json instead.",
+      code: "host_owner_only",
+    });
+    return true;
+  };
   const hostFailure = (err: unknown): boolean => {
     const code = (err as Partial<HostMcpError> | undefined)?.code;
     if (code === "invalid_server" || code === "invalid_secret" || code === "reserved_name") {
@@ -159,6 +172,7 @@ async function handleRoutes(
   }
 
   if (method === "POST" && pathname === "/api/project-mcp/import") {
+    if (refusedToOtherOwner()) return true;
     const body = await bodyObject();
     if (!body) return true;
     try {
@@ -298,6 +312,7 @@ async function handleRoutes(
     return true;
   }
   if (serverMatch && method === "PUT") {
+    if (refusedToOtherOwner()) return true;
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
     const body = await bodyObject();
@@ -314,6 +329,7 @@ async function handleRoutes(
     return true;
   }
   if (serverMatch && method === "DELETE") {
+    if (refusedToOtherOwner()) return true;
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
     if (Object.hasOwn(readHostMcpServers(), name)) {
