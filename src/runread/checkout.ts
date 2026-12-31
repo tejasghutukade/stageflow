@@ -291,7 +291,7 @@ export async function getRunDiff(
       ? ["--", input.path]
       : ["--"];
   // A diff carries file content, so connection settings are left out of it without `manage`.
-  if (!callerMay("manage")) pathArgs.push(":(exclude,icase,glob)**/connections.yaml");
+  if (!callerMay("manage")) pathArgs.push(":(top,exclude,icase,glob)**/connections.yaml");
 
   const diffArgs =
     mode === "patch"

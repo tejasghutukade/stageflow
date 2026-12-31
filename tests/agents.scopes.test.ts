@@ -6,7 +6,7 @@ import { publishChannel } from "../src/runtime/publishChannel.js";
 import { runPublishCommand } from "../src/cli/publishCommand.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
@@ -158,6 +158,22 @@ describe("a checkout's connections.yaml", () => {
       const diff = await as("manage", () => getRunDiff(store, LOCAL_OWNER, "run1", { mode: "patch" }));
       expect((diff as { content: string }).content).toContain("SECRET-REF");
       expect(await as("manage", () => readCheckoutFileBytes(store, LOCAL_OWNER, "run1", "connections.yaml"))).toMatchObject({ ok: true });
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it("is left out of the diff when it sits above a checkout inside a repository", async () => {
+    const { repo } = await checkout();
+    try {
+      const sub = path.join(repo.root, "sub");
+      await mkdir(sub);
+      const store = { readRunMeta: async () => ({ project_root: sub, checkout_root: sub }) } as never;
+      const patch = (scope: ControlScope) => as(scope, () => getRunDiff(store, LOCAL_OWNER, "run1", { mode: "patch" }));
+      expect(((await patch("manage")) as { content: string }).content).toContain("SECRET-REF");
+      const limited = await patch("drive");
+      expect(limited).toMatchObject({ ok: true });
+      expect((limited as { content: string }).content).not.toContain("SECRET-REF");
     } finally {
       await repo.cleanup();
     }
