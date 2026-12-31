@@ -838,6 +838,7 @@ export function createLiveWorkshopOperatorHost(
       createWorkshopAuthorProfile({
         retriever,
         ...(projectRoot !== undefined ? { projectRoot } : {}),
+        ...(guideDeps ? { hostStore: guideDeps.store } : {}),
       }),
       createAgentAuthorProfile(),
       createStageflowGuideProfile(guideDeps, { htmlCardsAvailable: guideHtmlCardsAvailable }),

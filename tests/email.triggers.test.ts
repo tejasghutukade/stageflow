@@ -1,4 +1,6 @@
-import { localOwnerResolver } from "../src/owner/resolve.js";
+import { localOwnerResolver, type OwnerResolver } from "../src/owner/resolve.js";
+import { OwnerRoots } from "../src/agents/ownerRoots.js";
+import { cp, realpath } from "node:fs/promises";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -59,10 +61,11 @@ async function setup(maxConcurrent = 8, queue?: ConstructorParameters<typeof Ema
   const options = { cwd, accounts, mailbox, store, manager, now: () => clock, queue };
   await mkdir(path.join(cwd, ".stageflow"), { recursive: true });
   function create(checkpoint?: ConstructorParameters<typeof EmailTriggers>[0]["checkpoint"],
-    wrap: (store: SqliteEmailTriggerStore) => EmailTriggerStorePort = store => store): EmailTriggers {
+    wrap: (store: SqliteEmailTriggerStore) => EmailTriggerStorePort = store => store,
+    ownerResolver: OwnerResolver = localOwnerResolver): EmailTriggers {
     const triggerStore = new SqliteEmailTriggerStore(path.join(cwd, ".stageflow", "email-triggers.db"), LOCAL_OWNER);
     const triggers = new EmailTriggers({
-  ownerResolver: localOwnerResolver, triggerStore: wrap(triggerStore), owner: LOCAL_OWNER, ...options, checkpoint });
+  ownerResolver, triggerStore: wrap(triggerStore), owner: LOCAL_OWNER, ...options, checkpoint });
     cleanup.push(async () => { await triggers.stop(); triggerStore.close(); }); return triggers;
   }
   const triggers = create();
@@ -85,6 +88,31 @@ async function setup(maxConcurrent = 8, queue?: ConstructorParameters<typeof Ema
 }
 
 describe("durable email triggers", () => {
+  it("runs another owner's mail in a root of its own, and marks it failed when it has none", async () => {
+    const s = await setup();
+    const alice = { id: "alice" };
+    const roots = new OwnerRoots({ hostOwner: LOCAL_OWNER, cwd: s.cwd, store: s.store });
+    const own = await realpath(await mkdtemp(path.join(tmpdir(), "sf-email-owner-")));
+    cleanup.push(() => rm(own, { recursive: true, force: true }));
+    for (const folder of ["pipelines", "stages"]) await cp(path.join(s.cwd, folder), path.join(own, folder), { recursive: true });
+    const resolver: OwnerResolver = ({ surface }) => (surface === "trigger" ? alice : LOCAL_OWNER);
+    const triggers = s.create(undefined, undefined, resolver);
+    s.clock("2026-01-01T00:00:00Z");
+    await triggers.create(s.rule);
+
+    await triggers.accept(s.event("event-1"));
+    await triggers.recover();
+    expect((await triggers.history()).map((d) => [d.status, d.code])).toEqual([["failed", "project_root_required"]]);
+
+    await roots.register(alice, own);
+    await triggers.accept(s.event("event-2"));
+    // Dispatch is paced: recover again a minute later, as the next mail check would.
+    await triggers.recover();
+    s.clock("2026-01-01T00:01:00Z");
+    await triggers.recover();
+    await vi.waitFor(async () => expect((await s.store.listRuns(alice)).map((run) => run.project_root)).toEqual([own]));
+  });
+
   function historical(uid: number, subject = "WORK request") {
     return { uid, source: Buffer.from(`From: sender@example.com\r\nSubject: ${subject}\r\n\r\nPRIVATE HISTORICAL BODY`), flags: new Set<string>(), receivedAt: new Date("2020-01-01T00:00:00Z") };
   }

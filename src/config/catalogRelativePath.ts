@@ -1,8 +1,13 @@
 import path from "node:path";
-import { realpathSync } from "node:fs";
 import type { CatalogRoot, ResolveCatalogRootsOptions } from "./resolveCatalogRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "./resolveCatalogRoots.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import { isOwnerRootError, type OwnerRoots } from "../agents/ownerRoots.js";
+import { getRequestOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import { ensureCatalogManifest, WORKSPACE_CATALOG_ID } from "../project/workspaceCatalog.js";
+import { catalogPolicy } from "./catalogPolicy.js";
+import { isInsideProjectRoot, realProjectRoot } from "../agents/projectRoot.js";
 
 export type CatalogPathErrorCode =
   | "absolute_path_not_allowed"
@@ -31,20 +36,7 @@ export class CatalogPathError extends Error {
 
 defineErrorTag(CatalogPathError, "CatalogPathError");
 
-function realOrResolve(p: string): string {
-  try {
-    return realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
-
-export function isInsideProjectRoot(projectRoot: string, candidate: string): boolean {
-  const rootReal = realOrResolve(projectRoot);
-  const candidateReal = realOrResolve(candidate);
-  const rel = path.relative(rootReal, candidateReal);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-}
+export { isInsideProjectRoot };
 
 export type ResolveCatalogRelativePathInput = {
   /** Caller-supplied path (pipeline, task, etc.). */
@@ -176,21 +168,70 @@ function workspaceRoot(roots: CatalogRoot[]): CatalogRoot | undefined {
   return roots.find((r) => r.kind === "workspace");
 }
 
+const NOT_OWNED_MESSAGE =
+  "This project root is not this owner's to write: it is another owner's, the Host workspace, or a shared catalog";
+
+function notOwned(registered: string[]): CatalogPathError {
+  return new CatalogPathError(NOT_OWNED_MESSAGE, "project_root_not_owned", registered);
+}
+
+/** The default root of an owner other than the Host owner, listed among `options`' roots and ready to write. */
+async function ownDefaultWriteRoot(
+  options: ResolveCatalogRootsOptions,
+  policy: OwnerRoots,
+  owner: OwnerScope,
+): Promise<{ roots: CatalogRoot[]; wireRoot: CatalogRoot }> {
+  let fallback: string;
+  try {
+    fallback = await policy.defaultRoot(owner);
+  } catch (error) {
+    if (!isOwnerRootError(error)) throw error;
+    const roots = await resolveCatalogRoots(options);
+    throw new CatalogPathError(error.message, error.code === "project_root_required" ? "project_root_required" : "project_root_not_owned", roots.map((r) => r.project_root));
+  }
+  const roots = await resolveCatalogRoots(options);
+  const wireRoot = findCatalogRoot(roots, fallback);
+  if (wireRoot === undefined || wireRoot.read_only) throw notOwned(roots.map((r) => r.project_root));
+  ensureCatalogManifest(wireRoot.path);
+  return { roots, wireRoot };
+}
+
+/**
+ * The root a catalog write goes to. On a Host the owner must own it (`OwnerRoots.owns`), and with no project_root
+ * an owner other than the Host owner writes to its own default root, never to the workspace.
+ */
 export async function resolveDefaultWriteRoot(
   options: ResolveCatalogRootsOptions,
   projectRoot?: string,
 ): Promise<{ roots: CatalogRoot[]; wireRoot: CatalogRoot }> {
+  const policy = catalogPolicy(options.store);
+  const owner = policy ? (options.owner ?? getRequestOwner()) : undefined;
+  if (projectRoot === undefined && policy && owner && !policy.isHost(owner)) {
+    return ownDefaultWriteRoot(options, policy, owner);
+  }
   const roots = await resolveCatalogRoots(options);
   const registered = roots.map((r) => r.project_root);
 
   if (projectRoot !== undefined) {
     const found = findCatalogRoot(roots, projectRoot);
     if (found === undefined) {
+      // A root that exists but is not listed for this owner, the hidden workspace included.
+      if (
+        policy &&
+        owner &&
+        !policy.isHost(owner) &&
+        (projectRoot === WORKSPACE_CATALOG_ID || (path.isAbsolute(projectRoot) && !(await policy.owns(owner, projectRoot))))
+      ) {
+        throw notOwned(registered);
+      }
       throw new CatalogPathError(
         `Unknown project_root: ${projectRoot}`,
         "unknown_project_root",
         registered,
       );
+    }
+    if (found.kind !== "seeded" && policy && owner && !(await policy.owns(owner, found.path))) {
+      throw notOwned(registered);
     }
     if (found.read_only) {
       throw new CatalogPathError(
@@ -219,7 +260,19 @@ export async function resolveDefaultWriteRoot(
       registered,
     );
   }
+  if (policy && owner && !(await policy.owns(owner, ws.path))) throw notOwned(registered);
   return { roots, wireRoot: ws };
+}
+
+/** Throws `project_root_not_owned` unless the owner of `options` may write `rootPath`'s catalog files. */
+export async function assertOwnedCatalogRoot(
+  options: ResolveCatalogRootsOptions,
+  rootPath: string,
+): Promise<void> {
+  const policy = catalogPolicy(options.store);
+  if (!policy || (await policy.owns(options.owner ?? getRequestOwner(), rootPath))) return;
+  const roots = await resolveCatalogRoots(options);
+  throw notOwned(roots.map((r) => r.project_root));
 }
 
 /**
@@ -254,8 +307,8 @@ export function relativizeLocalPathForNetwork(
   cwd: string,
   inputPath: string,
 ): { path: string; project_root: string } {
-  const abs = realOrResolve(path.resolve(cwd, inputPath));
-  const cwdAbs = realOrResolve(cwd);
+  const abs = realProjectRoot(path.resolve(cwd, inputPath));
+  const cwdAbs = realProjectRoot(cwd);
   const rel = path.relative(cwdAbs, abs);
   if (rel.startsWith("..") || path.isAbsolute(rel)) {
     throw new Error(

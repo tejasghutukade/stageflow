@@ -60,6 +60,9 @@
     "atomicWriteCounter": "static-registry",
     "packageDirChains": "path-lock"
   },
+  "src/config/catalogPolicy.ts": {
+    "policies": "host-constant"
+  },
   "src/config/hostLoginMcp.ts": {
     "byAttempt": "run-keyed"
   },

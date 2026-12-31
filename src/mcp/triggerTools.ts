@@ -354,7 +354,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
         });
         return result.ok
           ? textResult(result.trigger)
-          : textResult({ error: result.error, status: result.status }, true);
+          : textResult({ error: result.error, status: result.status, ...(result.code ? { code: result.code } : {}) }, true);
       }
 
       const updateBody = saveTriggerUpdateFullSchema.safeParse(rest);
@@ -373,7 +373,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
         action: "trigger_update",
         outcome: result.ok ? "ok" : "error",
       });
-      return result.ok ? textResult(result.trigger) : textResult({ error: result.error, status: result.status }, true);
+      return result.ok ? textResult(result.trigger) : textResult({ error: result.error, status: result.status, ...(result.code ? { code: result.code } : {}) }, true);
     },
   );
 }

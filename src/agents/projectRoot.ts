@@ -1,5 +1,6 @@
-import { accessSync, constants, mkdirSync, realpathSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { isConfinedOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { workspaceCatalogPath } from "../project/workspaceCatalog.js";
 
@@ -26,7 +27,7 @@ export type AgentRootsSource = () => Promise<AgentRoot[]>;
 export function agentRootKey(root: AgentRoot): string {
   let resolved = path.resolve(root.projectRoot);
   try {
-    resolved = realpathSync(resolved);
+    resolved = realpathSync.native(resolved);
   } catch {
     // a root that does not exist (yet) keys by its resolved path
   }
@@ -57,14 +58,71 @@ export function catalogAgentRoots(input: {
   };
 }
 
-/** A root's real path, so the same directory reached by two spellings compares equal. A missing root keys by its resolved path. */
+/**
+ * A root's identity: its real path as the filesystem spells it, so links and, on a case-insensitive filesystem,
+ * other letter cases of one directory compare equal. A missing root keys by its resolved path.
+ */
 export function realProjectRoot(projectRoot: string): string {
   const resolved = path.resolve(projectRoot);
   try {
-    return realpathSync(resolved);
+    return realpathSync.native(resolved);
   } catch {
     return resolved;
   }
+}
+
+/** Where a link that leads nowhere yet points, or `undefined` when `file` is not a link. */
+function linkTarget(file: string): string | undefined {
+  try {
+    return lstatSync(file).isSymbolicLink() ? path.resolve(path.dirname(file), readlinkSync(file)) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `realProjectRoot` for a path that may not exist yet: every existing part is resolved, links that lead nowhere yet
+ * included, so it names where a write would land.
+ */
+export function realpathOfNearest(target: string, links = 0): string {
+  let existing = path.resolve(target);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return path.join(realpathSync.native(existing), ...rest.reverse());
+    } catch {
+      const pointed = links < 40 ? linkTarget(existing) : undefined;
+      if (pointed !== undefined) return realpathOfNearest(path.join(pointed, ...rest.reverse()), links + 1);
+      const parent = path.dirname(existing);
+      if (parent === existing) return path.resolve(target);
+      rest.push(path.basename(existing));
+      existing = parent;
+    }
+  }
+}
+
+export function isPathWithin(parent: string, child: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function realOrResolve(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+export function isInsideProjectRoot(projectRoot: string, candidate: string): boolean {
+  // A confined owner's path is followed through every link, so a file not yet written cannot leave the root.
+  const real = isConfinedOwner() ? (p: string) => realpathOfNearest(p) : realOrResolve;
+  return isPathWithin(real(projectRoot), real(candidate));
+}
+
+/** True when writing `target` for an owner other than the Host owner would leave `projectRoot`. */
+export function escapesConfinedRoot(projectRoot: string, target: string): boolean {
+  return isConfinedOwner() && !isInsideProjectRoot(projectRoot, target);
 }
 
 /** Creates a project root an embedding Host named for an owner, so it can be registered. */

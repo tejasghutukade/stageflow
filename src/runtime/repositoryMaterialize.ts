@@ -42,6 +42,8 @@ export type StartFailureCode =
   | "task.invalid_shape"
   | "task.load_error"
   | "trigger.task_override_not_allowed"
+  | "project_root_not_owned"
+  | "project_root_required"
   | "trigger.task_required"
   | "trigger.revision_not_found"
   | "revision.not_found"

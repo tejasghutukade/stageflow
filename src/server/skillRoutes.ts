@@ -1,3 +1,4 @@
+import { isConfinedOwner } from "../owner/context.js";
 import { runInstalledSkillDoctor } from "../cli/skillsCommand.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { catalogPathErrorBody, CatalogPathError, resolveCatalogStartInput, resolveWritableCatalogRoot } from "../config/catalogRelativePath.js";
@@ -24,7 +25,7 @@ export async function handleSkillRoutes(
     let usageRoot: string;
     try {
       const { wireRoot } =
-        projectRoot === undefined
+        projectRoot === undefined && !isConfinedOwner()
           ? await runsGetCall(() =>
               resolveWritableCatalogRoot({ store, bootCwd: cwd }, undefined),
             )
@@ -56,7 +57,7 @@ export async function handleSkillRoutes(
     const projectRoot = url.searchParams.get("project_root") ?? undefined;
     try {
       const { wireRoot } =
-        projectRoot === undefined
+        projectRoot === undefined && !isConfinedOwner()
           ? await runsGetCall(() =>
               resolveWritableCatalogRoot({ store, bootCwd: cwd }, undefined),
             )

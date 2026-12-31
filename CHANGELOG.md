@@ -20,6 +20,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tool names over 64 characters reach the model shortened, because most providers refuse longer ones. Keep the full name in `mcp`, `tools.mcp` and `approvals`.
 - The system prompt ends with one more line from Pi that names the model.
 
+## [0.73.72] - 2026-12-30
+
+### Changed
+- On a Host serving several owners, a write of a pipeline, task, trigger, eval, dataset or manifest (HTTP, MCP and the Workshop) needs a root its owner owns, and otherwise fails with `project_root_not_owned`. With no `project_root`, an owner other than the Host owner writes to its own default root, never to the workspace catalog. Such an owner sees the workspace catalog read-only, or, when the Host names it a `defaultProjectRoot`, not at all. A Host with one owner sees no change. See [Embedding a Host: Catalog of several owners](docs/embedding-a-host.md#catalog-of-several-owners). ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- **Breaking on such a Host:** an owner other than the Host owner can no longer register a folder that is, holds or sits inside another owner's folder (a registered root, the Host's own folders, or a default root the Host names another owner it has seen): `400 project_root_overlaps`. Several owners can no longer register one folder to share it; the Host owner shares a folder by registering it. Overlapping registrations already stored keep running but give an owner other than the Host owner no write access. A default root of an owner the Host has not seen cannot be refused. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- **Breaking on such a Host:** a root several owners registered is now read-only for every one of them, the Host owner included, so the Host owner can no longer write catalog definitions there. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- **Breaking on such a Host:** an owner other than the Host owner can no longer use a root inside the Host's own project folder or the workspace catalog, unless it is, or is inside, the `defaultProjectRoot` the Host names for that owner. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- **Breaking on such a Host:** a run of an owner other than the Host owner works in a project the owner sees (its own, a shared catalog or the workspace catalog). A pipeline or task file outside that project is refused, on a new run and on a re-run. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- **Breaking on such a Host:** such a run with no `project_root` uses the project that holds its pipeline file, else the owner's default root or the one root it owns; otherwise it fails with `project_root_required`. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- **Breaking on such a Host:** a task `checkout` path must be inside a root the owner owns, and a worktree checkout (`checkout: { branch, base }`) is refused. This also applies to runs already queued or resumed. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+- The Host waits at most two seconds for `defaultProjectRoot`. An owner it fails or is late for does not see the workspace catalog until it answers. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+
+### Fixed
+- For an owner other than the Host owner, a path, a `catalog` entry or a link that leads out of a root is not followed, for reading or writing. Workshop builds and autosaves belong to the owner of their project root. Roots are compared as the filesystem spells them. ([#375](https://github.com/tejasghutukade/stageflow/issues/375))
+
 ## [0.73.71] - 2026-12-30
 
 ### Fixed

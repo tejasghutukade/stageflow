@@ -1,5 +1,6 @@
 import { catalogContextFromStageflow } from "../config/resolveCatalogContext.js";
 import { getCatalogScanPaths } from "../config/browseCatalog.js";
+import { runWithOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import type { RunStore } from "../runstore/port.js";
@@ -77,7 +78,7 @@ export async function fireTrigger(
   const ctx = catalogContextFromStageflow(
     await resolveStageflowContext(match.rootPath),
   );
-  const scanPaths = await getCatalogScanPaths(ctx);
+  const scanPaths = await runWithOwner(owner, () => getCatalogScanPaths(ctx));
   if (!scanPaths) {
     return { ok: false, reason: "No Stageflow catalog found", status: 404 };
   }

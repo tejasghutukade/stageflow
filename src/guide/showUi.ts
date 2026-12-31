@@ -12,6 +12,8 @@ import { buildEvalDetail, buildResultsPage, EvalApiError, locateEval, runByIdOr4
 import { buildRunDetail } from "../evals/read/runs.js";
 import { evalScope } from "../evals/storePort.js";
 import { getRequestOwner } from "../owner/context.js";
+import { isConfinedOwner } from "../owner/context.js";
+import { implicitReadRoot, resolveReadRoot } from "../mcp/writeTarget.js";
 import type { OperatorAgentTool, OperatorAgentToolResult } from "../operatorAgent/types.js";
 import {
   buildChoicesUi,
@@ -185,7 +187,7 @@ function pipelineStages(draft: DraftPackage): GuidePipelineStage[] {
 
 async function pipelineUi(deps: McpToolDeps, args: Record<string, unknown>): Promise<GuideUi> {
   const input = parseArgs(pipelineArgs, args);
-  const projectRoot = deps.projectRoot ?? deps.cwd;
+  const projectRoot = await implicitReadRoot(deps);
   const loaded = await loadDraftPackage(projectRoot, input.path, input.task_path ? { taskPath: input.task_path } : {});
   if (!loaded.ok) throw new GuideUiError(loaded.status === 404 ? "guide.ui_not_found" : "guide.ui_read_failed");
   const validation = await validateDraftPackage(loaded.draft, { cwd: deps.cwd, projectRoot, ...memoryStoreOption(deps) });
@@ -346,7 +348,9 @@ async function taskResource(
   projectRoot: string | undefined,
 ): Promise<Omit<ResourceUi, "component" | "title">> {
   if (/\.ya?ml$/i.test(id) || id.includes("/")) {
-    const root = projectRoot ?? deps.projectRoot ?? deps.cwd;
+    const root = isConfinedOwner()
+      ? projectRoot === undefined ? await implicitReadRoot(deps) : await resolveReadRoot(deps, projectRoot)
+      : projectRoot ?? deps.projectRoot ?? deps.cwd;
     const loaded = await loadTaskArtifact(root, id);
     if (!loaded.ok) throw new GuideUiError(loaded.status === 404 ? "guide.ui_not_found" : "guide.ui_read_failed");
     const body = loaded.task.body;

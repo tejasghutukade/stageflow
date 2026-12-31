@@ -1,3 +1,4 @@
+import { tieWorkshopBuilds } from "../owner/context.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { parseDraftPackageBody } from "../config/draftPackage.js";
 import { detectDiskChange, draftPackageDiskRelativePaths, fingerprintPackageFiles } from "../workshop/autosave.js";
@@ -101,6 +102,7 @@ export async function handleWorkshopChatRoutes(
           projectRootWire,
         ));
         chatProjectRoot = wireRoot.path;
+        tieWorkshopBuilds(wireRoot.path);
       } catch (err) {
         if (err instanceof CatalogPathError) {
           json(

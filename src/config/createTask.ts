@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { access, mkdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
@@ -297,6 +298,9 @@ export async function createTask(
   }
 
   const filePath = path.join(directory, `${input.id}.task.yaml`);
+  if (escapesConfinedRoot(projectRoot, filePath)) {
+    return { ok: false, status: 400, error: "directory must be inside the project root" };
+  }
   const collision = await findTaskIdCollision(projectRoot, input.id, filePath);
   if (collision) {
     const targetRel = path.relative(projectRoot, filePath).replace(/\\/g, "/");

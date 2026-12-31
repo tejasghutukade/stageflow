@@ -1,3 +1,5 @@
+import { isConfinedOwner } from "../../owner/context.js";
+import type { RunStore } from "../../runstore/port.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { Type } from "typebox";
@@ -213,11 +215,11 @@ async function resolveSaveWriteTarget(
   ctx: OperatorAgentToolContext,
   options: WorkshopAuthorToolOptions,
 ): Promise<{ ok: true; target: SaveWriteTarget } | { ok: false; error: string }> {
-  const bound = resolveProjectRoot(ctx, options.projectRoot);
+  // The Host's own project is no default for another owner: with nothing bound it writes to its own root.
+  const bound = resolveProjectRoot(ctx, isConfinedOwner() ? undefined : options.projectRoot);
   const live = liveWorkshopBinding(ctx);
   const storeRoot = live?.storeRoot ?? globalStageflowHome();
-  const { createRunStore } = await import("../../runstore/createStore.js");
-  const store = createRunStore({ rootDir: storeRoot });
+  const { store, close } = await openCatalogStore(storeRoot, options.hostStore);
   try {
     if (bound) {
       try {
@@ -233,7 +235,8 @@ async function resolveSaveWriteTarget(
       } catch (err) {
         if (
           err instanceof CatalogPathError &&
-          err.code === "unknown_project_root"
+          err.code === "unknown_project_root" &&
+          !isConfinedOwner()
         ) {
           const abs = path.resolve(bound);
           return {
@@ -266,7 +269,7 @@ async function resolveSaveWriteTarget(
     }
     throw err;
   } finally {
-    await store.close();
+    await close();
   }
 }
 
@@ -692,24 +695,36 @@ export function buildEditTaskDraft(
 
 export type WorkshopAuthorToolOptions = {
   projectRoot?: string;
+  /** The Host's run store: whose catalog roots an owner other than the Host owner may see and write. */
+  hostStore?: RunStore;
 };
 
 const WORKSHOP_TURN_REQUIRED =
   "workshop chat session is required";
 
+/** The store that answers which catalog roots exist: the Host's for another owner, else the workshop's own. */
+async function openCatalogStore(
+  storeRoot: string,
+  hostStore: RunStore | undefined,
+): Promise<{ store: RunStore; close: () => Promise<void> }> {
+  if (hostStore && isConfinedOwner()) return { store: hostStore, close: async () => {} };
+  const { createRunStore } = await import("../../runstore/createStore.js");
+  const store = createRunStore({ rootDir: storeRoot });
+  return { store, close: async () => store.close() };
+}
+
 function liveWorkshopBinding(ctx: OperatorAgentToolContext) {
   return ctx.workshopPin?.resolveLiveWorkshopBinding(ctx.getContext()) ?? null;
 }
 
-async function listPickerCatalog(storeRoot: string): Promise<{
+async function listPickerCatalog(storeRoot: string, hostStore: RunStore | undefined): Promise<{
   pipelines: WorkshopPickerCatalogPipeline[];
   roots: { project_root: string; path: string }[];
 }> {
-  const { createRunStore } = await import("../../runstore/createStore.js");
   const { listPipelinesMultiProject } = await import(
     "../../config/multiProjectCatalog.js"
   );
-  const store = createRunStore({ rootDir: storeRoot });
+  const { store, close } = await openCatalogStore(storeRoot, hostStore);
   try {
     const listed = await listPipelinesMultiProject({ store });
     return {
@@ -717,11 +732,11 @@ async function listPickerCatalog(storeRoot: string): Promise<{
       roots: listed.roots,
     };
   } finally {
-    await store.close();
+    await close();
   }
 }
 
-export function createWorkshopBuildTools(): OperatorAgentTool[] {
+export function createWorkshopBuildTools(options: WorkshopAuthorToolOptions = {}): OperatorAgentTool[] {
   const listBuildsTool: OperatorAgentTool = {
     name: "list_builds",
     description:
@@ -733,7 +748,7 @@ export function createWorkshopBuildTools(): OperatorAgentTool[] {
         return { ok: false, content: null, error: WORKSHOP_TURN_REQUIRED };
       }
       try {
-        const catalog = await listPickerCatalog(live.storeRoot);
+        const catalog = await listPickerCatalog(live.storeRoot, options.hostStore);
         const rows = listWorkshopPickerRows(
           live.storeRoot,
           catalog.pipelines,
@@ -795,11 +810,10 @@ export function createWorkshopBuildTools(): OperatorAgentTool[] {
 
       if (!buildId && projectRoot && relativePath) {
         let resolvedRoot = projectRoot;
-        const { createRunStore } = await import("../../runstore/createStore.js");
         const { CatalogPathError, resolveCatalogStartInput } = await import(
           "../../config/catalogRelativePath.js"
         );
-        const store = createRunStore({ rootDir: live.storeRoot });
+        const { store, close } = await openCatalogStore(live.storeRoot, options.hostStore);
         try {
           const { wireRoot } = await resolveCatalogStartInput(
             { store },
@@ -808,8 +822,9 @@ export function createWorkshopBuildTools(): OperatorAgentTool[] {
           resolvedRoot = wireRoot.path;
         } catch (err) {
           if (!(err instanceof CatalogPathError)) throw err;
+          if (isConfinedOwner()) return { ok: false, content: null, error: err.message };
         } finally {
-          await store.close();
+          await close();
         }
         const focused = await focusUnboundWorkshopBuild(live.storeRoot, {
           projectRoot: resolvedRoot,

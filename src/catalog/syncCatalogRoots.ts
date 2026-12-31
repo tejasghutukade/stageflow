@@ -16,7 +16,7 @@ export async function syncCatalogRoots(
   if (!service?.kinds()[kind]) return;
   const owner = getRequestOwner();
   for (const root of await resolveCatalogRoots({ store, owner })) {
-    if (root.read_only) continue;
+    if (root.kind === "seeded") continue;
     await service.sync(owner, root.path).catch((error: unknown) => {
       console.error(`catalog definition sync failed for ${root.path}`, error);
     });

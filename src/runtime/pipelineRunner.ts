@@ -1,3 +1,4 @@
+import { checkoutPermit } from "../config/catalogPolicy.js";
 import { pinRunRevision, type StoredPipelineRevision } from "./pinCatalogRevision.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { readPinnedRevision } from "./runRevision.js";
@@ -368,6 +369,7 @@ async function preparePipeline(options: {
           task,
           options.checkoutOverride,
           options.cwd,
+          checkoutPermit(options.store, options.owner),
         );
 
   // A stored revision's loaded pipeline carries its catalog entry, not the file's path.

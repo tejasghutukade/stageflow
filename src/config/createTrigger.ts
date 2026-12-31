@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { mkdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Cron } from "croner";
@@ -300,6 +301,10 @@ export async function createTrigger(
   }
 
   const enabled = input.enabled ?? true;
+
+  if (escapesConfinedRoot(projectRoot, filePath)) {
+    return { ok: false, status: 400, error: "directory must be inside the project root" };
+  }
 
   try {
     await mkdir(directory, { recursive: true });

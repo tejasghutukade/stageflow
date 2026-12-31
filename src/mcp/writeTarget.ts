@@ -8,6 +8,8 @@ import {
 import { CatalogPathError, catalogPathErrorBody } from "../config/catalogRelativePath.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
+import { isConfinedOwner } from "../owner/context.js";
+import { requestOwnerOr } from "../owner/context.js";
 import { hostBaseUrl } from "../server/ensureGlobalService.js";
 import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
@@ -27,7 +29,8 @@ export async function resolveWriteTarget(deps: McpToolDeps, projectRoot: string 
   const options = { store: deps.store, bootCwd: deps.cwd };
   if (projectRoot !== undefined) {
     const found = findCatalogRoot(await resolveCatalogRoots(options), projectRoot);
-    if (found !== undefined) {
+    // A path outside the catalog roots is honored as given for the Host owner only.
+    if (found !== undefined || isConfinedOwner()) {
       const { wireRoot } = await resolveWritableCatalogRoot(options, projectRoot);
       return { path: wireRoot.path, project_root: wireRoot.project_root };
     }
@@ -49,13 +52,33 @@ export async function resolveReadRoot(deps: McpToolDeps, projectRoot: string | u
   if (projectRoot !== undefined) {
     const found = findCatalogRoot(roots, projectRoot);
     if (found !== undefined) return found.path;
+    if (isConfinedOwner()) return selectCatalogRootForStart(roots, projectRoot).path;
     const resolved = path.resolve(projectRoot);
     return realpath(resolved).catch(() => resolved);
   }
   const workspace = findCatalogRoot(roots, "workspace");
   if (workspace !== undefined && workspace.available !== false) return workspace.path;
+  if (isConfinedOwner()) return ownReadRoot(deps);
   const resolved = path.resolve(deps.projectRoot ?? deps.cwd);
   return realpath(resolved).catch(() => resolved);
+}
+
+/**
+ * The catalog a tool or card reads when nothing names one: the Host owner's is `deps.projectRoot`, another owner's
+ * is its own default root, else the root a run would start from. Never the Host owner's project for another owner.
+ */
+export async function implicitReadRoot(deps: McpToolDeps): Promise<string> {
+  if (!isConfinedOwner()) return deps.projectRoot ?? deps.cwd;
+  const named = await deps.ownerRoots?.namedDefaultFor(requestOwnerOr(deps.ownerRoots.hostOwner));
+  if (named !== undefined) return ownReadRoot(deps);
+  return selectCatalogRootForStart(await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd })).path;
+}
+
+/** Another owner's first own root: the registered one, or the default the Host names. */
+async function ownReadRoot(deps: McpToolDeps): Promise<string> {
+  const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
+  const own = roots.find((root) => root.kind === "registered" && !root.read_only);
+  return own?.path ?? selectCatalogRootForStart(roots).path;
 }
 
 /**

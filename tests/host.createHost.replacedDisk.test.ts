@@ -11,6 +11,7 @@ import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import {
   ALICE,
   BOB,
+  HOST_OWNER,
   caller,
   mcpAs,
   memoryStores,
@@ -243,12 +244,12 @@ describe("trigger, eval and dataset definitions kept in the store", () => {
 
     const shared = await emptyProject(host, ALICE);
     await saveAll(host, ALICE, shared);
-    await register(host, BOB, shared);
+    await register(host, HOST_OWNER, shared);
     const file = path.join(shared, "triggers/tick.trigger.yaml");
     await writeFile(file, (await readFile(file, "utf8")).replace("id: tick", "id: edited"));
     await rm(path.join(shared, "evals/smoke.eval.yaml"));
-    const bob = await listed(host, BOB, shared);
-    expect(bob).toMatchObject({ triggers: ["edited"], evals: [], dataset: 200 });
+    const hosts = await listed(host, HOST_OWNER, shared);
+    expect(hosts).toMatchObject({ triggers: ["edited"], evals: [], dataset: 200 });
   }));
 
   it("keeps files as the truth by default", () => quiet(async () => {
