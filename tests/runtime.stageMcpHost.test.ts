@@ -980,6 +980,17 @@ describe("review fixes", () => {
     expect(filterStageWorkerMcpToolNames(stage, [open, limited], names)).toEqual([names[1]]);
   });
 
+  it.each([[["github", "github_admin"]], [["github_admin", "github"]]])(
+    "gives a tool to the server with the longest matching name, for %j",
+    (servers) => {
+      const names = ["github_list", "github_admin_read_it", "github_admin_delete_all"];
+      const kept = (mcp_tools: Record<string, string[]>) => filterStageWorkerMcpToolNames({ mcp: servers, mcp_tools }, servers, names);
+      expect(kept({ github: ["*"], github_admin: ["read_it"] })).toEqual(["github_list", "github_admin_read_it"]);
+      expect(kept({ github: ["*"], github_admin: [] })).toEqual(["github_list"]);
+      expect(kept({ github: ["list"], github_admin: ["*"] })).toEqual(names);
+    },
+  );
+
   it("does not treat an expired grant as signed out", () => {
     expect(refusalForStoredGrant("expired")).toBeUndefined();
     expect(refusalForStoredGrant("authenticated")).toBeUndefined();
