@@ -13,9 +13,9 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 async function fixture(random = 1, afterPersist?: () => void, beforePersist?: () => void) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-email-recovery-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const accounts = new EmailAccounts(root);
+  const accounts = await new EmailAccounts(root).open();
   const connection = { host: "localhost", port: 993, username: "user", auth: { type: "password", secretRef: "env:SECRET" } };
-  const account = accounts.create({ displayName: "Inbox", address: "agent@example.com", imap: connection, smtp: connection, pollingIntervalMs: 1000, reconnectMaxDelayMs: 4000 });
+  const account = await accounts.create({ displayName: "Inbox", address: "agent@example.com", imap: connection, smtp: connection, pollingIntervalMs: 1000, reconnectMaxDelayMs: 4000 });
   let generation = "1";
   let uids = [7];
   let connectFault: EmailError | undefined;
@@ -95,7 +95,7 @@ for (const code of ["EMAIL_AUTH_FAILED", "EMAIL_TOKEN_EXPIRED"] as const) it(`pa
   await f.events.start(async () => {});
   expect(f.events.health()[0]).toMatchObject({ state: "failed", error: { code, retryable: false } });
   await vi.advanceTimersByTimeAsync(60000); expect(f.attempts()).toBe(1);
-  f.connectFault(); f.accounts.update(f.account.accountId, { displayName: "Updated" }); await settle();
+  f.connectFault(); await f.accounts.update(f.account.accountId, { displayName: "Updated" }); await settle();
   expect(f.events.health()[0].state).toBe("watching"); expect(f.attempts()).toBe(2);
 });
 
@@ -116,7 +116,7 @@ it("catches up after host restart and retains metadata faults", async () => {
   const f = await fixture(); const delivered: EmailReceivedEvent[] = [];
   await f.events.start(async event => { delivered.push(event); }); await f.events.stop();
   f.bad.add(8); f.arrive(8, 9);
-  const restarted = new EmailEvents(new EmailAccounts(f.root), f.connect);
+  const restarted = new EmailEvents(await new EmailAccounts(f.root).open(), f.connect);
   cleanups.push(() => restarted.stop());
   await restarted.start(async event => { delivered.push(event); });
   expect(delivered.map(value => value.message.subject)).toEqual(["Message 9"]);
@@ -145,7 +145,7 @@ it("faults old pending events on reset and never reroutes an old UID", async () 
 it("cancels a removed account retry and leaves no timers after stop", async () => {
   const f = await fixture(); f.connectFault(new EmailError("EMAIL_TIMEOUT", true));
   await f.events.start(async () => {});
-  f.accounts.remove(f.account.accountId); await settle();
+  await f.accounts.remove(f.account.accountId); await settle();
   expect(f.events.health()).toEqual([]);
   await vi.advanceTimersByTimeAsync(60000); expect(f.attempts()).toBe(1);
   await f.events.stop(); expect(vi.getTimerCount()).toBe(0);
@@ -190,7 +190,7 @@ it("keeps recovery active through persistent storage failure and retries from du
 it("keeps a second account active while the first consumer is failing", async () => {
   const f = await fixture();
   const { accountId: _id, scope: _scope, ...config } = f.account;
-  const second = f.accounts.create({ ...config, address: "second@example.com" });
+  const second = await f.accounts.create({ ...config, address: "second@example.com" });
   const delivered: EmailReceivedEvent[] = [];
   await f.events.start(async event => {
     delivered.push(event);

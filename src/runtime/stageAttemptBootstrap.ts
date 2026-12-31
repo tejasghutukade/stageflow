@@ -955,10 +955,10 @@ export async function openStageAttempt(
 
   const hostEmail =
     process.env.SF_STAGE_WORKER !== "1" && input.stage.email?.length
-      ? (input.email ?? createEmailHost(input.factoryCwd ?? process.cwd()))
+      ? (input.email ?? createEmailHost(input.factoryCwd ?? process.cwd(), ownerScope(meta.ownerScope)))
       : undefined;
   if (hostEmail) {
-    try { validateStageEmailAccounts(hostEmail.accounts, input.stage); }
+    try { validateStageEmailAccounts(await hostEmail.accounts.open(), input.stage); }
     catch (error) {
       if (error instanceof EmailError) return { ok: false, reason: error.code };
       throw error;

@@ -134,7 +134,7 @@ export type StageProcessLauncherOptions = {
   /** Host-owned email bag; used when its cwd matches the stage factory cwd. */
   emailHost?: EmailHost;
   /** Test seam / override for creating email hosts when none is injected. */
-  createEmailHost?: (cwd: string) => EmailHost;
+  createEmailHost?: (cwd: string, owner: OwnerScope) => EmailHost;
   /** Host-owned artifact services. Created for this launcher when omitted. */
   artifacts?: ArtifactHostServices;
   /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
@@ -422,7 +422,7 @@ export class StageProcessLauncher {
   private artifactStore: RunStore | undefined;
   private artifactServices: ArtifactHostServices | undefined;
   private readonly injectedEmailHost: EmailHost | undefined;
-  private readonly createEmailHostFn: (cwd: string) => EmailHost;
+  private readonly createEmailHostFn: (cwd: string, owner: OwnerScope) => EmailHost;
   private readonly emailHosts = new Map<string, EmailHost>();
   private readonly memoryStore: MemoryStorePort | undefined;
   private readonly channelHostSource: ((owner: OwnerScope) => ChannelHost | undefined) | undefined;
@@ -435,7 +435,9 @@ export class StageProcessLauncher {
     return this.artifactStore;
   }
 
-  private emailHostForCwd(cwd: string): EmailHost {
+  /** Accounts belong to the Host's email owner; a launcher with no Host email host uses the run's. */
+  private emailHostForCwd(cwd: string, owner: OwnerScope): EmailHost {
+    const emailOwner = this.injectedEmailHost?.accounts?.owner ?? owner;
     const key = path.resolve(cwd);
     if (
       this.injectedEmailHost !== undefined &&
@@ -443,10 +445,11 @@ export class StageProcessLauncher {
     ) {
       return this.injectedEmailHost;
     }
-    let host = this.emailHosts.get(key);
+    const cached = `${emailOwner.id}\0${key}`;
+    let host = this.emailHosts.get(cached);
     if (!host) {
-      host = this.createEmailHostFn(key);
-      this.emailHosts.set(key, host);
+      host = this.createEmailHostFn(key, emailOwner);
+      this.emailHosts.set(cached, host);
     }
     return host;
   }
@@ -592,7 +595,10 @@ export class StageProcessLauncher {
     input: StageLaunchInput,
   ): Promise<{ tracked?: TrackedChild; result: Promise<StageLaunchResult> }> {
     try {
-      if (input.stage?.email?.length) validateStageEmailAccounts(this.emailHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir).accounts, input.stage);
+      // Opened for a stage without email too: the worker's environment drops the variables accounts name.
+      const accounts = this.emailHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir, input.owner).accounts;
+      if (input.stage?.email?.length) validateStageEmailAccounts(await accounts.open(), input.stage);
+      else await accounts.open();
     } catch (error) {
       if (error instanceof EmailError) return { result: Promise.resolve({ type: "failed", reason: error.code }) };
       throw error;
@@ -861,7 +867,7 @@ export class StageProcessLauncher {
 
     const child = this.forkFn(this.cliEntry, args, {
       cwd: input.rootDir,
-      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, this.emailHostForCwd(factoryCwd).accounts), this.channelHostForCwd(factoryCwd, input.owner)),
+      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, this.emailHostForCwd(factoryCwd, input.owner).accounts), this.channelHostForCwd(factoryCwd, input.owner)),
       stdio: ["pipe", "pipe", "pipe", "ipc"],
       detached: true,
       // Explicit: do not inherit Host execArgv; set heap from cgroup budget.
@@ -972,7 +978,7 @@ export class StageProcessLauncher {
             try {
               const stage = input.stage;
               if (!stage || settled) throw new EmailError("EMAIL_UNAUTHORIZED");
-              const email = stageEmail(this.emailHostForCwd(factoryCwd).mailbox, stage, input.runId, input.workspaceDir ? { workspaceDir: input.workspaceDir, attempt: input.attempt ?? 1 } : undefined);
+              const email = stageEmail(this.emailHostForCwd(factoryCwd, input.owner).mailbox, stage, input.runId, input.workspaceDir ? { workspaceDir: input.workspaceDir, attempt: input.attempt ?? 1 } : undefined);
               if (request.type === "email.send") response = { receipt: await email.send(request.input as SendEmailInput) };
               else if (request.type === "email.reply") response = { receipt: await email.reply(request.input as ReplyToEmailInput) };
               else if (request.type === "email.search") response = { result: await email.search(request.input as SearchEmailsInput) };

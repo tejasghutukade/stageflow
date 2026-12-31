@@ -25,9 +25,9 @@ async function setup(kind: "memory" | "local", records = [record(1), record(2)])
   const root = await mkdtemp(path.join(tmpdir(), "sf-email-read-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const server = await mailServer("imap", { mailboxMessages: records }); cleanups.push(() => server.close());
-  const accounts = new EmailAccounts(root);
+  const accounts = await new EmailAccounts(root).open();
   const connection = { host: "127.0.0.1", port: server.port, username: "user", tls: "none" as const, auth: { type: "password" as const, secretRef: "env:MAIL_SECRET" } };
-  const account = accounts.create({ displayName: "Mailbox", address: "agent@example.com", imap: connection, smtp: connection, allowInsecureLocalDevelopment: true, connectionTimeoutMs: 2000 });
+  const account = await accounts.create({ displayName: "Mailbox", address: "agent@example.com", imap: connection, smtp: connection, allowInsecureLocalDevelopment: true, connectionTimeoutMs: 2000 });
   const adapter = kind === "local" ? new LocalEmailAdapter(accounts, { MAIL_SECRET: "fixture-secret" }) : new InMemoryEmailAdapter(accounts);
   if (adapter instanceof InMemoryEmailAdapter) adapter.seedMailbox(account.accountId, records);
   cleanups.push(() => adapter.stop());
@@ -47,7 +47,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} message contr
     expect(server.mailbox.messages[1].flags.has("\\Seen")).toBe(false);
     // A second client can retrieve the same unchanged provider message.
     if (kind === "local") {
-      const second = new LocalEmailAdapter(new EmailAccounts(root), { MAIL_SECRET: "fixture-secret" }); cleanups.push(() => second.stop());
+      const second = new LocalEmailAdapter(await new EmailAccounts(root).open(), { MAIL_SECRET: "fixture-secret" }); cleanups.push(() => second.stop());
       expect((await second.getMessage(message.ref)).text).toBe(message.text);
       expect(server.commands).not.toContain("STORE"); expect(server.commands).not.toContain("SELECT");
     }
@@ -67,12 +67,12 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} message contr
     await expect(adapter.getMessage(messageRef(account, "INBOX", "1", 99))).rejects.toMatchObject({ code: "EMAIL_MESSAGE_NOT_FOUND" });
     const ref = (await adapter.search({ accountId: account.accountId })).messages[0].ref;
     const { accountId: _id, scope: _scope, ...config } = account;
-    const other = accounts.create(config);
+    const other = await accounts.create(config);
     await expect(adapter.getMessage({ ...ref, accountId: other.accountId })).rejects.toMatchObject({ code: "EMAIL_UNAUTHORIZED" });
     server.mailbox.generation = "2";
     if (adapter instanceof InMemoryEmailAdapter) adapter.seedMailbox(account.accountId, server.mailbox.messages, "INBOX", "2");
     await expect(adapter.getMessage(ref)).rejects.toMatchObject({ code: "EMAIL_STALE_REFERENCE" });
-    accounts.update(account.accountId, { enabled: false });
+    await accounts.update(account.accountId, { enabled: false });
     await expect(adapter.getMessage(ref)).rejects.toMatchObject({ code: "EMAIL_ACCOUNT_DISABLED" });
   });
   it("combines exact addresses, subject, false flags, and UTC date edges", async () => {
@@ -123,7 +123,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} message contr
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
     const changedEncoding = cursor.slice(0, -1) + alphabet[alphabet.indexOf(cursor.at(-1)!) + 1];
     const { accountId: _id, scope: _scope, ...config } = account;
-    const other = accounts.create(config);
+    const other = await accounts.create(config);
     for (const patch of [{ cursor: `${cursor.slice(0, -1)}!` }, { cursor: changedEncoding }, { cursor: cursor.replace(/^./, cursor[0] === "A" ? "B" : "A") }, { subject: "Message" }, { sort: "oldest" as const }, { limit: 2 }, { mailbox: "Missing" }, { accountId: other.accountId }]) {
       await expect(adapter.search({ ...query, cursor, ...patch })).rejects.toMatchObject({ code: "EMAIL_INVALID_INPUT" });
     }
@@ -137,7 +137,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} message contr
   });
   it("reports a work limit without partial success and resumes beyond prior pages", async () => {
     const { adapter, account, accounts, server } = await setup(kind, Array.from({ length: 8 }, (_, index) => record(index + 1)));
-    accounts.update(account.accountId, { searchWorkLimit: 2 });
+    await accounts.update(account.accountId, { searchWorkLimit: 2 });
     await expect(adapter.search({ accountId: account.accountId, subject: "absent" })).rejects.toMatchObject({ code: "EMAIL_RESOURCE_LIMIT" });
     await expect(adapter.search({ accountId: account.accountId, limit: 2 })).rejects.toMatchObject({ code: "EMAIL_RESOURCE_LIMIT" });
     const subjects = [];
@@ -148,7 +148,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} message contr
       cursor = result.nextCursor;
     } while (cursor);
     expect(subjects).toEqual(Array.from({ length: 8 }, (_, index) => `Message ${8 - index}`));
-    accounts.update(account.accountId, { searchWorkLimit: 10 });
+    await accounts.update(account.accountId, { searchWorkLimit: 10 });
     expect((await adapter.search({ accountId: account.accountId, subject: "absent" })).messages).toEqual([]);
     expect(server.fetchedSourceBytes).toEqual([]);
     expect((await adapter.search({ accountId: account.accountId })).messages.filter(value => !value.unread)).toHaveLength(1);
@@ -196,7 +196,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} message contr
 });
 it("lists and reads through the actual private child IPC and rejects undeclared operations", async () => {
   const { root, account } = await setup("local", [record(1), record(2), record(3)]);
-  const email = createEmailHost(root); cleanups.push(() => email.stop());
+  const email = createEmailHost(root); await email.accounts.open(); cleanups.push(() => email.stop());
   const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
   const stage = { id: "read", model: "test", system_prompt: "read", email: [{ accountId: account.accountId, operations: ["search", "getMessage"] as ("search" | "getMessage")[] }] };
   try {
@@ -209,7 +209,7 @@ it("lists and reads through the actual private child IPC and rejects undeclared 
 it("rejects unknown and disabled declared accounts before starting a child", async () => {
   const { root, account, accounts } = await setup("local");
   for (const id of ["unknown", account.accountId]) {
-    if (id === account.accountId) accounts.update(id, { enabled: false });
+    if (id === account.accountId) await accounts.update(id, { enabled: false });
     const stage = { id: "read", model: "test", system_prompt: "read", email: [{ accountId: id, operations: ["search" as const] }] };
     // Fresh launcher so instance-cached EmailAccounts re-reads disabled state from disk.
     const launcher = new StageProcessLauncher({ cliEntry: fileURLToPath(new URL("./fixtures/emailReadWorker.mjs", import.meta.url)) });
@@ -219,7 +219,7 @@ it("rejects unknown and disabled declared accounts before starting a child", asy
 });
 it("reads through in-process stage execution and rejects bad account declarations before agent execution", async () => {
   const { root, account } = await setup("local");
-  const email = createEmailHost(root); cleanups.push(() => email.stop());
+  const email = createEmailHost(root); await email.accounts.open(); cleanups.push(() => email.stop());
   const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
   await mkdir(path.join(root, "pipelines")); await mkdir(path.join(root, "stages"));
   await writeFile(path.join(root, "pipelines", "read.pipeline.yaml"), "id: read\nstages:\n  - id: read\n    uses: ../stages/read.yaml\n    entry: true\n");
@@ -244,7 +244,7 @@ it("reads through in-process stage execution and rejects bad account declaration
     if (opened.ok) { expect(await opened.handle.next()).toMatchObject({ status: "completed", result: { ok: true } }); await opened.handle.close(); }
     expect(openedCount).toBe(1);
     expect(await openStageAttempt({ ...input, stage: { ...input.stage, email: [{ accountId: "unknown", operations: ["search"] }] } })).toMatchObject({ ok: false, reason: "EMAIL_ACCOUNT_NOT_FOUND" });
-    email.accounts.update(account.accountId, { enabled: false });
+    await email.accounts.update(account.accountId, { enabled: false });
     expect(await openStageAttempt(input)).toMatchObject({ ok: false, reason: "EMAIL_ACCOUNT_DISABLED" });
     expect(openedCount).toBe(1);
   } finally { if (previous === undefined) delete process.env.MAIL_SECRET; else process.env.MAIL_SECRET = previous; }

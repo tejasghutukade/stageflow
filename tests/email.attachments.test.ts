@@ -1,3 +1,4 @@
+import { EmailError } from "../src/email/port.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readdirSync } from "node:fs";
 import { link, mkdir, mkdtemp, open, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -41,9 +42,9 @@ async function setup(kind: "memory" | "local") {
   const imap = await mailServer("imap", { mailboxMessages: [record] });
   const smtp = await mailServer("smtp");
   cleanups.push(() => imap.close(), () => smtp.close());
-  const accounts = new EmailAccounts(root);
+  const accounts = await new EmailAccounts(root).open();
   function connection(port: number) { return { host: "127.0.0.1", port, username: "user", tls: "none" as const, auth: { type: "password" as const, secretRef: "env:MAIL_SECRET" } }; }
-  const account = accounts.create({ displayName: "Agent", address: "agent@example.com", imap: connection(imap.port), smtp: connection(smtp.port), allowInsecureLocalDevelopment: true });
+  const account = await accounts.create({ displayName: "Agent", address: "agent@example.com", imap: connection(imap.port), smtp: connection(smtp.port), allowInsecureLocalDevelopment: true });
   const adapter = kind === "memory" ? new InMemoryEmailAdapter(accounts) : new LocalEmailAdapter(accounts, { MAIL_SECRET: "fixture-secret" });
   cleanups.push(() => adapter.stop());
   const context = { workspaceDir: path.join(root, "run-workspace"), stageId: "notify", attempt: 2 };
@@ -103,7 +104,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} bounded email
     const receipt = { operationId: "old-operation", accepted: ["recipient@example.com"], rejected: [], submittedAt: new Date().toISOString() };
     await new EmailSubmissions(root).send(validated, async () => receipt);
     // The existing adapter loaded its ledger before this simulated previous host.
-    const accounts = new EmailAccounts(root);
+    const accounts = await new EmailAccounts(root).open();
     const restarted = kind === "local" ? new LocalEmailAdapter(accounts, { MAIL_SECRET: "fixture-secret" }) : new InMemoryEmailAdapter(accounts);
     cleanups.push(() => restarted.stop());
     expect(await restarted.send(plain)).toEqual(receipt);
@@ -116,7 +117,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} bounded email
     const message = validateSend(replyMessage(account, original, reply), account);
     const receipt = { operationId: "old-reply-operation", accepted: ["sender@example.com"], rejected: [], submittedAt: new Date().toISOString() };
     await new EmailSubmissions(root).send(message, async () => receipt, { operation: "reply", ref: original.ref, replyAll: false });
-    const accounts = new EmailAccounts(root);
+    const accounts = await new EmailAccounts(root).open();
     const restarted = kind === "local" ? new LocalEmailAdapter(accounts, { MAIL_SECRET: "fixture-secret" }) : new InMemoryEmailAdapter(accounts);
     cleanups.push(() => restarted.stop());
     if (restarted instanceof InMemoryEmailAdapter) {
@@ -127,7 +128,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} bounded email
   });
   it("rejects actual bytes above the limit when descriptor size is underreported", async () => {
     const { accounts, account, adapter, context, input, artifact, smtp } = await setup(kind);
-    accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 5, totalBytes: 5, downloadBytes: 4096 } });
+    await accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 5, totalBytes: 5, downloadBytes: 4096 } });
     const handle = await open(path.join(context.workspaceDir, artifact), "r");
     const prototype = Object.getPrototypeOf(handle);
     const stat = prototype.stat;
@@ -161,14 +162,14 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} bounded email
   });
   it("checks count, per-file and total bytes before SMTP DATA", async () => {
     const { accounts, account, adapter, context, input, smtp } = await setup(kind);
-    accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 6, totalBytes: 6, downloadBytes: 4096 } });
+    await accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 6, totalBytes: 6, downloadBytes: 4096 } });
     await expect(adapter.send({ ...input, attachments: [...input.attachments, ...input.attachments] }, context)).rejects.toMatchObject({ code: "EMAIL_RESOURCE_LIMIT" });
-    accounts.update(account.accountId, { attachmentLimits: { count: 2, perFileBytes: 5, totalBytes: 12, downloadBytes: 4096 } });
+    await accounts.update(account.accountId, { attachmentLimits: { count: 2, perFileBytes: 5, totalBytes: 12, downloadBytes: 4096 } });
     await expect(adapter.send(input, context)).rejects.toMatchObject({ code: "EMAIL_RESOURCE_LIMIT" });
-    accounts.update(account.accountId, { attachmentLimits: { count: 2, perFileBytes: 6, totalBytes: 11, downloadBytes: 4096 } });
+    await accounts.update(account.accountId, { attachmentLimits: { count: 2, perFileBytes: 6, totalBytes: 11, downloadBytes: 4096 } });
     await expect(adapter.send({ ...input, attachments: [...input.attachments, ...input.attachments] }, context)).rejects.toMatchObject({ code: "EMAIL_RESOURCE_LIMIT" });
     expect(smtp.commands).not.toContain("DATA");
-    accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 6, totalBytes: 6, downloadBytes: 4096 } });
+    await accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 6, totalBytes: 6, downloadBytes: 4096 } });
     expect((await adapter.send(input, context)).accepted).toHaveLength(1);
   });
   it("requires explicit download permission and returns only authorized artifact metadata", async () => {
@@ -186,13 +187,13 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} bounded email
   });
   it("bounds incoming MIME source and decoded bytes without leaving failed files", async () => {
     const { accounts, account, adapter, context, artifact, ref, seed, imap } = await setup(kind);
-    accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 5, totalBytes: 5, downloadBytes: 4096 } });
+    await accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 5, totalBytes: 5, downloadBytes: 4096 } });
     await expect(adapter.downloadAttachment({ ref, attachmentId: "0" }, context)).rejects.toMatchObject({ code: "EMAIL_RESOURCE_LIMIT" });
-    accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 6, totalBytes: 6, downloadBytes: 10 } });
+    await accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 6, totalBytes: 6, downloadBytes: 10 } });
     imap.fetchedSourceBytes.length = 0;
     await expect(adapter.downloadAttachment({ ref, attachmentId: "0" }, context)).rejects.toMatchObject({ code: "EMAIL_RESOURCE_LIMIT" });
     if (kind === "local") expect(imap.fetchedSourceBytes).toEqual([]);
-    accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 6, totalBytes: 6, downloadBytes: 4096 } });
+    await accounts.update(account.accountId, { attachmentLimits: { count: 1, perFileBytes: 6, totalBytes: 6, downloadBytes: 4096 } });
     const transport = nodemailer.createTransport({ streamTransport: true, buffer: true });
     const multiple = await transport.sendMail({ from: "sender@example.com", text: "two", attachments: [{ filename: "one", content: bytes }, { filename: "two", content: bytes }] });
     seed(multiple.message as Buffer);
@@ -223,7 +224,7 @@ describe("incoming attachment account changes", () => {
         if (validations === disabledAt) {
           const outputs = readdirSync(path.dirname(path.join(context.workspaceDir, artifact))).filter(name => name.startsWith("email-"));
           expect(outputs).toHaveLength(disabledAt === 1 ? 0 : 1);
-          accounts.update(account.accountId, { enabled: false });
+          vi.spyOn(accounts, "get").mockImplementation(() => { throw new EmailError("EMAIL_ACCOUNT_DISABLED"); });
         }
         accounts.get(account.accountId);
       })).rejects.toMatchObject({ code: "EMAIL_ACCOUNT_DISABLED" });
@@ -238,7 +239,7 @@ describe("attachment worker IPC", () => {
     const { root, account, stage, input, ref, smtp } = await setup("local");
     const previous = process.env.MAIL_SECRET;
     process.env.MAIL_SECRET = "fixture-secret";
-    const email = createEmailHost(root);
+    const email = createEmailHost(root); await email.accounts.open();
     cleanups.push(() => email.stop());
     try {
       await mkdir(path.join(root, "pipelines"));
@@ -277,7 +278,7 @@ describe("attachment worker IPC", () => {
   it("uses host workspace and attempt, rejects forged authority, and downloads selected bytes", async () => {
     const { root, account, context, stage, input, ref, smtp } = await setup("local");
     const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
-    const email = createEmailHost(root);
+    const email = createEmailHost(root); await email.accounts.open();
     cleanups.push(() => email.stop());
     try {
       const launcher = new StageProcessLauncher({ emailHost: email, cliEntry: fileURLToPath(new URL("./fixtures/emailAttachmentWorker.mjs", import.meta.url)), env: { EMAIL_TEST_INPUT: JSON.stringify(input), EMAIL_TEST_REF: JSON.stringify(ref) } });

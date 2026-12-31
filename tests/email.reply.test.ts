@@ -26,9 +26,9 @@ async function setup(kind: "memory" | "local", records = [record()], options: Pa
   const root = await mkdtemp(path.join(tmpdir(), "sf-email-reply-")); cleanups.push(() => rm(root, { recursive: true, force: true }));
   const imap = await mailServer("imap", { mailboxMessages: records }); cleanups.push(() => imap.close());
   const smtp = await mailServer("smtp", options); cleanups.push(() => smtp.close());
-  const accounts = new EmailAccounts(root);
+  const accounts = await new EmailAccounts(root).open();
   const connection = { host: "127.0.0.1", username: "user", tls: "none" as const, auth: { type: "password" as const, secretRef: "env:MAIL_SECRET" } };
-  const account = accounts.create({ displayName: "Mailbox", address: "agent@example.com", senderAliases: ["alias@example.com"],
+  const account = await accounts.create({ displayName: "Mailbox", address: "agent@example.com", senderAliases: ["alias@example.com"],
     imap: { ...connection, port: imap.port }, smtp: { ...connection, port: smtp.port }, allowInsecureLocalDevelopment: true, connectionTimeoutMs: 2000 });
   const adapter = kind === "local" ? new LocalEmailAdapter(accounts, { MAIL_SECRET: "fixture-secret" }) : new InMemoryEmailAdapter(accounts);
   if (adapter instanceof InMemoryEmailAdapter) adapter.seedMailbox(account.accountId, records);
@@ -120,12 +120,12 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} reply contrac
     await expect(adapter.reply({ ...input, ref: { ...input.ref, id: "invalid" } })).rejects.toMatchObject({ code: "EMAIL_INVALID_INPUT" });
     await expect(adapter.reply({ ...input, ref: messageRef(account, "INBOX", "1", 99) })).rejects.toMatchObject({ code: "EMAIL_MESSAGE_NOT_FOUND" });
     const { accountId: _id, scope: _scope, ...config } = account;
-    const other = accounts.create(config);
+    const other = await accounts.create(config);
     await expect(adapter.reply({ ...input, ref: { ...input.ref, accountId: other.accountId } })).rejects.toMatchObject({ code: "EMAIL_UNAUTHORIZED" });
     imap.mailbox.generation = "2";
     if (adapter instanceof InMemoryEmailAdapter) adapter.seedMailbox(account.accountId, [record()], "INBOX", "2");
     await expect(adapter.reply(input)).rejects.toMatchObject({ code: "EMAIL_STALE_REFERENCE" });
-    accounts.update(account.accountId, { enabled: false });
+    await accounts.update(account.accountId, { enabled: false });
     await expect(adapter.reply(input)).rejects.toMatchObject({ code: "EMAIL_ACCOUNT_DISABLED" });
     await expect(adapter.reply({ ...input, ref: { accountId: "missing", id: "opaque" } })).rejects.toMatchObject({ code: "EMAIL_ACCOUNT_NOT_FOUND" });
   });
@@ -210,7 +210,7 @@ it("scopes reply-only tools and hashes operation keys without tuple collisions o
 
 it("replies through the actual private child IPC with reply-only permissions and no credentials", async () => {
   const { root, account, input, smtp } = await setup("local");
-  const email = createEmailHost(root); cleanups.push(() => email.stop());
+  const email = createEmailHost(root); await email.accounts.open(); cleanups.push(() => email.stop());
   const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
   const stage = { id: "reply", model: "test", system_prompt: "Reply", email: [{ accountId: account.accountId, operations: ["reply" as const] }] };
   try {
@@ -225,7 +225,7 @@ it("replies through the actual private child IPC with reply-only permissions and
 
 it("replies through in-process stage execution with a reply-only grant", async () => {
   const { root, account, input, smtp } = await setup("local");
-  const email = createEmailHost(root); cleanups.push(() => email.stop());
+  const email = createEmailHost(root); await email.accounts.open(); cleanups.push(() => email.stop());
   const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
   await mkdir(path.join(root, "pipelines")); await mkdir(path.join(root, "stages"));
   await writeFile(path.join(root, "pipelines", "reply.pipeline.yaml"), "id: reply\nstages:\n  - id: reply\n    uses: ../stages/reply.yaml\n    entry: true\n");

@@ -36,7 +36,7 @@ describe("email.yaml account startup", () => {
       imap: { ...account.imap, auth: { type: "password", password: "inline-receive-secret" } },
       smtp: { ...account.smtp, auth: { type: "password", secretRef: "inline-send-secret" } },
     }]);
-    const accounts = new EmailAccounts(root);
+    const accounts = await new EmailAccounts(root).open();
     const loaded = accounts.get("personal");
     expect(resolveEmailSecret(loaded.imap, accounts.secrets, {})).toBe("inline-receive-secret");
     expect(resolveEmailSecret(loaded.smtp, accounts.secrets, {})).toBe("inline-send-secret");
@@ -45,7 +45,7 @@ describe("email.yaml account startup", () => {
     const persisted = await readFile(savedPath(root), "utf8");
     expect(persisted).not.toContain("inline-receive-secret");
     expect(persisted).not.toContain("inline-send-secret");
-    const reloaded = new EmailAccounts(root);
+    const reloaded = await new EmailAccounts(root).open();
     expect(resolveEmailSecret(reloaded.get("personal").smtp, reloaded.secrets, {})).toBe("inline-send-secret");
   });
   it("keeps inline secrets in the owning bag only", async () => {
@@ -60,8 +60,8 @@ describe("email.yaml account startup", () => {
       imap: { ...account.imap, auth: { type: "password", password: "secret-from-b" } },
       smtp: { ...account.smtp, auth: { type: "password", password: "secret-from-b-smtp" } },
     }]);
-    const a = new EmailAccounts(rootA);
-    const b = new EmailAccounts(rootB);
+    const a = await new EmailAccounts(rootA).open();
+    const b = await new EmailAccounts(rootB).open();
     expect(resolveEmailSecret(a.get("personal").imap, a.secrets, {})).toBe("secret-from-a");
     expect(resolveEmailSecret(b.get("personal").imap, b.secrets, {})).toBe("secret-from-b");
     expect(() => resolveEmailSecret(a.get("personal").imap, b.secrets, {})).toThrow("EMAIL_AUTH_FAILED");
@@ -74,7 +74,7 @@ describe("email.yaml account startup", () => {
       smtp: { ...account.smtp, host: "smtp.gmail.com", auth: { type: "password", password: "abcd efgh ijkl mnop" } },
       imap: { ...account.imap, auth: { type: "password", password: "abcd efgh ijkl mnop" } },
     }]);
-    const accounts = new EmailAccounts(root);
+    const accounts = await new EmailAccounts(root).open();
     const loaded = accounts.get("personal");
     expect(resolveEmailSecret(loaded.smtp, accounts.secrets, {})).toBe("abcdefghijklmnop");
     expect(resolveEmailSecret(loaded.imap, accounts.secrets, {})).toBe("abcd efgh ijkl mnop");
@@ -88,11 +88,11 @@ describe("email.yaml account startup", () => {
       attachmentLimits: { count: 2, perFileBytes: 1000, totalBytes: 2000, downloadBytes: 3000 },
       imap: { ...input().imap, auth: { type: "oauth2", secretRef: "env:MAIL_TOKEN", expiresAt: "2027-01-01T00:00:00Z" } } };
     await configure(root, [{ ...input(), accountId: "company-inbox" }, full]);
-    const accounts = new EmailAccounts(root);
+    const accounts = await new EmailAccounts(root).open();
     expect(accounts.get("company-inbox")).toMatchObject({ accountId: "company-inbox", folders: ["INBOX"], enabled: true,
       imap: { tls: "implicit" }, smtp: { tls: "starttls" }, sentCopyPolicy: "provider-managed" });
     expect(accounts.get("support-inbox", false)).toMatchObject(full);
-    expect(new EmailAccounts(root).list()).toEqual(accounts.list());
+    expect((await new EmailAccounts(root).open()).list()).toEqual(accounts.list());
     expect(JSON.parse(await readFile(savedPath(root), "utf8")).yamlManagedAccountIds).toEqual(["company-inbox", "support-inbox"]);
     expect((await stat(savedPath(root))).mode & 0o777).toBe(0o600);
     const stage = { id: "inspect", model: "test", system_prompt: "Inspect", email: [{ accountId: "company-inbox", operations: ["search" as const] }] };
@@ -103,71 +103,71 @@ describe("email.yaml account startup", () => {
   });
   it("preserves HTTP accounts when the file is absent and prevents file ownership conflicts", async () => {
     const root = await workspace();
-    const original = new EmailAccounts(root);
-    const http = original.create(input());
-    expect(new EmailAccounts(root).list()).toEqual([http]);
+    const original = await new EmailAccounts(root).open();
+    const http = await original.create(input());
+    expect((await new EmailAccounts(root).open()).list()).toEqual([http]);
     const before = await readFile(savedPath(root), "utf8");
     await configure(root, [{ ...input(), accountId: "new-file-account" }, { ...input(), accountId: http.accountId }]);
-    expect(() => new EmailAccounts(root)).toThrow("EMAIL_OPERATION_CONFLICT");
+    await expect(new EmailAccounts(root).open()).rejects.toThrow("EMAIL_OPERATION_CONFLICT");
     expect(await readFile(savedPath(root), "utf8")).toBe(before);
     expect(original.list()).toEqual([http]);
   });
   it("syncs edits and removals once, preserves other accounts and does not reload an active instance", async () => {
     const root = await workspace();
-    const http = new EmailAccounts(root).create(input());
+    const http = await (await new EmailAccounts(root).open()).create(input());
     await configure(root, [{ ...input(), accountId: "company-inbox" }, { ...input(), accountId: "support-inbox" }]);
-    const active = new EmailAccounts(root);
+    const active = await new EmailAccounts(root).open();
     const health = { accountId: "company-inbox", checkedAt: "2026-10-05T00:00:00Z", capabilities: { operations: [], searchFields: [], idle: false } };
-    active.recordHealth(health);
-    active.recordHealth({ ...health, accountId: http.accountId });
+    await active.recordHealth(health);
+    await active.recordHealth({ ...health, accountId: http.accountId });
     await configure(root, [{ ...input(), accountId: "company-inbox", displayName: "Updated", imap: { ...input().imap, auth: { type: "password", secretRef: "env:ROTATED" } } }]);
     expect(active.get("company-inbox").displayName).toBe("Company inbox");
     const writable = EmailAccounts.prototype as unknown as { persist(): void };
     const persist = vi.spyOn(writable, "persist");
-    const updated = new EmailAccounts(root);
+    const updated = await new EmailAccounts(root).open();
     expect(persist).toHaveBeenCalledTimes(1);
     expect(updated.get("company-inbox")).toMatchObject({ displayName: "Updated", imap: { auth: { secretRef: "env:ROTATED" } } });
     expect(updated.get("support-inbox", false).enabled).toBe(false);
     expect(updated.get(http.accountId)).toEqual(http);
     expect(updated.health("company-inbox")).toBeUndefined();
     expect(updated.health(http.accountId)).toEqual({ ...health, accountId: http.accountId });
-    expect(() => updated.update("support-inbox", { enabled: true })).toThrow("EMAIL_OPERATION_CONFLICT");
-    expect(() => updated.remove("company-inbox")).toThrow("EMAIL_OPERATION_CONFLICT");
+    await expect(updated.update("support-inbox", { enabled: true })).rejects.toThrow("EMAIL_OPERATION_CONFLICT");
+    await expect(updated.remove("company-inbox")).rejects.toThrow("EMAIL_OPERATION_CONFLICT");
     persist.mockRestore();
     await configure(root, [{ ...input(), accountId: "support-inbox" }]);
-    expect(new EmailAccounts(root).get("support-inbox").enabled).toBe(true);
+    expect((await new EmailAccounts(root).open()).get("support-inbox").enabled).toBe(true);
   });
   it("disables file accounts on missing or empty files without deleting IDs", async () => {
     for (const absent of [false, true]) {
       const root = await workspace();
-      const http = new EmailAccounts(root).create(input());
+      const http = await (await new EmailAccounts(root).open()).create(input());
       await configure(root, [{ ...input(), accountId: "company-inbox" }]);
-      new EmailAccounts(root);
+      await new EmailAccounts(root).open();
       if (absent) await rm(path.join(root, "email.yaml")); else await configure(root, []);
-      const accounts = new EmailAccounts(root);
+      const accounts = await new EmailAccounts(root).open();
       expect(accounts.get("company-inbox", false).enabled).toBe(false);
       expect(accounts.get(http.accountId)).toEqual(http);
-      expect(() => accounts.update("company-inbox", { enabled: true })).toThrow("EMAIL_OPERATION_CONFLICT");
+      await expect(accounts.update("company-inbox", { enabled: true })).rejects.toThrow("EMAIL_OPERATION_CONFLICT");
       expect(JSON.parse(await readFile(savedPath(root), "utf8")).yamlManagedAccountIds).toEqual(["company-inbox"]);
     }
   });
   it("makes no write or health reset for unchanged normalized settings", async () => {
     const root = await workspace();
     await configure(root, [{ ...input(), accountId: "company-inbox" }]);
-    const first = new EmailAccounts(root);
+    const first = await new EmailAccounts(root).open();
     const health = { accountId: "company-inbox", checkedAt: "2026-10-05T00:00:00Z", capabilities: { operations: [], searchFields: [], idle: false } };
-    first.recordHealth(health);
+    await first.recordHealth(health);
     const before = await readFile(savedPath(root), "utf8");
     await configure(root, [{ ...input(), accountId: "company-inbox", enabled: true, folders: ["INBOX"], sentCopyPolicy: "provider-managed" }]);
     const persist = vi.spyOn(EmailAccounts.prototype as unknown as { persist(): void }, "persist");
-    const repeated = new EmailAccounts(root);
+    const repeated = await new EmailAccounts(root).open();
     expect(persist).not.toHaveBeenCalled(); expect(repeated.health("company-inbox")).toEqual(health);
     expect(await readFile(savedPath(root), "utf8")).toBe(before);
   });
   it("rejects malformed, duplicate, oversized, secret-bearing or unsupported input before any write", async () => {
     const root = await workspace();
-    const original = new EmailAccounts(root);
-    const http = original.create(input());
+    const original = await new EmailAccounts(root).open();
+    const http = await original.create(input());
     const before = await readFile(savedPath(root), "utf8");
     const good = { ...input(), accountId: "company-inbox" };
     const invalid = [
@@ -187,7 +187,7 @@ describe("email.yaml account startup", () => {
     for (const content of invalid) {
       await writeFile(path.join(root, "email.yaml"), content);
       let error: unknown;
-      try { new EmailAccounts(root); } catch (fault) { error = fault; }
+      try { await new EmailAccounts(root).open(); } catch (fault) { error = fault; }
       expect(error).toBeDefined(); expect(String(error)).not.toContain("PRIVATE_SECRET");
       expect(String(error)).not.toContain(content);
       expect(await readFile(savedPath(root), "utf8")).toBe(before);
@@ -198,23 +198,23 @@ describe("email.yaml account startup", () => {
   it("leaves durable and existing memory state unchanged if synchronization cannot persist", async () => {
     const root = await workspace();
     await configure(root, [{ ...input(), accountId: "company-inbox" }]);
-    const original = new EmailAccounts(root);
+    const original = await new EmailAccounts(root).open();
     const before = await readFile(savedPath(root), "utf8");
     await configure(root, [{ ...input(), accountId: "company-inbox", displayName: "Changed" }, { ...input(), accountId: "second" }]);
     vi.spyOn(EmailAccounts.prototype as unknown as { persist(): void }, "persist").mockImplementation(() => { throw new Error("PRIVATE_SECRET"); });
-    expect(() => new EmailAccounts(root)).toThrow("EMAIL_STORAGE_FAILED");
+    await expect(new EmailAccounts(root).open()).rejects.toThrow("EMAIL_STORAGE_FAILED");
     expect(await readFile(savedPath(root), "utf8")).toBe(before);
     expect(original.list()).toHaveLength(1); expect(original.get("company-inbox").displayName).toBe("Company inbox");
   });
   it("rejects a directory as the startup file", async () => {
     const root = await workspace();
     await mkdir(path.join(root, "email.yaml"));
-    expect(() => new EmailAccounts(root)).toThrow("EMAIL_INVALID_INPUT");
+    await expect(new EmailAccounts(root).open()).rejects.toThrow("EMAIL_INVALID_INPUT");
   });
   it.skipIf(process.platform === "win32")("rejects a FIFO without waiting for a writer", async () => {
     const root = await workspace();
     execFileSync("mkfifo", [path.join(root, "email.yaml")]);
-    expect(() => new EmailAccounts(root)).toThrow("EMAIL_INVALID_INPUT");
+    await expect(new EmailAccounts(root).open()).rejects.toThrow("EMAIL_INVALID_INPUT");
   });
   it("loads the normal HTTP host and stage grants without sending or testing SMTP", async () => {
     const root = await workspace();
@@ -232,7 +232,7 @@ describe("email.yaml account startup", () => {
     const response = await (await fetch(`${host.url}/api/email/accounts`)).text();
     expect(response).toContain("company-inbox"); expect(response).not.toContain("fixture-secret");
     const stage = { id: "inspect", model: "test", system_prompt: "Inspect", email: [{ accountId: "company-inbox", operations: ["search" as const] }] };
-    const email = createEmailHost(root); cleanup.push(() => email.stop());
+    const email = createEmailHost(root); await email.accounts.open(); cleanup.push(() => email.stop());
     validateStageEmailAccounts(email.accounts, stage);
     expect(await stageEmail(email.mailbox, stage, "run").search({ accountId: "company-inbox" })).toEqual({ messages: [] });
     for (const method of ["PATCH", "DELETE"]) {

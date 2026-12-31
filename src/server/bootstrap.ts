@@ -535,7 +535,8 @@ async function bootstrapAsHost(
   const rootDir = options.rootDir ?? ctx.projectRoot;
   // Validate project account configuration before starting host resources.
   const oauthSessions = createOAuthLoginSessionManager();
-  const emailHost = createEmailHost(rootDir);
+  const emailHost = createEmailHost(rootDir, hostOwner);
+  await emailHost.accounts.open();
   const sessionArtifacts = createSessionArtifactScope();
   const consoleLogin = createConsoleLogin();
   const workspaceCatalogState = createWorkspaceCatalogState();
