@@ -70,6 +70,14 @@ export {
 } from "../config/catalogSource.js";
 
 export {
+  HostConfigStoreError,
+  type HostConfigKey,
+  type HostConfigStore,
+  type HostConfigStoreErrorCode,
+} from "../config/hostConfigStore.js";
+export { MemoryHostConfigStore } from "../config/memoryHostConfigStore.js";
+
+export {
   TIMER_KINDS,
   type TimerStore,
   type TimerKind,

@@ -19,6 +19,8 @@ import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { BlobStore } from "../blobs/blobStore.js";
 import type { EmailTriggerStorePort } from "../email/triggerStorePort.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
+import { claimHostConfigStore, HOST_CONFIG_STORE_CONFLICT } from "../config/hostConfigSelection.js";
+import type { HostConfigStore } from "../config/hostConfigStore.js";
 import type { CatalogDefinitionStore } from "../catalog/definitionStore.js";
 import type { RunEventStore } from "../engine/eventStore.js";
 import type { InboundEventStore } from "../inbound/inboundEventStore.js";
@@ -96,6 +98,13 @@ export type HostStores = {
    * injected run store that has none. Must pass `defineCatalogDefinitionStoreConformance`.
    */
   catalog?: CatalogDefinitionStore;
+  /**
+   * Channel connections, A2A configuration, the console's MCP servers and email accounts, per owner. Default: today's
+   * files (`connections.yaml`, `a2a.yaml`, `mcp/.mcp.json`, `.stageflow/email-accounts.json`). With one given, none
+   * of those files is read or written, project-root `connections.yaml` and `a2a.yaml` included. Secrets they name go
+   * to `secrets`. Must pass `defineHostConfigStoreConformance`. Hosts running in one process must agree on it.
+   */
+  config?: HostConfigStore;
 };
 
 export type CreateHostOptions = {
@@ -277,9 +286,19 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
     if (error instanceof Error && error.message === SECRET_SOURCE_CONFLICT) throw new CreateHostError(error.message);
     throw error;
   }
+  let uninstallConfig: () => void;
+  try {
+    uninstallConfig = claimHostConfigStore(stores.config);
+  } catch (error) {
+    uninstallSecrets();
+    uninstallBlobs();
+    if (error instanceof Error && error.message === HOST_CONFIG_STORE_CONFLICT) throw new CreateHostError(error.message);
+    throw error;
+  }
   const releaseWorker = workerBlocked ? claimStageWorkerUnavailable() : () => {};
   const uninstall = () => {
     releaseWorker();
+    uninstallConfig();
     uninstallSecrets();
     uninstallBlobs();
   };

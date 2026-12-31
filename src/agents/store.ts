@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import path from "node:path";
+import { agentProjectKey } from "./projectKey.js";
 import { parseUiPart, type UiPart } from "../artifacts/uiPart.js";
 import { agentDefinitionSchema, type AgentDefinition, type AgentIssue } from "../config/loadAgent.js";
 
@@ -187,6 +186,4 @@ export type SessionStats = {
   costTotal: number | null;
 };
 
-export function agentProjectKey(projectRoot: string): string {
-  return createHash("sha256").update(path.resolve(projectRoot)).digest("hex").slice(0, 16);
-}
+export { agentProjectKey };
