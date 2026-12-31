@@ -171,7 +171,7 @@ Same flag/env applies to `sf ui`. Stateless mode uses per-request create/teardow
 
 ## Audit and who changed a run
 
-Each call that changes a run writes one `audit` log record, over HTTP (the console and `sf runs` use it) and MCP, refused calls included: `caller_id`, `surface`, `action`, `target_run_id`, `target_stage_id` for stage actions, `outcome`, and `client` and `actor_id` when known. Actions: `answer_gate`, `decide_feedback_loop`, `retry_stage`, `resume_stage`, `recover_stage`, `stop_recovery`, `abandon_stage`, `cancel_run`, `delete_run`, `gc_runs`. A `gc_runs` record is written only when GC executes, not for a dry run, and names no run; the `run_retention_sweep` log line has the counts.
+Each call that changes a run writes one `audit` log record, over HTTP (the console and `sf runs` use it) and MCP: `caller_id`, `surface`, `action`, `target_run_id`, `target_stage_id` for stage actions, `outcome`, and `client` and `actor_id` when known. Actions: `answer_gate`, `decide_feedback_loop`, `retry_stage`, `resume_stage`, `recover_stage`, `stop_recovery`, `abandon_stage`, `cancel_run`, `delete_run`, `gc_runs`. An operation that was attempted and refused (for example a run in the wrong state) is recorded with `outcome: "error"`. A request turned away before that is not recorded: a missing or under-scoped token, another owner's run, and some input validation errors (a malformed body or missing field). A `gc_runs` record is written only when GC executes, not for a dry run, and names no run; the `run_retention_sweep` log line has the counts.
 
 The run also keeps who did it, in the run store:
 
