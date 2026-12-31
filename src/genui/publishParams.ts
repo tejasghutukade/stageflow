@@ -168,6 +168,7 @@ export async function publishBodyFromToolParams(
     ...(typeof record.summary === "string" ? { summary: scrubSecrets(record.summary) } : {}),
     bytes,
     ...liveManifestFields(record),
+    ...(typeof record.path === "string" ? { sourcePath: record.path } : {}),
   };
 }
 

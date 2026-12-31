@@ -33,6 +33,7 @@ import type {
   ArtifactSnapshotRow,
   ArtifactStorePort,
   ArtifactVersionRow,
+  RunFileRow,
   ArtifactVersionSummaryRow,
   OriginApprovalRow,
   PromoteSessionOutcome,
@@ -44,6 +45,8 @@ import type {
 export type MemoryArtifactInput = Omit<ArtifactRow, "content_type" | "size_bytes" | "manifest_json">;
 
 export type MemoryVersionInput = ArtifactVersionRow & { created_at: string; pinned?: boolean };
+
+type RunFile = { runId: string; path: string; stageId: string; attempt: number; key: string; version: number };
 
 type Entry = {
   artifact: MemoryArtifactInput;
@@ -61,6 +64,7 @@ export type MemoryArtifactStoreOptions = {
 export class MemoryArtifactStore implements ArtifactStorePort {
   private readonly owners = new Map<string, Map<string, Entry>>();
   private readonly attempts = new Map<string, Array<StageAttemptRef & { key: string; version: number }>>();
+  private readonly runFiles = new Map<string, Map<string, RunFile>>();
 
   constructor(private readonly options: MemoryArtifactStoreOptions = {}) {}
 
@@ -84,8 +88,17 @@ export class MemoryArtifactStore implements ArtifactStorePort {
     });
   }
 
+  private recordRunFile(owner: OwnerScope, key: string, version: number, attempt: AttemptPublishInput): void {
+    if (attempt.path === undefined) return;
+    let files = this.runFiles.get(owner.id);
+    if (files === undefined) this.runFiles.set(owner.id, (files = new Map()));
+    const { runId, stageId, path } = attempt;
+    files.set(`${runId}\0${path}`, { runId, path, stageId, attempt: attempt.attempt, key, version });
+  }
+
   private recordAttempt(owner: OwnerScope, key: string, version: number, attempt: AttemptPublishInput | null): void {
     if (attempt === null) return;
+    this.recordRunFile(owner, key, version, attempt);
     const list = this.attempts.get(owner.id) ?? [];
     const kept = list.filter(
       (row) => !(row.runId === attempt.runId && row.stageId === attempt.stageId && row.attempt === attempt.attempt && row.key === key),
@@ -276,6 +289,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
   }
 
   async expireIndexedRun(owner: OwnerScope, runId: string, reason: ArtifactExpiredReason, now: string): Promise<void> {
+    if (reason === "run_deleted" || reason === "run_purged") this.dropRunFiles(owner, (file) => file.runId === runId);
     for (const entry of this.all(owner)) {
       const { artifact } = entry;
       if (artifact.origin === "indexed" && artifact.source_run_id === runId && artifact.status === "available" && artifact.deleted_at === null) {
@@ -471,12 +485,47 @@ export class MemoryArtifactStore implements ArtifactStorePort {
   async listVersionsForPrune(owner: OwnerScope, storageKey: string): Promise<VersionPruneRow[]> {
     return [...(this.entries(owner).get(storageKey)?.versions ?? [])]
       .sort((a, b) => b.version - a.version)
-      .map((version) => ({ version: version.version, pinned: version.pinned === true, storage: version.storage }));
+      .map((version) => ({
+        version: version.version,
+        pinned: version.pinned === true,
+        storage: version.storage,
+        ...([...(this.runFiles.get(owner.id)?.values() ?? [])].some((file) => file.key === storageKey && file.version === version.version)
+          ? { runFile: true }
+          : {}),
+      }));
   }
 
   async deleteVersionRow(owner: OwnerScope, storageKey: string, version: number): Promise<void> {
     const entry = this.entries(owner).get(storageKey);
     if (entry !== undefined) entry.versions = entry.versions.filter((item) => item.version !== version);
+    this.dropRunFiles(owner, (file) => file.key === storageKey && file.version === version);
+  }
+
+  async listRunFiles(owner: OwnerScope, runId: string): Promise<RunFileRow[]> {
+    const rows: RunFileRow[] = [];
+    for (const file of this.runFiles.get(owner.id)?.values() ?? []) {
+      if (file.runId !== runId) continue;
+      const entry = this.entries(owner).get(file.key);
+      const version = entry?.versions.find((item) => item.version === file.version);
+      if (entry === undefined || entry.artifact.deleted_at !== null || !version?.relative_path) continue;
+      rows.push({
+        path: file.path,
+        stage_id: file.stageId,
+        attempt: file.attempt,
+        storage_key: file.key,
+        version: file.version,
+        relative_path: version.relative_path,
+        content_hash: version.content_hash,
+        size_bytes: version.size_bytes,
+      });
+    }
+    return rows.sort((a, b) => compare(a.path, b.path));
+  }
+
+  private dropRunFiles(owner: OwnerScope, drop: (file: RunFile) => boolean): void {
+    const files = this.runFiles.get(owner.id);
+    if (files === undefined) return;
+    for (const [id, file] of files) if (drop(file)) files.delete(id);
   }
 
   async listAttemptPublishKeys(owner: OwnerScope, attempt: StageAttemptRef): Promise<string[]> {
@@ -930,6 +979,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
 
   async deleteArtifactRows(owner: OwnerScope, storageKey: string, _options?: { keepAttemptPublishes?: boolean }): Promise<void> {
     this.owners.get(owner.id)?.delete(storageKey);
+    this.dropRunFiles(owner, (file) => file.key === storageKey);
   }
 }
 

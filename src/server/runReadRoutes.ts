@@ -2,7 +2,8 @@ import { getRequestOwner } from "../owner/context.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { isHtmlContentPath, STATIC_HTML_CONTENT_SECURITY_POLICY } from "../artifacts/content.js";
-import { artifactMediaType, classifyArtifactContent, readRunArtifact, readRunArtifactBytes } from "../runread/readArtifact.js";
+import { artifactMediaType, classifyArtifactContent, missingRunFiles, readRunArtifactOrPublished } from "../runread/readArtifact.js";
+import { listRunPublishedFiles } from "../artifacts/runFiles.js";
 import { getRunDiff, listCheckoutChanges, readCheckoutFileBytes } from "../runread/checkout.js";
 import { readStageVerificationHistory } from "../runstore/verificationHistory.js";
 import { projectWaitingGates } from "../runread/waitingGates.js";
@@ -18,6 +19,33 @@ import { getNamedSecrets } from "../logging/namedSecrets.js";
 import { mapStoreLookupError } from "./operatorResults.js";
 import type { ListRunsFilter, RunStatus } from "../runstore/port.js";
 import { runsGetCall, type Json, decodePathSegment } from "./routeSupport.js";
+
+/** Lists a stage's published files that its workspace lost, so the run detail still names them. */
+async function withLostStageFiles<T extends { stages?: Array<{ stage_id: string; artifacts?: string[] }> }>(
+  store: RunStore,
+  artifacts: ArtifactStorePort | undefined,
+  runId: string,
+  detail: T,
+): Promise<T> {
+  if (!artifacts || !Array.isArray(detail.stages)) return detail;
+  try {
+    const files = await listRunPublishedFiles(artifacts, getRequestOwner(), runId);
+    if (files.length === 0) return detail;
+    const lost = new Set(await missingRunFiles(store, runId, files.map((file) => file.path)));
+    return {
+      ...detail,
+      stages: detail.stages.map((stage) => {
+        const listed = stage.artifacts ?? [];
+        const extra = files
+          .filter((file) => file.stage_id === stage.stage_id && lost.has(file.path) && !listed.includes(file.path))
+          .map((file) => file.path);
+        return extra.length > 0 ? { ...stage, artifacts: [...listed, ...extra].sort() } : stage;
+      }),
+    };
+  } catch {
+    return detail;
+  }
+}
 
 async function withPublishedStageArtifacts<T extends { stages?: Array<{ stage_id: string }> }>(
   store: RunStore,
@@ -99,15 +127,17 @@ export async function handleRunReadRoutes(
     }
     try {
       const mediaType = artifactMediaType(artifactPath);
+      const bytes = await runsGetCall(() =>
+        readRunArtifactOrPublished(store, deps.artifacts ?? hostArtifactStore(store), getRequestOwner(), runId, artifactPath),
+      );
       if (mediaType !== undefined) {
-        const bytes = await runsGetCall(() => readRunArtifactBytes(store, getRequestOwner(), runId, artifactPath));
         res.writeHead(200, {
           "Content-Type": mediaType,
           "Content-Length": bytes.length,
         });
         res.end(bytes);
       } else {
-        const content = await runsGetCall(() => readRunArtifact(store, getRequestOwner(), runId, artifactPath));
+        const content = bytes.toString("utf8");
         if (isHtmlContentPath(artifactPath)) {
           res.writeHead(200, {
             "Content-Type": "text/plain; charset=utf-8",
@@ -308,7 +338,10 @@ export async function handleRunReadRoutes(
     if (rest && !rest.includes("/")) {
       try {
         const detail = await runsGetCall(() => store.readRun(getRequestOwner(), decodePathSegment(rest)));
-        json(res, 200, await withPublishedStageArtifacts(store, deps.artifacts ?? hostArtifactStore(store), decodePathSegment(rest), runDetailWithRedactedManifest(detail)));
+        const runId = decodePathSegment(rest);
+        const artifacts = deps.artifacts ?? hostArtifactStore(store);
+        const listed = await withLostStageFiles(store, artifacts, runId, runDetailWithRedactedManifest(detail));
+        json(res, 200, await withPublishedStageArtifacts(store, artifacts, runId, listed));
       } catch (err) {
         const mapped = mapStoreLookupError(err, { policy: "run" });
         json(res, 404, { error: mapped.error });
