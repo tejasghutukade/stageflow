@@ -47,6 +47,9 @@ export class ChannelHost {
   readonly ownerWide: boolean;
   private loaded: ChannelRegistry | undefined;
   private opening: Promise<void> | undefined;
+  /** Reads started, and the newest one `loaded` came from: a read that finishes late never replaces a newer one. */
+  private reads = 0;
+  private applied = 0;
   private releasing: Promise<void> | undefined;
   constructor(cwd: string, private readonly options: ChannelHostOptions) {
     this.cwd = path.resolve(cwd);
@@ -76,7 +79,12 @@ export class ChannelHost {
 
   /** Re-reads the connections after an edit. A configuration that no longer loads keeps the old registry. */
   async reload(): Promise<void> {
-    this.loaded = await ChannelRegistry.open({ cwd: this.cwd, ...registryOptions(this.options) });
+    const read = ++this.reads;
+    const registry = await ChannelRegistry.open({ cwd: this.cwd, ...registryOptions(this.options) });
+    if (read > this.applied) {
+      this.applied = read;
+      this.loaded = registry;
+    }
   }
 
   /** Stops accepting sends and waits for the ones already in flight. */

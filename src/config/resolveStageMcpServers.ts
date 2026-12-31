@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { STAGEFLOW_MCP_SERVER_NAME } from "../agent/claudeTools.js";
-import { getRequestOwner, requestOwnerOr } from "../owner/context.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { getRequestOwner, isConfinedOwner } from "../owner/context.js";
+import { requestOwnerOrLocal } from "./fileHostConfigStore.js";
+import { hostOwnerOnlyMessage, hostOwnerOnlyReason, remoteOnlyFields } from "./mcpRemoteOnly.js";
 import {
   isMcpHostFailure,
   mcpEnvAllowNames,
@@ -12,7 +13,7 @@ import {
 import type { FrozenHostLoginServer } from "./hostLoginMcp.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { listCachedMcpTools } from "./mcpToolCache.js";
-import { mcpStoredGrantStatus } from "./mcpOAuth.js";
+import { mcpStoredGrantStatus, ownerHasStoredSignIns } from "./mcpOAuth.js";
 import { assertSafeMcpUrl, McpUrlPolicyError } from "./mcpRedaction.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { getNamedSecrets } from "../logging/namedSecrets.js";
@@ -157,7 +158,7 @@ export function parseMcpCatalog(
 async function hostServersOrThrow(scope: McpResolveScope): Promise<Record<string, Record<string, unknown>>> {
   // Each owner has its own console servers. Validation reads names only and also runs with no request (a library
   // caller), which is the local owner's; anything that would use a server needs its owner.
-  const owner = scope.kind === "validate" ? requestOwnerOr(LOCAL_OWNER) : getRequestOwner();
+  const owner = scope.kind === "validate" ? requestOwnerOrLocal() : getRequestOwner();
   try {
     return await readHostMcpServers(undefined, owner);
   } catch (err) {
@@ -634,6 +635,11 @@ function scopeForResolve(options: ResolveStageMcpOptions): McpResolveScope | und
   return options.scope;
 }
 
+function assertRemoteOnly(name: string, entry: Record<string, unknown>, filled: boolean): void {
+  const reason = hostOwnerOnlyReason(entry, filled);
+  if (reason !== undefined) throw new StageMcpError(hostOwnerOnlyMessage(name, reason), "capability_disabled");
+}
+
 export async function resolveStageMcpServersDetailed(
   options: ResolveStageMcpOptions,
 ): Promise<StageMcpResolution> {
@@ -663,9 +669,12 @@ export async function resolveStageMcpServersDetailed(
   const servers: ResolvedMcpServers = {};
   const origins: Record<string, McpServerOrigin> = {};
   const setups: Record<string, McpSetup> = {};
+  // An owner other than the Host's owner reaches URL servers only, whoever saved the entry.
+  const remoteOnly = scope?.kind !== "validate" && isConfinedOwner();
   for (const name of allowlist) {
     const current = catalog.servers[name]!;
     origins[name] = catalog.origins[name] ?? "project";
+    if (remoteOnly) assertRemoteOnly(name, current, false);
     assertEntryShape(name, current);
     const pinned = options.pinnedSetups?.[name];
     const entry = pinned !== undefined ? applyPinnedSetup(name, current, pinned) : current;
@@ -676,7 +685,9 @@ export async function resolveStageMcpServersDetailed(
         "capability_disabled",
       );
     }
-    servers[name] = interpolateServer(entry, env, name, options.projectRoot, options.stageId);
+    servers[name] = interpolateServer(remoteOnly ? remoteOnlyFields(entry) : entry, env, name, options.projectRoot, options.stageId);
+    // Again on the filled values: a secret may hold what the entry did not.
+    if (remoteOnly) assertRemoteOnly(name, servers[name]!, true);
     if (scope?.kind !== "validate") assertResolvedUrlSafe(name, servers[name]!);
   }
   return { servers, origins, setups };
@@ -712,8 +723,11 @@ export function partitionHostLogin(
 ): { hostLogin: readonly FrozenHostLoginServer[]; worker: ResolvedMcpServers } {
   const hostLogin: FrozenHostLoginServer[] = [];
   const worker: ResolvedMcpServers = {};
+  // An owner with no stored sign-in connects like any server that needs none, with the headers it declares.
   const blocked =
-    options.workspaceSourced === true || options.bindingKind === "repository";
+    options.workspaceSourced === true ||
+    options.bindingKind === "repository" ||
+    !ownerHasStoredSignIns(requestOwnerOrLocal());
   for (const [name, entry] of Object.entries(resolution.servers)) {
     const url = typeof entry.url === "string" ? entry.url : undefined;
     const hostLoginServer =

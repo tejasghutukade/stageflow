@@ -6,7 +6,8 @@ import { z } from "zod";
 import { agentProjectKey } from "../agents/projectKey.js";
 import { hostConfigStore } from "../config/hostConfigSelection.js";
 import { isHostConfigConflict, type HostConfigKey } from "../config/hostConfigStore.js";
-import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import { requestOwnerOrLocal } from "../config/fileHostConfigStore.js";
 import { EmailError, type EmailAccountStatus } from "./port.js";
 import { attachmentLimitsSchema } from "./attachments.js";
 
@@ -147,7 +148,7 @@ export class EmailAccounts {
   private changes: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<(accountId: string) => void>();
 
-  constructor(cwd: string, secrets: EmailSecretBag = createMemorySecretBag(), owner: OwnerScope = LOCAL_OWNER) {
+  constructor(cwd: string, secrets: EmailSecretBag = createMemorySecretBag(), owner: OwnerScope = requestOwnerOrLocal()) {
     this.scope = path.resolve(cwd);
     this.secrets = secrets;
     this.owner = owner;
@@ -217,8 +218,9 @@ export class EmailAccounts {
    * Saves what `apply` makes of the current state, one change at a time. `apply` must not mutate the state; when the
    * saved text changed underneath, it is read again and `apply` runs on that. Undefined means nothing to save.
    */
-  private change(apply: () => AccountState | undefined): Promise<void> {
+  private change(apply: () => AccountState | undefined, fresh = false): Promise<void> {
     const run = this.changes.then(async () => {
+      if (fresh) await this.read();
       for (let attempt = 1; ; attempt += 1) {
         const next = apply();
         if (!next) return;
@@ -297,12 +299,19 @@ export class EmailAccounts {
     this.get(accountId, false);
     return structuredClone(this.state.health[accountId]);
   }
-  async recordHealth(status: EmailAccountStatus): Promise<void> {
+  /**
+   * Saves a check's result, unless a newer one is saved. `checked` is the account as it was checked: when the saved
+   * one is no longer that, nothing is saved and this throws.
+   */
+  async recordHealth(status: EmailAccountStatus, checked?: EmailAccount): Promise<void> {
     await this.open();
     await this.change(() => {
-      this.get(status.accountId);
+      const current = this.get(status.accountId);
+      if (checked !== undefined && JSON.stringify(current) !== JSON.stringify(checked)) throw new EmailError("EMAIL_CONNECTION_FAILED", true);
+      const saved = this.state.health[status.accountId];
+      if (saved !== undefined && Date.parse(saved.checkedAt) > Date.parse(status.checkedAt)) return undefined;
       return { ...this.state, health: { ...this.state.health, [status.accountId]: structuredClone(status) } };
-    });
+    }, true);
   }
   onChange(listener: (accountId: string) => void): () => void {
     this.listeners.add(listener);

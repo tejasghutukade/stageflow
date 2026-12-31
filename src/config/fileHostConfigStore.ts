@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { a2aWriteTargetPath, resolveA2aConfigPath } from "../a2a/configDiscovery.js";
+import { requestOwnerOr } from "../owner/context.js";
 import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { storeRootFor } from "../runstore/paths.js";
@@ -51,6 +52,11 @@ export function localConnectionsFile(cwd: string, env: NodeJS.ProcessEnv = proce
   if (existsSync(project)) return project;
   const home = env.STAGEFLOW_HOME?.trim() || (env === process.env ? globalStageflowHome() : undefined);
   return home ? path.join(path.resolve(home), CONNECTIONS_FILE_NAME) : project;
+}
+
+/** The request's owner; with no request (a library caller, the CLI) the owner of this machine's files. */
+export function requestOwnerOrLocal(): OwnerScope {
+  return requestOwnerOr(LOCAL_OWNER);
 }
 
 /** The file each owner's console MCP servers are in. The local owner's is `$STAGEFLOW_HOME/mcp/.mcp.json`. */
@@ -122,8 +128,14 @@ function readText(file: string, key: HostConfigKey): string | undefined {
   try {
     if (!fstatSync(descriptor).isFile()) throw new HostConfigStoreError("HOST_CONFIG_STORAGE_FAILED");
     if (key !== "connections") return readFileSync(descriptor, "utf8");
-    const bytes = readFileSync(descriptor);
-    return bytes.subarray(0, CONNECTIONS_READ_LIMIT).toString("utf8");
+    const bytes = Buffer.alloc(CONNECTIONS_READ_LIMIT);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(descriptor, bytes, length, bytes.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    return bytes.toString("utf8", 0, length);
   } finally {
     closeSync(descriptor);
   }

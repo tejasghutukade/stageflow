@@ -552,7 +552,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     if (JSON.stringify(this.account(accountId)) !== JSON.stringify(account)) {
       throw new EmailError("EMAIL_CONNECTION_FAILED", true);
     }
-    await this.accounts.recordHealth(status);
+    await this.accounts.recordHealth(status, account);
     return status;
     });
   }

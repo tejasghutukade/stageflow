@@ -13,7 +13,7 @@ import {
 } from "../logging/logger.js";
 import { isCursorModelRef, readCursorApiKey } from "../agent/cursorProvider.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import { runWithOwner } from "../owner/context.js";
+import { isConfinedOwner, runWithOwner, servingHostOwnerId } from "../owner/context.js";
 import { BROWSER_ENV_PREFIX } from "../browser/browserHost.js";
 import { PACKAGE_VERSION } from "../package-meta.js";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -32,6 +32,7 @@ import {
 } from "./stageEnvironment.js";
 import { ensureStageCacheDirs } from "./stageCacheEnv.js";
 import {
+  SF_WORKER_HOST_OWNER,
   SF_STAGE_WORKER,
   STAGE_WORKER_EXIT,
   type StageWorkerResult,
@@ -630,13 +631,15 @@ export class StageProcessLauncher {
    */
   private async openHostResources(input: StageLaunchInput): Promise<string | undefined> {
     const cwd = input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir;
+    // The Host's email accounts are its owner's alone.
+    if (input.stage?.email?.length && runWithOwner(input.owner, isConfinedOwner)) return "EMAIL_UNAUTHORIZED";
     try {
       const accounts = this.emailHostForCwd(cwd, input.owner).accounts;
       if (input.stage?.email?.length) validateStageEmailAccounts(await accounts.open(), input.stage);
       else await accounts.open();
       const channelHost = this.channelHostForCwd(cwd, input.owner);
       if (input.stage?.channels?.length) validateStageChannelConnections(await channelHost.open(), input.stage);
-      else await channelHost.open().catch(() => undefined);
+      else await channelHost.open();
     } catch (error) {
       if (error instanceof EmailError || error instanceof ChannelError) return error.code;
       throw error;
@@ -862,6 +865,10 @@ export class StageProcessLauncher {
       [PI_HOME_AUTH_PATH_ENV]: sfOwnedAuthPath(),
       SF_WORKER_STAGEFLOW_HOME: globalStageflowHome(),
     };
+    // The worker holds another owner to the same limits as the Host does.
+    delete childEnv[SF_WORKER_HOST_OWNER];
+    const hostOwnerId = servingHostOwnerId();
+    if (hostOwnerId !== undefined) childEnv[SF_WORKER_HOST_OWNER] = hostOwnerId;
     if (
       cursorApiKey !== undefined &&
       cursorApiKey !== "" &&

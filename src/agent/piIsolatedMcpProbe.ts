@@ -9,6 +9,7 @@ import {
 } from "../config/resolveStageMcpServers.js";
 import { collectSecretValues, scrubText } from "../config/mcpRedaction.js";
 import { listCachedMcpTools, type McpToolInfo } from "../config/mcpToolCache.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import * as piIsolatedMcp from "./piIsolatedMcp.js";
 import type { IsolatedMcpAttach } from "./piIsolatedMcp.js";
@@ -72,7 +73,7 @@ function catalogErrorResult(
   if (err.code === "secret_store_unavailable" || err.code === "config_store_unavailable") {
     return { name, status: "connect_failed", error: err.message };
   }
-  if (err.code === "host_state_corrupt") {
+  if (err.code === "host_state_corrupt" || err.code === "capability_disabled") {
     return { name, status: "invalid_config", error: err.message };
   }
   if (
@@ -413,11 +414,12 @@ export async function probeProjectMcpServer(
  */
 export async function warmIsolatedMcpMetadata(
   snapshot: ResolvedMcpServers,
-  options: { cwd: string; timeoutMs?: number },
+  options: { cwd: string; timeoutMs?: number; owner?: OwnerScope },
 ): Promise<void> {
   const attached = await probeAttempt(() =>
     piIsolatedMcp.attachIsolatedMcp(snapshot, {
     lifecycle: "eager",
+    ...(options.owner !== undefined ? { owner: options.owner } : {}),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
   }),
   );

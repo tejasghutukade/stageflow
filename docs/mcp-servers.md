@@ -157,6 +157,7 @@ OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / 
 | `sf validate`: `stage.unknown_secret` | The name is neither a console secret nor a registered Host secret ([Stage secrets](yaml-catalog.md#stage-secrets)) |
 | 409 `host_state_corrupt` | `mcp/.mcp.json`, `secrets/mcp-secrets.json` or the OAuth store is unreadable or the wrong shape. Fix or remove the named file; nothing was changed |
 | 503 `secret_store_unavailable` | The Host keeps its secrets in the embedder's own store (`createHost({ secrets })`), and that store could not be read. Nothing was changed; try again |
+| 403 `host_owner_only` | On a Host serving several owners, only the Host owner may use a server that runs a command on the Host or reads its environment. Use a URL server with its own headers ([MCP servers of several owners](embedding-a-host.md#mcp-servers-of-several-owners)) |
 | 403 `local_owner_only` | On a Host serving several owners, only the local owner signs in to a server. Send a token in an `Authorization` header ([MCP servers of several owners](embedding-a-host.md#mcp-servers-of-several-owners)) |
 | 409 `config_conflict`, 503 `config_store_unavailable` | The Host keeps console servers in the embedder's store (`createHost({ stores: { config } })`), which changed during the save or could not be reached. Nothing was changed; try again |
 | Server was saved but an agent warns `agent.mcp_server_unknown` | The name in the agent's `tools.mcp` differs from the saved name (names are case-sensitive) |

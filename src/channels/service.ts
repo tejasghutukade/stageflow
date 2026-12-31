@@ -126,12 +126,17 @@ export function startChannelService(
     return next;
   };
 
+  let stopped = false;
+  /** One monitor at a time: the one before is stopped, and none starts once the service stops. */
   const startMonitor = (): void => {
-    monitor = host ? new ChannelHealthMonitor({ registry: host.registry, intervalMs: options.intervalMs, timeoutMs: options.timeoutMs }) : undefined;
+    void monitor?.stop();
+    monitor = host && !stopped ? new ChannelHealthMonitor({ registry: host.registry, intervalMs: options.intervalMs, timeoutMs: options.timeoutMs }) : undefined;
     monitor?.start();
   };
 
-  const load = async (): Promise<void> => {
+  let loading: Promise<void> | undefined;
+  /** Callers that arrive while a load runs share it. */
+  const load = (): Promise<void> => loading ??= (async () => {
     try {
       host = await candidate.open();
       error = undefined;
@@ -139,33 +144,30 @@ export function startChannelService(
       error = caught instanceof ChannelError ? caught.code : "CHANNEL_INVALID_INPUT";
     }
     startMonitor();
-  };
+  })().finally(() => { loading = undefined; });
 
-  let loading: Promise<void> | undefined = load();
+  void load();
 
   /** Waits for the connections; a load that could not reach them is tried again. */
   const ready = async (): Promise<void> => {
     await loading;
-    if (host || error !== "CHANNEL_STORAGE_FAILED") return;
-    loading = load();
-    await loading;
+    if (!host && error === "CHANNEL_STORAGE_FAILED") await load();
   };
 
   const reload = (): Promise<void> => runChannelPromise(async () => {
+    await loading;
     await monitor?.stop();
-    if (host) {
-      try {
-        await host.reload();
-      } catch (caught) {
-        error = caught instanceof ChannelError ? caught.code : "CHANNEL_INVALID_INPUT";
-        monitor = undefined;
-        return;
-      }
-      error = undefined;
-      startMonitor();
-    } else {
-      await load();
+    try {
+      // A new read even when nothing loaded yet: a load that began before the edit would answer with the old text.
+      await candidate.reload();
+    } catch (caught) {
+      error = caught instanceof ChannelError ? caught.code : "CHANNEL_INVALID_INPUT";
+      monitor = undefined;
+      return;
     }
+    host = candidate;
+    error = undefined;
+    startMonitor();
     try { await options.onReload?.(); } catch { /* private hosts keep their previous registry */ }
   });
 
@@ -378,6 +380,7 @@ export function startChannelService(
 
     stop() {
       return serialized(() => runChannelPromise(async () => {
+        stopped = true;
         await loading;
         await monitor?.stop();
         if (host) await host.stop();

@@ -275,7 +275,7 @@ export class OwnerCommunications {
     const host = this.options.channels(owner);
     const provider = await (async () => {
       try {
-        return (await host?.open())?.registry.resolve(connectionId, false).then((connection) => connection.provider);
+        return (await (await host?.open())?.registry.resolve(connectionId, false))?.provider;
       } catch {
         return undefined;
       }

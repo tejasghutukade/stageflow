@@ -18,6 +18,7 @@ import {
   setMcpSecret,
   type HostMcpError,
 } from "../config/mcpHostCatalog.js";
+import { hostOwnerOnlyMessage, hostOwnerOnlyReason } from "../config/mcpRemoteOnly.js";
 import { maskEntry } from "../config/mcpRedaction.js";
 import { listCachedMcpTools } from "../config/mcpToolCache.js";
 import {
@@ -35,7 +36,7 @@ import {
   StageMcpError,
 } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
-import { getRequestOwner } from "../owner/context.js";
+import { getRequestOwner, isConfinedOwner } from "../owner/context.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { hostSecretSource } from "../secrets/hostSecretSource.js";
@@ -119,6 +120,14 @@ async function handleRoutes(
   const { projectRoot, json, readJsonBody, secretSource } = ctx;
   const home = globalStageflowHome();
 
+  /** Sends the refusal when `entry` is one only the Host's owner may use and the request's owner is another. */
+  const refusedEntry = (name: string, entry: unknown): boolean => {
+    if (!isConfinedOwner() || entry === null || typeof entry !== "object") return false;
+    const reason = hostOwnerOnlyReason(entry as Record<string, unknown>);
+    if (reason === undefined) return false;
+    json(res, 403, { error: hostOwnerOnlyMessage(name, reason), code: "host_owner_only" });
+    return true;
+  };
   const hostFailure = (err: unknown): boolean => {
     const code = (err as Partial<HostMcpError> | undefined)?.code;
     if (code === "invalid_server" || code === "invalid_secret" || code === "reserved_name") {
@@ -165,6 +174,7 @@ async function handleRoutes(
         json(res, 403, capabilityDisabledBody("local_tool_servers"));
         return true;
       }
+      if (Object.entries(entries).some(([name, entry]) => refusedEntry(name, entry))) return true;
       const added: string[] = [];
       const secretsStored: string[] = [];
       const errors: Array<{ name: string; error: string }> = [];
@@ -304,6 +314,7 @@ async function handleRoutes(
       json(res, 403, capabilityDisabledBody("local_tool_servers"));
       return true;
     }
+    if (refusedEntry(name, body.config)) return true;
     try {
       json(res, 200, await saveHostMcpServer(name, body.config, home, secretSource));
     } catch (err) {
@@ -339,6 +350,8 @@ async function handleRoutes(
       json(res, 403, capabilityDisabledBody("local_tool_servers"));
       return true;
     }
+    const catalog = await loadMcpCatalog(projectRoot, { scope: { kind: "validate" } }).catch(() => undefined);
+    if (refusedEntry(name, catalog?.servers[name])) return true;
     const result = await probeProjectMcpServer({
       projectRoot,
       name,

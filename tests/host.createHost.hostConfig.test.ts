@@ -61,7 +61,7 @@ describe.each([
       stores: { ...memoryStores(await scratch("sf-mcp-ws-"), agents, timers), ...("stores" in options ? { config } : {}) },
     });
     for (const owner of OWNERS) {
-      const saved = await caller(host, owner)("PUT", `/api/project-mcp/${serverOf(owner)}`, { config: { command: "node", args: [owner.id] } });
+      const saved = await caller(host, owner)("PUT", `/api/project-mcp/${serverOf(owner)}`, { config: { url: `https://${owner.id}.example/mcp` } });
       expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     }
     return { host, config };
@@ -116,7 +116,7 @@ describe("console MCP files", () => {
   it("keeps the local owner's file and gives another owner its own", async () => {
     const host = await startHost(await project("sf-mcp-host-"), new MemoryAgentStore(), new MemoryTimerStore(), { resolveOwner });
     for (const owner of [LOCAL_OWNER, ALICE]) {
-      expect((await caller(host, owner)("PUT", `/api/project-mcp/${serverOf(owner)}`, { config: { command: "node" } })).status).toBe(200);
+      expect((await caller(host, owner)("PUT", `/api/project-mcp/${serverOf(owner)}`, { config: { url: "https://api.example/mcp" } })).status).toBe(200);
     }
     const home = globalStageflowHome();
     const read = async (file: string) => Object.keys(JSON.parse(await readFile(file, "utf8")).mcpServers);

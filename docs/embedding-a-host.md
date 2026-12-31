@@ -124,7 +124,7 @@ By default the Host keeps what was set up in it in files, so a Host whose disk i
 - The texts name secrets and hold none. Pass `secrets` too, or the values they name stay on disk ([Secrets](#secrets)).
 - A project key is derived from the project's absolute path, and the email accounts text names that path, so a redeployed Host finds its accounts when its `rootDir` is the same.
 - A relative `project_root` in an A2A publication is resolved against the Host's `rootDir`. Publications saved through the API hold absolute paths.
-- Changes are read when the Host next needs them; a second Host on the same store does not tell the first.
+- A running Host keeps what it has read of the connections, A2A configuration and email accounts, and reads them again after its own changes. A change made to the store by something else, a second Host on it included, is not picked up until the Host restarts (MCP servers are read on each use).
 
 Test your store with `defineHostConfigStoreConformance` from `stageflow/conformance`. `MemoryHostConfigStore` (`stageflow/kernel`) keeps the texts in memory, for tests.
 
@@ -348,7 +348,13 @@ The Host decides which owner registers which root: an owner sees and runs what i
 Since 0.73.73 each owner has its own console MCP servers: in the console, over `/mcp`, for agents and in stages. The local owner keeps `$STAGEFLOW_HOME/mcp/.mcp.json`. Every other owner, a Host owner that is not the local owner included, starts with none and never sees or runs another's.
 
 - Saving a literal token needs a `secrets` source that keeps console MCP secrets for that owner; the secret files keep them for the local owner only.
-- MCP sign-ins (OAuth) are kept on disk by server name, so only the local owner signs in or uses a stored sign-in (`403 local_owner_only`, `not_authenticated`). Another owner gives its server a token in an `Authorization` header. A signed-in server without that header is refused to its stages as one not signed in.
+- Only the Host owner may save, import, probe or run a server that starts a command on the Host or reads its environment: a `command` entry, a `requestHeadersCommand`, a value that starts with `!`, or `$env:` / `{env:}` in a URL or header. This covers console servers and project `.mcp.json` entries (`403 host_owner_only`; a stage fails with `capability_disabled`). Every other owner uses URL servers: `url`, `headers` and the tool filters. A token goes in a header.
+- MCP sign-ins (OAuth) are the local owner's: every other owner gets `403 local_owner_only` and `not_authenticated`, and its servers connect with the headers they declare and no stored sign-in. A server that needs no sign-in (open, or keyed by a header) runs as it does for the local owner; one that needs a sign-in fails to connect.
+- Each owner's cached tool list is its own, also when two owners use the same server name.
+
+### Email of several owners
+
+Since 0.73.73 email accounts are the Host owner's: the accounts of the Host's project, their triggers, dispatches, events and submissions. Every `/api/email/` route answers any other owner `403 host_owner_only`, and a stage of another owner that names an email account fails with `EMAIL_UNAUTHORIZED`. A Host with one owner sees no change.
 
 ### Channels of several owners
 

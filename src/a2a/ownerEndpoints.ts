@@ -64,7 +64,12 @@ export class OwnerA2aEndpoints {
   async start(): Promise<void> {
     for (const owner of await this.options.owners().catch(() => [] as OwnerScope[])) {
       if (sameOwner(owner, this.options.hostOwner)) continue;
-      if ((await this.document(owner).read().catch(() => undefined)) !== undefined) await this.endpoint(owner);
+      const text = await this.document(owner).read().catch((error: unknown) => {
+        // The endpoint opens on its first request instead.
+        console.error(`stageflow: A2A configuration of an owner could not be read at start (${ownerA2aKey(owner)}): ${error instanceof Error ? error.message : String(error)}`);
+        return undefined;
+      });
+      if (text !== undefined) await this.endpoint(owner);
     }
   }
 
