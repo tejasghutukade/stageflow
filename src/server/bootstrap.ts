@@ -247,6 +247,7 @@ export type StageflowHostOptions = {
    * Default: none, and such a request is refused with `project_root_required`.
    */
   defaultProjectRoot?: DefaultProjectRootFor;
+  fileChoice?: boolean;
   /** Public web chat: `generatedSlugsOnly` refuses links an author or a file chooses (`STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1`). */
   webChat?: { generatedSlugsOnly?: boolean };
   /** Managed consumer identity's database and settings (`createHost({ stores: { identity } })`). Default: files under `$STAGEFLOW_HOME`. */
@@ -811,6 +812,7 @@ async function bootstrapAsHost(
     cwd,
     store,
     ...(options.defaultProjectRoot ? { defaultProjectRoot: options.defaultProjectRoot } : {}),
+    hostPlacesFiles: options.fileChoice === false,
   });
   const functionService = new FunctionService({
     store: rawStore.functions,

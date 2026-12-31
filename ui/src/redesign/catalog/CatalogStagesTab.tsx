@@ -1,3 +1,4 @@
+import { useFileChoice, useOneProject } from "../../hostPlaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IconType } from "react-icons";
 import {
@@ -443,6 +444,7 @@ function StageRow({
   selected: boolean;
   onSelect: () => void;
 }) {
+  const oneProject = useOneProject();
   const unused = row.used_by_pipeline_ids.length === 0;
   const firstPipeline = row.used_by_pipeline_ids[0];
   const passLabel = passPercentLabel(stats?.passRate);
@@ -463,7 +465,7 @@ function StageRow({
         className={`min-w-0 flex-1 truncate ${MONO} text-[13px] leading-normal ${
           selected ? "font-medium" : ""
         } ${unused ? "text-[#a7aab2]" : "text-[#ecedee]"}`}
-        title={row.project_root ? `${row.id} · ${row.project_root}` : row.id}
+        title={row.project_root && !oneProject ? `${row.id} · ${row.project_root}` : row.id}
       >
         {row.id}
       </div>
@@ -662,6 +664,7 @@ function StageInspector({
   onClose: () => void;
   onDuplicate: () => void;
 }) {
+  const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const now = useNow(60_000);
   const evalsState = useStageEvals(row, pipelines);
@@ -714,14 +717,16 @@ function StageInspector({
           </span>
         </div>
         <div className="flex items-center gap-1.5">
-          <LuFileCode className="size-3 shrink-0 text-[#8b8f98]" aria-hidden />
+          {fileChoice ? <LuFileCode className="size-3 shrink-0 text-[#8b8f98]" aria-hidden /> : null}
           <span
             className={`min-w-0 flex-1 truncate ${MONO} text-xs leading-normal text-[#8b8f98]`}
-            title={row.uses_path}
+            title={fileChoice ? row.uses_path : undefined}
           >
-            {row.uses_path
-              ? displayCatalogPath(row.uses_path)
-              : `inline in ${row.used_by_pipeline_ids[0] ?? "pipeline"}`}
+            {!row.uses_path
+              ? `inline in ${row.used_by_pipeline_ids[0] ?? "pipeline"}`
+              : fileChoice
+                ? displayCatalogPath(row.uses_path)
+                : ""}
           </span>
           {editorHref ? (
             <a
@@ -791,7 +796,7 @@ function StageInspector({
                     </span>
                   </span>
                 </div>
-                {skillFile ? (
+                {skillFile && fileChoice ? (
                   <span className="font-sans text-[11px] leading-[1.4] text-[#8b8f98]">
                     Loaded via skill: in {skillFile}
                   </span>

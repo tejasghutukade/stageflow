@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import {
   useEffect,
   useMemo,
@@ -109,6 +110,7 @@ export function YamlPanel({
   readOnly,
   width = 400,
 }: YamlPanelProps) {
+  const fileChoice = useFileChoice();
   const editable = !(readOnly ?? !onDraftChange);
   const [internalPath, setInternalPath] = useState<string | null>(null);
   const selectedPath = activePath ?? internalPath ?? pipelinePath;
@@ -297,7 +299,8 @@ export function YamlPanel({
           const active = normalizeYamlPath(path) === activeKey;
           const pipelineTab = isPipelineYamlPath(path, pipelinePath);
           const dirty = isYamlPathDirty(dirtyPaths, path);
-          const label = yamlTabLabel(path, pipelinePath);
+          const fileLabel = yamlTabLabel(path, pipelinePath);
+          const label = fileChoice ? fileLabel : pipelineTab ? "Pipeline" : (fileLabel.split("/").pop() ?? fileLabel).replace(/\.ya?ml$/, "");
           return (
             <div
               key={normalizeYamlPath(path)}
@@ -309,7 +312,7 @@ export function YamlPanel({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                title={path}
+                title={fileChoice ? path : undefined}
                 className={`flex items-center gap-1.5 border-0 bg-transparent p-0 font-['Geist_Mono',monospace] text-xs leading-[1.33333] whitespace-nowrap${
                   active ? " text-[#ecedee]" : " text-[#a7aab2] hover:text-[#ecedee]"
                 }`}

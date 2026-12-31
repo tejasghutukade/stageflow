@@ -1,3 +1,4 @@
+import { nameInUse } from "./nameInUse.js";
 import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { access, mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import type { MemoryStorePort } from "../memory/store.js";
@@ -538,7 +539,7 @@ async function findPipelineIdCollision(
     if (filePath === targetPath) continue;
     try {
       const raw = await readYamlObject(filePath);
-      if (raw?.id === id) {
+      if (raw?.id === id && Array.isArray(raw.stages)) {
         return path.relative(projectRoot, filePath);
       }
     } catch {
@@ -668,7 +669,7 @@ export async function createPipeline(
     return {
       ok: false,
       status: 409,
-      error: `Pipeline id already exists (${collision})`,
+      error: nameInUse("Pipeline", input.id),
     };
   }
 

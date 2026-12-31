@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   fetchTriggerFires,
@@ -86,6 +87,7 @@ export function TriggersInspector({
   onEdit: () => void;
   onDuplicate: () => void;
 }) {
+  const fileChoice = useFileChoice();
   const [fires, setFires] = useState<FiresState>({ status: "loading" });
 
   useEffect(() => {
@@ -161,12 +163,14 @@ export function TriggersInspector({
         <h2 className={`${MONO} truncate text-[15px] font-semibold text-[#ecedee]`}>
           {trigger.id}
         </h2>
+        {fileChoice ? (
         <div className="flex min-w-0 items-center gap-1.5">
           <LuFileCode className="size-3 shrink-0 text-[#8b8f98]" aria-hidden />
           <span className={`${MONO} truncate text-xs text-[#8b8f98]`}>
             {triggerFilePath(trigger)}
           </span>
         </div>
+        ) : null}
       </div>
 
       <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-y-auto">

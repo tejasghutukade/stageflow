@@ -1,3 +1,4 @@
+import { useFileChoice } from "../hostPlaces";
 import {
   useAuiState,
   type ChatModelAdapter,
@@ -1060,6 +1061,9 @@ export function WorkshopPage({
   const [diskChangedPaths, setDiskChangedPaths] = useState<string[]>([]);
   const [showDiskBanner, setShowDiskBanner] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<"stage" | "pipeline">("stage");
+  const fileChoice = useFileChoice();
+  const fileChoiceRef = useRef(fileChoice);
+  fileChoiceRef.current = fileChoice;
   const [saveDestination, setSaveDestination] = useState<{
     directory: string;
     pipelineFilename?: string;
@@ -2172,7 +2176,10 @@ export function WorkshopPage({
       setPlanLoading(true);
       const planned = await planDraftPackage(
         planDraftInput({
-          destination: { folder: dest.folder, pipelineId: dest.pipelineId },
+          destination: {
+            folder: !fileChoiceRef.current && mode === "create" ? "" : dest.folder,
+            pipelineId: dest.pipelineId,
+          },
           draft: draftRef.current,
           mode,
           projectRoot: dest.catalogRoot || saveTargetWireIdRef.current || defaultWriteWireIdRef.current,
@@ -2275,8 +2282,9 @@ export function WorkshopPage({
       const writeWire = dest.catalogRoot || saveTargetWireIdRef.current || defaultWriteWireIdRef.current;
       const effectiveMode = draftOrigin?.readOnly ? "create" : mode;
       const baseHashes = overwriteHashes ?? fileHashesRef.current;
+      const hostPicks = !fileChoiceRef.current && effectiveMode === "create";
       const input = {
-        directory: dest.folder,
+        directory: hostPicks ? "" : dest.folder,
         pipelineFilename: filename,
         draft: draftWithCatalogFilenames(nextDraft),
         allowInvalid,
@@ -2310,7 +2318,10 @@ export function WorkshopPage({
       pendingSaveRef.current = null;
       setFileChangedOpen(false);
       setSavedPipelinePath(result.pipelinePath);
-      setSaveDestination({ directory: dest.folder, pipelineFilename: filename });
+      setSaveDestination({
+        directory: hostPicks ? result.pipelinePath.split("/").slice(0, -1).join("/") || "." : dest.folder,
+        pipelineFilename: hostPicks ? (result.pipelinePath.split("/").pop() ?? filename) : filename,
+      });
       setBaseline(cloneDraft(nextDraft));
       if (result.fileHashes) fileHashesRef.current = result.fileHashes;
       if (result.taskPath) setSavedTaskPath(result.taskPath);
@@ -2345,7 +2356,9 @@ export function WorkshopPage({
         ...(!result.taskPath && !nextDraft.task
           ? {
               taskMissingWarning:
-                "Pipeline saved without a task file — create a task in chat or the drawer, then save again.",
+                fileChoiceRef.current
+                  ? "Pipeline saved without a task file — create a task in chat or the drawer, then save again."
+                  : "Pipeline saved without a task — create one in chat or the drawer, then save again.",
             }
           : {}),
       });

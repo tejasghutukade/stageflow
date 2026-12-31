@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useMemo, useState } from "react";
 import { LuClipboardList, LuFileText, LuFlaskConical, LuHistory, LuPencil, LuPlus, LuTrash2, LuUpload } from "react-icons/lu";
 import { EvalApiError, installEvalSample } from "../../../api/evalsClient";
@@ -80,6 +81,7 @@ type Dialog =
 const TILE = "flex flex-col gap-1 rounded-lg border p-3 text-left disabled:cursor-not-allowed disabled:opacity-50";
 
 export function SetupStep({ data, agents, draft, setDraft, fields, preview, dirs }: Props) {
+  const fileChoice = useFileChoice();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [sampleBusy, setSampleBusy] = useState(false);
   const taken = useMemo(() => ({ evals: data.evals.map((e) => e.id), datasets: data.datasets.map((d) => d.id) }), [data]);
@@ -359,7 +361,7 @@ export function SetupStep({ data, agents, draft, setDraft, fields, preview, dirs
       </div>
 
       <aside className="flex min-w-0 flex-col gap-3">
-        <YamlBlock title={evalPath} yaml={preview.yaml} loading={preview.loading} badge="live preview" />
+        <YamlBlock title={fileChoice ? evalPath : "Eval YAML"} yaml={preview.yaml} loading={preview.loading} badge="live preview" />
         {preview.error ? <p role="alert" className="text-xs text-[var(--sf-fail)]">{preview.error}</p> : null}
         <div className={`${CARD} flex flex-col gap-3 p-3.5`}>
           <span className="text-[11px] font-medium uppercase tracking-[0.88px] text-[var(--sf-text-3)]">Checks</span>

@@ -1,3 +1,4 @@
+import { nameInUse } from "./nameInUse.js";
 import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { mkdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -281,7 +282,7 @@ export async function createTrigger(
     return {
       ok: false,
       status: 409,
-      error: `Trigger id already exists (${path.relative(projectRoot, collisionPath).replace(/\\/g, "/")})`,
+      error: nameInUse("Trigger", input.id),
     };
   }
 
@@ -315,7 +316,7 @@ export async function createTrigger(
       return {
         ok: false,
         status: 409,
-        error: `Trigger id already exists (${relPath})`,
+        error: nameInUse("Trigger", input.id),
       };
     }
     const message = err instanceof Error ? err.message : String(err);

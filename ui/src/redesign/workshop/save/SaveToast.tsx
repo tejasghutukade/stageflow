@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useEffect, useRef, useState } from "react";
 import { LuArrowRight, LuCheck, LuExternalLink, LuX } from "react-icons/lu";
 
@@ -32,6 +33,7 @@ export function SaveToast({
     return () => window.clearTimeout(id);
   }, [autoDismissMs, paused]);
 
+  const fileChoice = useFileChoice();
   return (
     <div
       role="status"
@@ -52,9 +54,11 @@ export function SaveToast({
             <span className="min-w-0 truncate font-['Geist_Mono',monospace] text-xs text-[#ecedee]">
               {pipelineId}
             </span>
-            <span className="shrink-0 whitespace-nowrap text-[13px] text-[#a7aab2]">
-              · {fileCount} {fileCount === 1 ? "file" : "files"}
-            </span>
+            {fileChoice ? (
+              <span className="shrink-0 whitespace-nowrap text-[13px] text-[#a7aab2]">
+                · {fileCount} {fileCount === 1 ? "file" : "files"}
+              </span>
+            ) : null}
           </div>
           <span className="text-xs text-[#8b8f98]">Autosave cleared. You are still in Workshop.</span>
           {taskMissingWarning ? (

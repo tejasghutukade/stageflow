@@ -1,3 +1,4 @@
+import { nameInUse } from "../config/nameInUse.js";
 import { readFile } from "node:fs/promises";
 import { getRequestOwner } from "../owner/context.js";
 import { evalScope } from "../evals/storePort.js";
@@ -683,7 +684,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
           const absPath = path.join(dir.absDir, fileName);
           assertInsideProject(projectRoot, absPath, "eval path");
           if (typeof rawId === "string" && (await evalDep(() => findEvalFile(projectRoot, rawId, manifest))) !== undefined) {
-            throw new EvalsWriteError("EVAL_EXISTS", `Eval "${rawId}" already exists`);
+            throw new EvalsWriteError("EVAL_EXISTS", nameInUse("Eval", rawId));
           }
           const text = renderEvalCreateYaml(file);
           const checked = await evalDep(() => planFindings({ projectRoot, evalPath: absPath, evalText: text, ...agentsInput() }));

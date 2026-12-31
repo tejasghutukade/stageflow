@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { LuFilePlus, LuX } from "react-icons/lu";
 import { formatAgo, useNow, type TimeInput } from "./relativeTime";
 
@@ -18,6 +19,7 @@ export function DiskChangeBanner({
   changedAt,
   onDismiss,
 }: DiskChangeBannerProps) {
+  const fileChoice = useFileChoice();
   const now = useNow(30000, changedAt != null);
   const age = changedAt != null ? formatAgo(changedAt, now) : "";
   const shown = changedPaths.slice(0, MAX_PATHS);
@@ -29,6 +31,8 @@ export function DiskChangeBanner({
     >
       <LuFilePlus className="size-3.5 shrink-0 text-[#a7aab2]" aria-hidden />
       <div className="mr-1 flex min-w-0 shrink items-center gap-1 whitespace-nowrap">
+        {fileChoice ? (
+          <>
         <span
           className="min-w-0 truncate font-['Geist_Mono',monospace] text-xs text-[#ecedee]"
           title={changedPaths.join("\n")}
@@ -36,8 +40,10 @@ export function DiskChangeBanner({
           {shown.length ? shown.join(", ") : "Catalog files"}
         </span>
         {more > 0 ? <span className="text-[13px] text-[#a7aab2]">+{more} more</span> : null}
+          </>
+        ) : null}
         <span className="text-[13px] text-[#a7aab2]">
-          changed on disk{age ? ` ${age}` : ""}
+          {fileChoice ? "changed on disk" : "This pipeline changed elsewhere"}{age ? ` ${age}` : ""}
         </span>
       </div>
       <button
@@ -45,7 +51,7 @@ export function DiskChangeBanner({
         onClick={onReload}
         className="flex h-[26px] shrink-0 items-center rounded-md border border-[#ffffff1a] bg-[#1a1c21] px-2.5 text-xs font-medium text-[#ecedee] hover:bg-[#202228]"
       >
-        Reload from disk
+        {fileChoice ? "Reload from disk" : "Reload"}
       </button>
       <button
         type="button"

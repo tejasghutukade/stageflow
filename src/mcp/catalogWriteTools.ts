@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { hostPlacesFiles, kindDirectory } from "../config/hostPlacement.js";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { CatalogPathError } from "../config/catalogRelativePath.js";
@@ -63,14 +64,16 @@ export function registerCatalogWriteTools(server: McpServer, deps: CatalogWriteD
         project_root: projectRootField,
         repo: z.string().describe("GitHub owner/repo"),
         number: z.number().describe("Positive GitHub issue number"),
-        directory: z.string().describe("Directory relative to the project root, e.g. tasks"),
+        directory: z.string().optional().describe("Directory relative to the project root, e.g. tasks. Optional on a Host that picks file names"),
       }),
     },
     async ({ project_root, ...body }) =>
       catching(async () => {
-        const parsed = parseImportTaskBody(body);
+        const leftOut = hostPlacesFiles(deps.store) && !body.directory;
+        const parsed = parseImportTaskBody(leftOut ? { ...body, directory: "tasks" } : body);
         if ("ok" in parsed) return rejected(parsed);
         const target = await catalogWriteDep(() => resolveWriteTarget(deps, project_root));
+        if (leftOut) parsed.directory = await catalogWriteDep(() => kindDirectory(target.path, "tasks", "tasks"));
         const run = () => importTaskFromIssue(target.path, parsed, deps.issueFetch);
         const result = await catalogWriteDep(() =>
           deps.catalogDefinitions ? deps.catalogDefinitions.write(getRequestOwner(), target.path, run) : run(),

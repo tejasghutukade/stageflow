@@ -102,6 +102,8 @@ type Registrations = {
  */
 export class OwnerRoots {
   readonly hostOwner: OwnerScope;
+  /** True when the Host, not the user, picks the folder and file names of what is created. */
+  readonly hostPlacesFiles: boolean;
   private readonly cwd: string;
   private readonly store: Pick<RunStore, "listRegisteredProjectsAllOwners" | "ensureProject" | "removeProject">;
   private readonly namedDefault: DefaultProjectRootFor | undefined;
@@ -123,8 +125,10 @@ export class OwnerRoots {
     cacheMs?: number;
     /** How long `defaultProjectRoot` is waited for (default 2 s). */
     namedTimeoutMs?: number;
+    hostPlacesFiles?: boolean;
   }) {
     this.hostOwner = options.hostOwner;
+    this.hostPlacesFiles = options.hostPlacesFiles === true;
     this.cwd = options.cwd;
     this.store = options.store;
     this.namedDefault = options.defaultProjectRoot;

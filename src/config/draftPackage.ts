@@ -1,8 +1,10 @@
+import { nameInUse } from "./nameInUse.js";
+import { workspaceCatalogPath } from "../project/workspaceCatalog.js";
 import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { randomBytes } from "node:crypto";
 import type { MemoryStorePort } from "../memory/store.js";
 import { realpathSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { parse as parseYaml } from "yaml";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1075,7 +1077,7 @@ export async function createDraftPackage(
     return {
       ok: false,
       status: 409,
-      error: `Pipeline already exists (${resolved.value.pipelineRelPath})`,
+      error: nameInUse("Pipeline", resolved.value.draft.pipeline.id),
     };
   }
 
@@ -1548,4 +1550,13 @@ export async function loadDraftPackage(
     fileHashes: { files: fileHashes },
     hasInclude: pipelineFileHasInclude(raw),
   };
+}
+
+/** An empty or new folder named after the pipeline, so nothing already there is written over. */
+export async function freePackageDirectory(projectRoot: string, id: string): Promise<string> {
+  const parent = path.resolve(projectRoot) === path.resolve(workspaceCatalogPath()) ? "" : "workshop/";
+  const used = async (directory: string) => (await readdir(path.resolve(projectRoot, directory)).catch(() => [])).length > 0;
+  let candidate = `${parent}${id}`;
+  for (let n = 2; await used(candidate); n += 1) candidate = `${parent}${id}-${n}`;
+  return candidate;
 }

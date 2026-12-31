@@ -146,9 +146,6 @@ export const writePipelineFlatSchema = z
   .strict()
   .superRefine((value, ctx) => {
     if (value.mode === "create") {
-      if (value.directory === undefined && value.path === undefined) {
-        ctx.addIssue({ code: "custom", message: "directory or path is required for mode create" });
-      }
       const pipelineRecord = value.pipeline;
       const pipelineIdStr =
         pipelineRecord && typeof pipelineRecord.id === "string" ? pipelineRecord.id.trim() : "";
@@ -204,15 +201,9 @@ export const writeStageFlatSchema = z
       ctx.addIssue({ code: "custom", message: "Use only one of patch-style fields or content, not both" });
       return;
     }
-    const standaloneCreate = value.pipeline_directory !== undefined;
+    const standaloneCreate = value.pipeline_directory !== undefined || (value.mode === "create" && value.path === undefined);
     if (value.mode === "create") {
       if (standaloneCreate) {
-        if (!value.pipeline_directory?.trim()) {
-          ctx.addIssue({ code: "custom", message: "pipeline_directory is required for a standalone stage create" });
-        }
-        if (!value.filename?.trim()) {
-          ctx.addIssue({ code: "custom", message: "filename is required for a standalone stage create" });
-        }
         if (!value.system_prompt?.trim()) {
           ctx.addIssue({ code: "custom", message: "system_prompt is required for a standalone stage create" });
         }
@@ -262,9 +253,6 @@ export const writeTaskFlatSchema = z
     const standalone = value.path === undefined;
     if (value.mode === "create") {
       if (standalone) {
-        if (value.directory === undefined || !value.directory.trim()) {
-          ctx.addIssue({ code: "custom", message: "directory is required for a standalone task create" });
-        }
         if (value.id === undefined || !value.id.trim()) {
           ctx.addIssue({ code: "custom", message: "id is required for a standalone task create" });
         }
@@ -328,7 +316,7 @@ export const resolveWriteStageMode: ModeResolver = (args) => {
   const data = parseOrReject(writeStageFlatSchema, args, "write_stage");
   if (!("mode" in data)) return data;
   if (data.mode === "create") {
-    if (data.pipeline_directory !== undefined) return ok("standalone_create", data.id);
+    if (data.pipeline_directory !== undefined || data.path === undefined) return ok("standalone_create", data.id);
     return ok("pipeline_create", data.id);
   }
   if (data.content !== undefined) return ok("standalone_content", data.path);

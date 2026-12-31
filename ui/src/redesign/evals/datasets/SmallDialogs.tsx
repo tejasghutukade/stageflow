@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useState } from "react";
 import type { EvalCaseInput } from "../../../api/evalTypes";
 import { BTN, BTN_PRIMARY, DialogShell, INPUT, LABEL, MONO, TEXTAREA } from "./DialogShell";
@@ -183,6 +184,7 @@ export function NewDatasetDialog({
   onClose: () => void;
   onContinue: (name: string) => void;
 }) {
+  const fileChoice = useFileChoice();
   const [name, setName] = useState("");
   const [touched, setTouched] = useState(false);
   const error = validateDatasetName(name, existingNames);
@@ -220,7 +222,7 @@ export function NewDatasetDialog({
           placeholder="review-diffs"
         />
         {touched && error ? <span className="text-[11px] text-[var(--sf-fail)]">{error}</span> : null}
-        <span className="text-[11px] text-[var(--sf-text-3)]">Saved as datasets/{name || "<name>"}.dataset.jsonl</span>
+        {fileChoice ? <span className="text-[11px] text-[var(--sf-text-3)]">Saved as datasets/{name || "<name>"}.dataset.jsonl</span> : null}
       </label>
     </DialogShell>
   );

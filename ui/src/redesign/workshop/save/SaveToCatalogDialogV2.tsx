@@ -1,3 +1,4 @@
+import { useFileChoice, useOneProject } from "../../../hostPlaces";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LuCheck,
@@ -167,6 +168,8 @@ function DialogBody({
   onCancel,
   onFixInWorkshop,
 }: Omit<SaveToCatalogDialogV2Props, "open">) {
+  const fileChoice = useFileChoice();
+  const oneProject = useOneProject();
   const [catalogRoot, setCatalogRoot] = useState(initialCatalogRoot);
   const [folder, setFolder] = useState(initialFolder);
   const [pipelineId, setPipelineId] = useState(initialPipelineId);
@@ -241,6 +244,7 @@ function DialogBody({
     canSave({ validation: view, allowInvalid, saving, pipelineId }) &&
     !catalogRootUnavailable;
   const failed = view.status === "failed";
+  const projectChoice = !oneProject && catalogRootOptions.length > 1;
 
   const submit = () => {
     if (!enabled) return;
@@ -292,7 +296,9 @@ function DialogBody({
             >
               {title}
             </h2>
-            <p className="text-[13px] text-[#a7aab2]">Writes these files after validation passes.</p>
+            <p className="text-[13px] text-[#a7aab2]">
+              {fileChoice ? "Writes these files after validation passes." : "Saves after validation passes."}
+            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2 pt-0.5">
             <Keycap className="bg-[#1a1c21]">esc</Keycap>
@@ -310,9 +316,10 @@ function DialogBody({
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="flex w-full flex-col gap-2 px-5 pb-4">
-            <span className={SECTION_LABEL}>Destination</span>
+            {projectChoice || fileChoice ? <span className={SECTION_LABEL}>Destination</span> : null}
             <div className="flex w-full flex-col gap-2.5">
               <div className="flex w-full gap-2.5">
+                {projectChoice ? (
                 <label className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <span className="text-xs text-[#a7aab2]">Save to</span>
                   <span className="relative flex h-[34px] items-center gap-2 rounded-lg border border-[#ffffff1a] bg-[#1a1c21] px-2.5 focus-within:border-[#ffffff33] focus-within:shadow-[0px_0px_0px_3px_rgba(236,237,238,0.06)]">
@@ -347,6 +354,8 @@ function DialogBody({
                     />
                   </span>
                 </label>
+                ) : null}
+                {fileChoice ? (
                 <label className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <span className="text-xs text-[#a7aab2]">Folder</span>
                   <span className="relative flex h-[34px] items-center gap-2 rounded-lg border border-[#ffffff1a] bg-[#1a1c21] px-2.5 focus-within:border-[#ffffff33] focus-within:shadow-[0px_0px_0px_3px_rgba(236,237,238,0.06)]">
@@ -376,6 +385,7 @@ function DialogBody({
                     />
                   </span>
                 </label>
+                ) : null}
               </div>
               {catalogRootUnavailable ? (
                 <p className="text-[11px] leading-[1.4] text-[#f2645a]">
@@ -386,7 +396,7 @@ function DialogBody({
             </div>
             <div className="flex w-full gap-2.5">
               <label className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <span className="text-xs text-[#a7aab2]">Pipeline id</span>
+                <span className="text-xs text-[#a7aab2]">{fileChoice ? "Pipeline id" : "Pipeline name"}</span>
                 <span className="flex h-[34px] items-center gap-2 rounded-lg border border-[#ffffff1a] bg-[#1a1c21] px-2.5 focus-within:border-[#ffffff33] focus-within:shadow-[0px_0px_0px_3px_rgba(236,237,238,0.06)]">
                   <LuGitBranch className="size-3.5 shrink-0 text-[#8b8f98]" aria-hidden />
                   <input
@@ -411,6 +421,7 @@ function DialogBody({
             </div>
           </div>
 
+          {fileChoice ? (
           <div className="flex w-full flex-col gap-2 px-5 pb-4">
             <div className="flex items-center justify-between">
               <span className={SECTION_LABEL}>Files to write</span>
@@ -427,6 +438,7 @@ function DialogBody({
               <p className="text-[11px] leading-[1.4] text-[#8b8f98]">{footnote}</p>
             ) : null}
           </div>
+          ) : null}
 
           {view.status !== "none" ? (
             <div className="flex w-full flex-col gap-2 px-5 pb-[18px]">
@@ -445,9 +457,11 @@ function DialogBody({
                     </div>
                     {view.lines.slice(0, MAX_VALIDATION_LINES).map((line, index) => (
                       <div key={`${line.location}:${index}`} className="flex h-[30px] items-center gap-2 pl-6">
-                        <span className={`shrink-0 whitespace-nowrap ${MONO} text-xs text-[#ecedee]`}>
-                          {line.location}:
-                        </span>
+                        {fileChoice ? (
+                          <span className={`shrink-0 whitespace-nowrap ${MONO} text-xs text-[#ecedee]`}>
+                            {line.location}:
+                          </span>
+                        ) : null}
                         <span
                           className={`min-w-0 flex-1 truncate ${MONO} text-xs text-[#a7aab2]`}
                           title={line.message}
@@ -490,7 +504,7 @@ function DialogBody({
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-[13px] font-medium text-[#ecedee]">Save invalid anyway</span>
                       <span className="text-xs leading-[1.45] text-[#8b8f98]">
-                        Writes the YAML as-is. sf validate will fail until you fix it.
+                        {fileChoice ? "Writes the YAML as-is. sf validate will fail until you fix it." : "Saves it as it is. It will not run until you fix it."}
                       </span>
                     </span>
                   </button>
@@ -522,7 +536,7 @@ function DialogBody({
               <>
                 <LuInfo className="size-3.5 shrink-0 text-[#8b8f98]" aria-hidden />
                 <span className="truncate text-xs text-[#8b8f98]">
-                  {footerHint({ validation: view, allowInvalid, plan })}
+                  {footerHint({ validation: view, allowInvalid, plan: fileChoice ? plan : null })}
                 </span>
               </>
             )}

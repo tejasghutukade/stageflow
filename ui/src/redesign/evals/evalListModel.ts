@@ -228,12 +228,12 @@ export function saturatedGuidance(items: EvalListItem[]): string | null {
   return `${saturated.id} passes every case, so it can no longer show improvement. Move it to a regression eval to keep guarding it, and add harder cases to a new capability eval.`;
 }
 
-export function footerText(footer: EvalListResponse["footer"]): string {
-  return `${plural(footer.evals, "eval", "evals")} in evals/ · ${plural(
+export function footerText(footer: EvalListResponse["footer"], folders = true): string {
+  return `${plural(footer.evals, "eval", "evals")}${folders ? " in evals/" : ""} · ${plural(
     footer.datasets,
     "dataset",
     "datasets",
-  )} in datasets/ · ${formatCost(footer.cost_last_7_days)} in the last 7 days`;
+  )}${folders ? " in datasets/" : ""} · ${formatCost(footer.cost_last_7_days)} in the last 7 days`;
 }
 
 export type EngineBannerModel = { reason: string; command: string };

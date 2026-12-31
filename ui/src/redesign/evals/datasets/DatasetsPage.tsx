@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { LuChevronLeft, LuChevronRight, LuCircleAlert, LuHistory, LuPlus, LuSearch, LuUpload } from "react-icons/lu";
 import {
@@ -215,6 +216,7 @@ function DatasetDetailView({
   evals: EvalListItem[];
   onChanged: () => void;
 }) {
+  const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const [detail, setDetail] = useState<EvalDatasetDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -475,7 +477,7 @@ function DatasetDetailView({
   }
 
   const subtitle = detail
-    ? datasetSubtitle({ cases: detail.cases_total, stage: stageLabel, usedBy: detail.used_by, path: detail.path, agent: agentEval })
+    ? datasetSubtitle({ cases: detail.cases_total, stage: stageLabel, usedBy: detail.used_by, path: fileChoice ? detail.path : null, agent: agentEval })
     : undefined;
   const noEval = !target;
 
@@ -698,7 +700,7 @@ function DatasetDetailView({
       </div>
 
       <footer className="flex h-8 w-full shrink-0 items-center justify-between gap-4 border-t border-t-[var(--sf-hairline)] bg-[var(--sf-rail)] px-5 text-xs text-[var(--sf-text-3)]">
-        <span className="truncate">{detail ? footerNote(detail.path, editable) : ""}</span>
+        <span className="truncate">{detail ? footerNote(fileChoice ? detail.path : null, editable) : ""}</span>
         <span
           className="flex shrink-0 items-center gap-2"
           style={save.status === "conflict" || save.status === "error" ? { color: "var(--sf-fail)" } : undefined}

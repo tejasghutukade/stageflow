@@ -1,3 +1,4 @@
+import { nameInUse } from "./nameInUse.js";
 import { isConfinedOwner } from "../owner/context.js";
 import { access } from "node:fs/promises";
 import { Effect } from "effect";
@@ -125,7 +126,7 @@ async function createDatasetFileWork(input: {
     throw new EvalsWriteError("DATASET_NAME_INVALID", `Dataset name must match ${NAME_PATTERN.source}`);
   }
   if ((await findDatasetFile(projectRoot, name, manifest)) !== undefined || (await exists(absPath))) {
-    throw new EvalsWriteError("DATASET_EXISTS", `Dataset "${name}" already exists`);
+    throw new EvalsWriteError("DATASET_EXISTS", nameInUse("Dataset", name));
   }
 
   const cases = assignIds(input.cases, []);
@@ -289,7 +290,7 @@ export async function convertDatasetToJsonl(input: {
         `${datasetStem(path.basename(current.absPath))}.dataset.jsonl`,
       );
       if (await exists(absPath)) {
-        throw new EvalsWriteError("DATASET_EXISTS", `${path.basename(absPath)} already exists`);
+        throw new EvalsWriteError("DATASET_EXISTS", nameInUse("Dataset", datasetStem(path.basename(absPath))));
       }
       const relPath = relOf(projectRoot, absPath);
       const text = renderDatasetJsonl(current.cases);

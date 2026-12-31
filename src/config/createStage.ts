@@ -1,3 +1,4 @@
+import { nameInUse } from "./nameInUse.js";
 import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { access, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -207,6 +208,14 @@ function resolvePipelineDirectory(
   return absDirectory;
 }
 
+/** `<id>.yaml`, or the first numbered name after it that no file in `directory` has. */
+export async function freeStageFilename(directory: string, id: string): Promise<string> {
+  const taken = new Set((await readdir(directory).catch(() => [])).map((name) => name.toLowerCase()));
+  let candidate = `${id}.yaml`;
+  for (let n = 2; taken.has(candidate.toLowerCase()); n += 1) candidate = `${id}-${n}.yaml`;
+  return candidate;
+}
+
 async function findStageIdCollision(
   pipelineDirectory: string,
   projectRoot: string,
@@ -225,7 +234,7 @@ async function findStageIdCollision(
   }
 
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".yaml")) continue;
+    if (!entry.isFile() || !entry.name.endsWith(".yaml") || /\.(pipeline|task|trigger|eval)\.yaml$/.test(entry.name)) continue;
     const filePath = path.join(pipelineDirectory, entry.name);
     if (filePath === targetPath) continue;
     try {
@@ -273,7 +282,7 @@ export async function createStage(
     return {
       ok: false,
       status: 409,
-      error: `Stage id already exists (${collision})`,
+      error: nameInUse("Stage", input.id),
     };
   }
 

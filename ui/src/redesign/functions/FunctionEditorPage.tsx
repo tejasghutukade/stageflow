@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LuCheck, LuCopy, LuTrash2, LuTriangleAlert } from "react-icons/lu";
 import {
@@ -240,6 +241,7 @@ export function FunctionEditorPage({
   loaded?: FunctionDetail;
   initialKind?: FunctionKind;
 }) {
+  const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const [detail, setDetail] = useState<FunctionDetail | null>(loaded ?? null);
   const [draft, setDraft] = useState<EditorDraft>(loaded ? draftFromDetail(loaded) : emptyDraft(initialKind));
@@ -506,7 +508,7 @@ export function FunctionEditorPage({
         }
         description={
           isNew
-            ? "A new function is saved to the project as functions/<id>.function.js."
+            ? fileChoice ? "A new function is saved to the project as functions/<id>.function.js." : "A new function is saved under its id."
             : "Saving creates a new revision. Runs and sessions already in flight keep the revision they started on."
         }
         actions={

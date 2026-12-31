@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useHostInfo } from "../../../hostInfo";
 import { LuCheck, LuCircleSlash, LuCode, LuPlay, LuTrash2, LuTriangleAlert } from "react-icons/lu";
@@ -24,6 +25,7 @@ function summaryFor(labels: string[]): string {
 }
 
 function EditView({ initial, onReload }: { initial: AgentDetail & { definition: AgentDefinition }; onReload: () => Promise<void> }) {
+  const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const [detail, setDetail] = useState(initial);
   const saved = detail.definition;
@@ -210,7 +212,7 @@ function EditView({ initial, onReload }: { initial: AgentDetail & { definition: 
             </button>
             {confirmDelete ? (
               <div className="flex flex-col gap-1.5 rounded-md bg-[var(--sf-fail-bg)] px-2.5 py-2">
-                <span className="text-xs leading-[1.33333] text-[var(--sf-text-1)]">Remove agents/{agent.id}.agent.yaml? History stays readable.</span>
+                <span className="text-xs leading-[1.33333] text-[var(--sf-text-1)]">{fileChoice ? `Remove agents/${agent.id}.agent.yaml?` : `Remove ${agent.id}?`} History stays readable.</span>
                 <div className="flex gap-2">
                   <button type="button" onClick={() => void onDelete()} className="text-xs font-medium text-[var(--sf-fail)]">
                     Delete
@@ -301,7 +303,7 @@ function EditView({ initial, onReload }: { initial: AgentDetail & { definition: 
         </div>
       </div>
 
-      <PageFooter left={`agents/${agent.id}.agent.yaml · v${agent.revision} saved`} right="Saving doesn't interrupt running sessions" />
+      <PageFooter left={fileChoice ? `agents/${agent.id}.agent.yaml · v${agent.revision} saved` : `v${agent.revision} saved`} right="Saving doesn't interrupt running sessions" />
 
       {yamlOpen ? <YamlDialog title={dirty ? "YAML after save" : "Saved YAML"} yaml={validation.yaml} onClose={() => setYamlOpen(false)} /> : null}
       {diffOpen ? (

@@ -253,6 +253,8 @@ export async function resolveDefaultWriteRoot(
 
   const ws = workspaceRoot(roots);
   if (ws === undefined || ws.available === false) {
+    const writable = roots.filter((r) => !r.read_only && r.available !== false);
+    if (writable.length === 1) return { roots, wireRoot: writable[0]! };
     throw new CatalogPathError(
       ws?.unavailable_reason ??
         "Workspace catalog is unavailable; set project_root explicitly",

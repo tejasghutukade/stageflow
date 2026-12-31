@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { hostPlacesFiles, kindDirectory, placed, placePipeline, placeStage, placeTask, type PlaceBody } from "../config/hostPlacement.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { createPipeline, parseCreatePipelineBody } from "../config/createPipeline.js";
 import { createStage, parseCreateStageBody } from "../config/createStage.js";
@@ -34,6 +35,11 @@ export async function handleCatalogAuthoringRoutes(
   json: Json,
 ): Promise<boolean> {
   const { store, cwd } = deps;
+  const place = async (root: string, body: unknown, how: PlaceBody) => {
+    const result = await runsGetCall(() => placed(store, root, body, how));
+    if (!result.ok) json(res, result.status, { error: result.error });
+    return result;
+  };
   if (method === "POST" && pathname === "/api/tasks/import") {
     let body: unknown;
     try {
@@ -43,7 +49,8 @@ export async function handleCatalogAuthoringRoutes(
       json(res, 400, { error: "Invalid JSON body" });
       return true;
     }
-    const parsed = parseImportTaskBody(body);
+    const leftOut = hostPlacesFiles(store) && body !== null && typeof body === "object" && !(body as { directory?: unknown }).directory;
+    const parsed = parseImportTaskBody(leftOut ? { ...(body as object), directory: "tasks" } : body);
     if ("ok" in parsed) {
       json(res, parsed.status, { error: parsed.error });
       return true;
@@ -76,6 +83,7 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
+    if (leftOut) parsed.directory = await runsGetCall(() => kindDirectory(stageflowCtx.projectRoot, "tasks", "tasks"));
     const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, stageflowCtx.projectRoot, () => importTaskFromIssue(stageflowCtx.projectRoot, parsed)));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
@@ -115,7 +123,9 @@ export async function handleCatalogAuthoringRoutes(
       }
       throw err;
     }
-    const parsed = parseCreateTaskBody(body);
+    const filled = await place(taskWriteRoot, body, placeTask);
+    if (!filled.ok) return true;
+    const parsed = parseCreateTaskBody(filled.body);
     if ("ok" in parsed) {
       json(res, parsed.status, { error: parsed.error });
       return true;
@@ -307,7 +317,9 @@ export async function handleCatalogAuthoringRoutes(
       }
       throw err;
     }
-    const parsed = parseCreateStageBody(body);
+    const filled = await place(stageWriteRoot, body, placeStage);
+    if (!filled.ok) return true;
+    const parsed = parseCreateStageBody(filled.body);
     if ("ok" in parsed) {
       json(res, parsed.status, { error: parsed.error });
       return true;
@@ -358,7 +370,9 @@ export async function handleCatalogAuthoringRoutes(
       }
       throw err;
     }
-    const parsed = parseCreatePipelineBody(body);
+    const filled = await place(pipelineWriteRoot, body, placePipeline);
+    if (!filled.ok) return true;
+    const parsed = parseCreatePipelineBody(filled.body);
     if ("ok" in parsed) {
       json(res, parsed.status, { error: parsed.error });
       return true;

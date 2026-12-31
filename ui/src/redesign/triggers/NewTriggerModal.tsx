@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import {
   useCallback,
   useEffect,
@@ -290,6 +291,7 @@ export function NewTriggerModal({
   onClose,
   onCreated,
 }: NewTriggerModalProps) {
+  const fileChoice = useFileChoice();
   const visible = open ?? isOpen ?? false;
   const isEdit = mode === "edit";
   const [form, setForm] = useState<NewTriggerForm>(() => formFromInitial(initial));
@@ -525,8 +527,12 @@ export function NewTriggerModal({
               {isEdit ? "Edit trigger" : "New trigger"}
             </h2>
             <p className="text-[#a7aab2] font-sans text-[13px] leading-normal">
-              Starts a pipeline on a schedule, on an event, or by hand. Saved as a{" "}
-              <span className={`text-[#ecedee] ${MONO} text-xs`}>.trigger.yaml</span> file.
+              Starts a pipeline on a schedule, on an event, or by hand.
+              {fileChoice ? (
+                <>
+                  {" "}Saved as a <span className={`text-[#ecedee] ${MONO} text-xs`}>.trigger.yaml</span> file.
+                </>
+              ) : null}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2 pt-0.5">
@@ -1137,7 +1143,7 @@ export function NewTriggerModal({
               <span className="w-fit text-[#ecedee] font-sans text-xs font-medium leading-normal">YAML preview</span>
               <LuFileCode className="ml-1.5 size-3 shrink-0 text-[#8b8f98]" aria-hidden />
               <span className={`min-w-0 flex-1 truncate text-[#8b8f98] ${MONO} text-[11px] leading-normal`}>
-                {triggerYamlPath(form.id, initial?.path)}
+                {fileChoice ? triggerYamlPath(form.id, initial?.path) : ""}
               </span>
               <button
                 type="button"

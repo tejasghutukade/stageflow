@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LuCheck,
@@ -89,6 +90,7 @@ export function EditorProblemsPanel({
   findingKey,
   quickFixFor,
 }: EditorProblemsPanelProps) {
+  const fileChoice = useFileChoice();
   const [filter, setFilter] = useState<EditorProblemsFilter>("all");
   const [now, setNow] = useState(() => Date.now());
   const appliedSelection = useRef(selectedKey);
@@ -258,9 +260,9 @@ export function EditorProblemsPanel({
                           className={`w-[210px] shrink-0 truncate font-['Geist_Mono',monospace] text-xs leading-normal ${
                             info ? "text-[#8b8f98]" : "text-[#a7aab2]"
                           }`}
-                          title={formatEditorLocation(finding.path, finding.line, finding.lineEnd)}
+                          title={fileChoice ? formatEditorLocation(finding.path, finding.line, finding.lineEnd) : undefined}
                         >
-                          {formatEditorLocation(finding.path, finding.line, finding.lineEnd)}
+                          {fileChoice ? formatEditorLocation(finding.path, finding.line, finding.lineEnd) : (finding.stageId ?? "")}
                         </span>
                         <span
                           className={`min-w-0 flex-1 truncate font-sans text-[13px] leading-normal ${

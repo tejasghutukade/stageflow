@@ -34,7 +34,8 @@ export const SAMPLE_CASE_COUNT = 8;
 export const SAMPLE_DATASET_NAME = "critique-sample";
 export const SAMPLE_INPUT_FIELDS = ["draft"];
 export const NO_COST_HISTORY = "No cost history yet";
-export const SETUP_FOOTER_NOTE = (path: string) => `Nothing is written until you create the eval. It will be saved as ${path}.`;
+export const SETUP_FOOTER_NOTE = (path: string | null) =>
+  path === null ? "Nothing is saved until you create the eval." : `Nothing is written until you create the eval. It will be saved as ${path}.`;
 export const RUN_UNAVAILABLE_TOOLTIP = "Available after the run dialog ships";
 
 export const DATASET_PENDING_CODES = new Set(["eval.dataset_unresolved", "eval.no_valid_cases", "eval.dataset_invalid", "eval.cases_skipped"]);

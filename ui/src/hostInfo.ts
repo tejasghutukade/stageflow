@@ -8,7 +8,8 @@ export type HostCapabilityId =
   | "browser_sessions"
   | "inbound_email"
   | "local_tool_servers"
-  | "stage_sandbox";
+  | "stage_sandbox"
+  | "file_choice";
 
 export type HostCapability = {
   id: HostCapabilityId;

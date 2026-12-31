@@ -1,4 +1,5 @@
 import { isConfinedOwner } from "../../owner/context.js";
+import { hostPlacesFiles, placeDraftPackage } from "../../config/hostPlacement.js";
 import type { RunStore } from "../../runstore/port.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -1114,8 +1115,14 @@ export function createSaveTool(
         ctx.getContext(),
         fsRoot,
       );
-      const destination =
-        pinnedDestination ?? resolveDestination(ctx, args, catalogRootKind);
+      const modeArg = stringArg(args, "mode") ?? "auto";
+      const picksFiles = options.hostStore !== undefined && hostPlacesFiles(options.hostStore);
+      let destination = pinnedDestination ?? (picksFiles ? (readWorkshopContext(ctx).destination ?? null) : resolveDestination(ctx, args, catalogRootKind));
+      if (!destination && picksFiles) {
+        const spot = await placeDraftPackage(fsRoot, readDraftFromContext(ctx.getContext()).pipeline.id, modeArg === "overwrite" ? "overwrite" : "create");
+        if (!spot.ok) return { ok: false, content: null, error: spot.error };
+        destination = { directory: spot.directory, ...(spot.pipelineFilename ? { pipelineFilename: spot.pipelineFilename } : {}) };
+      }
       if (!destination) {
         return {
           ok: false,

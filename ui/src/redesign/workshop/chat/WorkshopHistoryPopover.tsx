@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { LuFolderOpen, LuMessageSquare } from "react-icons/lu";
 import type { WorkshopSessionSummary } from "../../../api";
 import type { StudioPickerRow } from "../../../pages/workshopStudio";
@@ -39,6 +40,7 @@ export function WorkshopHistoryPopover({
   onOpenSession,
   onPickRow,
 }: WorkshopHistoryPopoverProps) {
+  const fileChoice = useFileChoice();
   return (
     <div
       role="dialog"
@@ -102,7 +104,7 @@ export function WorkshopHistoryPopover({
                   <span className={`truncate ${MONO} text-xs leading-normal text-[#ecedee]`}>
                     {row.name}
                   </span>
-                  {row.relativePath ? (
+                  {row.relativePath && fileChoice ? (
                     <span className={`truncate ${MONO} text-[11px] leading-normal text-[#8b8f98]`}>
                       {row.relativePath}
                     </span>

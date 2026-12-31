@@ -1,3 +1,4 @@
+import { useOneProject } from "../../hostPlaces";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LuActivity, LuCode, LuFile, LuFileText, LuImage, LuTable } from "react-icons/lu";
 import type { IconType } from "react-icons";
@@ -89,7 +90,8 @@ function EmptyState({
 }
 
 function ArtifactRow({ row }: { row: ArtifactListRow }) {
-  const unregistered = unregisteredProjectLabel(row);
+  const oneProject = useOneProject();
+  const unregistered = oneProject ? null : unregisteredProjectLabel(row);
   return (
     <DataTableRow onClick={() => navigate(row.detailPath)}>
       <span className="flex items-center gap-3">
@@ -105,7 +107,7 @@ function ArtifactRow({ row }: { row: ArtifactListRow }) {
         {row.expiryNote ? (
           <span className="hidden shrink-0 text-xs text-[var(--sf-text-3)] lg:inline">{row.expiryNote}</span>
         ) : null}
-        {row.showProject ? (
+        {row.showProject && !oneProject ? (
           <span className="shrink-0 text-xs text-[var(--sf-text-2)]">{row.projectLabel}</span>
         ) : null}
         <span className="shrink-0 text-xs text-[var(--sf-text-2)]">
@@ -157,6 +159,7 @@ export function ArtifactsPageView({
   onClearSearch?: () => void;
   matchCount?: number | null;
 }) {
+  const oneProject = useOneProject();
   const invalidQuery = artifactSearchQueryRejected(error);
   const tabs = [
     { id: "all", label: "All", count: tabCounts.all },
@@ -172,7 +175,7 @@ export function ArtifactsPageView({
       <PageHeader
         title="Artifacts"
         actions={
-          scopeOptions.length > 0 ? (
+          !oneProject && scopeOptions.length > 0 ? (
             <select
               aria-label="Project"
               className="h-8 max-w-[240px] rounded-lg border border-[var(--sf-hairline)] bg-[var(--sf-raised)] px-2.5 text-[13px] text-[var(--sf-text-1)]"

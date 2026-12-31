@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import type { PipelineListRow } from "./pipelineViews";
 import { relativeTime, stageMayAsk } from "../../catalogJoin";
 import { MiniTrack } from "../../components/MiniTrack";
@@ -95,6 +96,7 @@ export function PipelinesTableRow({
   onSelect: () => void;
   onOpen: () => void;
 }) {
+  const fileChoice = useFileChoice();
   const runsLabel = catalogFailed ? EM_DASH : row.stats.runsLabel;
   const avgLabel = catalogFailed ? EM_DASH : row.stats.tableAvg;
   const stages = row.pipeline.stages.map((stage) => ({
@@ -126,7 +128,7 @@ export function PipelinesTableRow({
         </div>
         <div
           className="truncate font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-3)]"
-          title={row.catalogPath}
+          title={fileChoice ? row.catalogPath : undefined}
         >
           {row.stageChain}
         </div>
@@ -145,7 +147,7 @@ export function PipelinesTableRow({
           >
             {row.catalogRootBasename || EM_DASH}
           </div>
-          {selected ? (
+          {selected && fileChoice ? (
             <div
               className="truncate font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-3)]"
               title={row.catalogPath}

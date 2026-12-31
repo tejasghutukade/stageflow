@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LuCheck } from "react-icons/lu";
 import { createEval, createEvalDataset } from "../../../api/evalsClient";
@@ -67,6 +68,7 @@ function Stepper({ step }: { step: WizardDraft["step"] }) {
 }
 
 export function NewEvalWizard({ pipeline, stage, file, agent }: Preselect) {
+  const fileChoice = useFileChoice();
   const data = useWizardData();
   const [draft, setDraft] = useState<WizardDraft>(initialDraft);
   const [busy, setBusy] = useState(false);
@@ -143,7 +145,7 @@ export function NewEvalWizard({ pipeline, stage, file, agent }: Preselect) {
       ) : null}
       <footer className="flex shrink-0 items-center justify-between gap-4 border-t border-t-[var(--sf-hairline)] px-7 py-3">
         <p className="min-w-0 text-[13px] text-[var(--sf-text-3)]">
-          {step === "setup" ? SETUP_FOOTER_NOTE(evalFilePath(dirs, draft.id)) : null}
+          {step === "setup" ? SETUP_FOOTER_NOTE(fileChoice ? evalFilePath(dirs, draft.id) : null) : null}
           {step === "graders" ? footerText(draft.graders, draft.defaults.passThreshold) : null}
           {step === "review" ? "Nothing is written until you create the eval." : null}
         </p>

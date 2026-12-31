@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { placed, placeDraftBody, type Placement } from "../config/hostPlacement.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import type { CatalogDefinitionService } from "../catalog/definitionService.js";
 import { getRequestOwner } from "../owner/context.js";
@@ -34,6 +35,11 @@ export async function handleDraftRoutes(
   json: Json,
 ): Promise<boolean> {
   const { store, cwd } = deps;
+  const place = async (root: string, body: unknown, mode: "create" | "overwrite"): Promise<Placement> => {
+    const result = await runsGetCall(() => placed(store, root, body, (projectRoot, given) => placeDraftBody(projectRoot, given, mode)));
+    if (!result.ok) json(res, result.status, { error: result.error });
+    return result;
+  };
   if (method === "POST" && pathname === "/api/drafts/validate") {
     let body: unknown;
     try {
@@ -116,7 +122,9 @@ export async function handleDraftRoutes(
       }
       throw err;
     }
-    const parsed = parseCreateDraftPackageBody(body);
+    const filled = await place(draftWriteRoot, body, "create");
+    if (!filled.ok) return true;
+    const parsed = parseCreateDraftPackageBody(filled.body);
     if ("ok" in parsed) {
       json(res, parsed.status, { error: parsed.error });
       return true;
@@ -191,7 +199,9 @@ export async function handleDraftRoutes(
       }
       throw err;
     }
-    const parsed = parseOverwriteDraftPackageBody(body);
+    const filled = await place(draftWriteRoot, body, "overwrite");
+    if (!filled.ok) return true;
+    const parsed = parseOverwriteDraftPackageBody(filled.body);
     if ("ok" in parsed) {
       json(res, parsed.status, { error: parsed.error });
       return true;
@@ -264,7 +274,10 @@ export async function handleDraftRoutes(
       }
       throw err;
     }
-    const parsed = parsePlanDraftPackageBody(body);
+    const mode = (body as { mode?: unknown } | null)?.mode === "overwrite" ? "overwrite" : "create";
+    const filled = await place(draftWriteRoot, body, mode);
+    if (!filled.ok) return true;
+    const parsed = parsePlanDraftPackageBody(filled.body);
     if ("ok" in parsed) {
       json(res, parsed.status, { error: parsed.error });
       return true;

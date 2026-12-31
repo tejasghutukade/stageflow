@@ -14,6 +14,7 @@ export const HOST_CAPABILITY_IDS = [
   "inbound_email",
   "local_tool_servers",
   "stage_sandbox",
+  "file_choice",
 ] as const;
 
 export type HostCapabilityId = (typeof HOST_CAPABILITY_IDS)[number];
@@ -39,6 +40,8 @@ export type HostCapability = {
 /** What the running Host has wired. Omitted fields count as not wired. */
 export type HostCapabilityWiring = {
   browserHost?: boolean;
+  /** False when the Host picks folders and file names itself. Omitted counts as offered. */
+  fileChoice?: boolean;
 };
 
 export const CAPABILITY_DISABLED_CODE = "capability_disabled";
@@ -104,6 +107,9 @@ export function resolveHostCapabilities(
     if (disabled.has(id)) return { id, available: false, reason: "disabled_by_host" };
     if (stageWorkerBlockers > 0 && STAGE_WORKER_CAPABILITIES.includes(id)) {
       return { id, available: false, reason: "not_configured" };
+    }
+    if (id === "file_choice" && wiring.fileChoice === false) {
+      return { id, available: false, reason: "disabled_by_host" };
     }
     if (id === "browser_sessions" && wiring.browserHost !== true) {
       return { id, available: false, reason: "not_configured" };

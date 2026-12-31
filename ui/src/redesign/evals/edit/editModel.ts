@@ -307,8 +307,8 @@ export function targetSummary(def: EvalDefinition, agent?: { name: string; revis
   return `${t.pipeline ?? ""}${t.stage ? ` · ${t.stage}` : ""}`;
 }
 
-export function footerNote(filePath: string, runsCount: number): string {
-  const base = `Saving rewrites ${filePath}.`;
+export function footerNote(filePath: string | null, runsCount: number): string {
+  const base = filePath === null ? "Saving changes this eval." : `Saving rewrites ${filePath}.`;
   if (runsCount <= 0) return base;
   return `${base} The ${runsCount} past ${runsCount === 1 ? "run keeps" : "runs keep"} the version ${runsCount === 1 ? "it" : "they"} used.`;
 }

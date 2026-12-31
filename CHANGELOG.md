@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.81] - 2026-12-31
+
+### Added
+- `createHost({ fileChoice: false })`: the Host picks the folder and file names of what a user creates, from the item's id, without writing over anything. It is reported as the `file_choice` capability. The console then asks for no folder or file name and shows no file paths when pipelines, stages, tasks, agents, functions, triggers, evals and datasets are created, edited and run. Over the API and MCP, `directory`, `pipeline_directory`, `filename` and `pipelineFilename` may be left out. The default (`true`) is unchanged. ([#374](https://github.com/tejasghutukade/stageflow/issues/374))
+
+### Changed
+- On a Host with one project the console shows no project list, name or column, and the save dialog hides a project list with one entry.
+- A taken name is reported as `<Kind> name "<id>" is already in use`, with no file path, for pipelines, stages, tasks, triggers, evals, datasets, agents and functions. Codes and statuses are unchanged.
+- MCP `write_task`, `write_stage`, `write_pipeline` and `import_task` no longer require the folder or file name in their input schema; a Host that offers the choice still answers with the same "is required" error.
+
+### Fixed
+- With the workspace unavailable and one writable project, a write with no `project_root` now goes to that project.
+- Creating a stage or pipeline no longer refuses an id because a file of another kind (a task, or a stage) in the same folder has it.
+
 ## [0.73.80] - 2026-12-31
 
 ### Fixed

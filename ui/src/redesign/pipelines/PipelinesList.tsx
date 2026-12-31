@@ -1,3 +1,4 @@
+import { useFileChoice, useOneProject } from "../../hostPlaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LuPlus, LuSearch, LuWrench } from "react-icons/lu";
 import {
@@ -238,6 +239,9 @@ export function PipelinesList() {
 
   useHotkeys(hotkeys, "pipelines");
 
+  const oneProject = useOneProject();
+  const fileChoice = useFileChoice();
+  const showRoot = view.catalogRootsVisible && !oneProject;
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <PageHeader
@@ -308,7 +312,7 @@ export function PipelinesList() {
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {showTableChrome ? (
-            <PipelinesColumnHeader showRoot={view.catalogRootsVisible} />
+            <PipelinesColumnHeader showRoot={showRoot} />
           ) : null}
           <div
             ref={tableBodyRef}
@@ -316,7 +320,7 @@ export function PipelinesList() {
             aria-busy={!initialLoadDone}
           >
             {!initialLoadDone ? (
-              <SkeletonRows showRoot={view.catalogRootsVisible} />
+              <SkeletonRows showRoot={showRoot} />
             ) : null}
             {showFirstError ? (
               <div className="px-5 py-8">
@@ -334,6 +338,7 @@ export function PipelinesList() {
             ) : null}
             {showEmpty ? (
               <div className="px-5 py-8">
+                {fileChoice ? (
                 <p className="mb-3 text-[13px] text-[var(--sf-text-2)]">
                   No pipelines in the manifest yet. Add a{" "}
                   <span className="font-['Geist_Mono',monospace]">
@@ -343,6 +348,9 @@ export function PipelinesList() {
                   <span className="font-['Geist_Mono',monospace]">sf init</span>
                   .
                 </p>
+                ) : (
+                  <p className="mb-3 text-[13px] text-[var(--sf-text-2)]">No pipelines yet.</p>
+                )}
                 {mayDrive ? (
                   <button
                     type="button"
@@ -365,7 +373,7 @@ export function PipelinesList() {
                     key={row.key}
                     row={row}
                     selected={row.key === selectedKey}
-                    showRoot={view.catalogRootsVisible}
+                    showRoot={showRoot}
                     catalogFailed={catalogFailed}
                     onSelect={() => setSelectionPin(row.key)}
                     onOpen={() => openEditor(row)}
