@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.74.1] - 2026-12-30
+
+### Security
+- In a stage's `mcp_tools`, `["*"]` now covers only that server's tools. With servers `github: ["*"]` and `github_admin: ["read_it"]`, the stage also got every other `github_admin` tool, because the names start the same. A tool now belongs to the server with the longest matching name, as in agent grants. A `github` tool that is itself named `admin_…` therefore counts as `github_admin`'s when a stage uses both.
+
 ## [0.74.0] - 2026-12-30
 
 ### Changed

@@ -413,17 +413,19 @@ export function filterStageWorkerMcpToolNames(
   shortened: ShortenedMcpTools = new Map(),
 ): string[] {
   if (!stageMcpAllowlistRestricts(stage)) return [...names];
+  const prefixOf = (server: string) => `${getServerPrefix(server, "server")}_`;
+  // `github_admin_x` starts with `github_` too, so the longest matching prefix names the server, as for agent grants.
+  const prefixes = workerServers.map(prefixOf).sort((a, b) => b.length - a.length);
   const allowed = new Set<string>();
   for (const server of workerServers) {
     if (!stage?.mcp?.includes(server)) continue;
     const named = stage.mcp_tools?.[server];
     if (named === undefined) continue;
     if (wildcard(named)) {
-      const head = `${getServerPrefix(server, "server")}_`;
       for (const name of names) {
         // A cut name can lose part of a long server name, so its full name decides.
         const full = isShortenedMcpToolName(name) ? shortened.get(name) : name;
-        if (full?.startsWith(head)) allowed.add(name);
+        if (full !== undefined && prefixes.find((prefix) => full.startsWith(prefix)) === prefixOf(server)) allowed.add(name);
       }
     } else {
       for (const tool of named) allowed.add(stageMcpSessionToolName(server, tool));
