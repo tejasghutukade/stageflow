@@ -55,7 +55,7 @@ export class ChannelHost {
     this.cwd = path.resolve(cwd);
     this.owner = options.owner;
     this.ownerWide = options.ownerWide === true;
-    this.sends = new ChannelSends(options.scope ?? this.cwd);
+    this.sends = new ChannelSends(options.scope ?? this.cwd, this.owner);
   }
 
   /** The connections read by `open`. */

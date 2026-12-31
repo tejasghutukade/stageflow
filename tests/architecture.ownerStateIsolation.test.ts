@@ -102,12 +102,12 @@ describe("owner state isolation", () => {
     expect(left.registry).not.toBe(right.registry);
     const identity = { connectionId: "c", operationKey: "op-1", hash: "h" };
     await left.sends.send(identity, async () => ({ id: "m1" }) as never);
-    expect(left.sends.list()).toHaveLength(1);
-    expect(right.sends.list()).toHaveLength(0);
+    expect(await left.sends.list()).toHaveLength(1);
+    expect(await right.sends.list()).toHaveLength(0);
     await left.stop();
     await expect(left.sends.send({ ...identity, operationKey: "op-2" }, async () => ({ id: "m2" }) as never)).rejects.toThrow();
     await expect(right.sends.send({ ...identity, operationKey: "op-2" }, async () => ({ id: "m2" }) as never)).resolves.toBeDefined();
-    expect(right.sends.list()).toHaveLength(1);
+    expect(await right.sends.list()).toHaveLength(1);
   });
 
   it("keeps function call owners on the runtime that bound them", () => {

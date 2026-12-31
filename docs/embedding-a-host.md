@@ -42,6 +42,8 @@ await host.close();
 | `stores.identity` | `{ store: IdentityStorePort, settings: IdentitySettingsStore }`: managed consumer identity's database (people, sessions, bindings; checked by `defineIdentityStoreConformance`, `MemoryIdentityStore`) and each owner's settings (on or off, engine, order API address; checked by `defineIdentitySettingsStoreConformance`, `MemoryIdentitySettingsStore`), for every owner. The Host reads every owner's settings at start, and a setup change answers once it is saved. The order API credential and signing key go to `secrets` | Per owner, a SQLite database and `settings.json` under `$STAGEFLOW_HOME` |
 | `stores.catalog` | `CatalogDefinitionStore`: live pipeline, task, trigger, eval and dataset files, per owner. Used when `pipelineDefinitions`, `taskDefinitions`, `triggerDefinitions` or `evalDefinitions` is `"store"`. Must keep a dataset of up to 50 MB. Must pass `defineCatalogDefinitionStoreConformance`; `MemoryCatalogDefinitionStore` keeps them in memory | SQLite on the run store, or memory with an injected run store that has none |
 | `stores.config` | `HostConfigStore`: channel connections, A2A configuration, the console's MCP servers and email accounts, per owner. See [Host configuration](#host-configuration) (since 0.73.73) | `connections.yaml`, `a2a.yaml`, `mcp/.mcp.json` and each project's `.stageflow/email-accounts.json` |
+| `stores.sends` | `SendLedgerStore`: what the Host has sent over channels and email, per owner, so nothing is sent twice. See [Sends and mailbox progress](#sends-and-mailbox-progress) (since 0.73.75) | Each project's `.stageflow/channel-sends.json` and `email-submissions.json` |
+| `stores.mailboxes` | `MailboxStore`: how far each mailbox was read and the received events that go with it, per owner (since 0.73.75) | Each project's `.stageflow/email-events.json` |
 | `blobs` | `BlobStore` that holds artifact content (namespace `artifacts`) and A2A artifact content (namespace `a2a-artifacts`). It must accept both namespaces (since 0.73.40) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
 | `secrets` | `SecretSource`: every secret the Host is given, for every owner. See [Secrets](#secrets) (since 0.73.70) | Files under `$STAGEFLOW_CREDENTIAL_HOME` and `$STAGEFLOW_HOME/secrets` |
 | `modelAccess` | `ModelAccess`, how the Host and its stages open model runtimes. See [Model access](#model-access) | The local implementation, with credentials under `$STAGEFLOW_CREDENTIAL_HOME` |
@@ -128,9 +130,34 @@ By default the Host keeps what was set up in it in files, so a Host whose disk i
 
 Test your store with `defineHostConfigStoreConformance` from `stageflow/conformance`. `MemoryHostConfigStore` (`stageflow/kernel`) keeps the texts in memory, for tests.
 
+## Sends and mailbox progress
+
+Before a channel message or an email goes out, the Host records that it is about to send it, so a resumed stage or a retried tool call never sends twice. It also records how far each mailbox was read. By default both are files in the project, so a Host whose disk is replaced can send a message again, or repeat or miss mail. Pass `stores.sends` and `stores.mailboxes` to keep them in your own stores (since 0.73.75).
+
+```ts
+const host = await createHost({ stores: { ...stores, sends: mySendLedger, mailboxes: myMailboxes } });
+```
+
+`SendLedgerStore` serves channels and email. A record is keyed by owner, `kind` (`channel` or `email`), `scope` (the project root), `accountId` (the email account or channel connection) and `operationKey`. It holds a hash of the message and the provider's receipt, never the message text.
+
+- `reserve(owner, key, reservation)` inserts a pending record, or answers the one the key has, however old. It must be one atomic step: of callers with the same key, one gets `reserved: true`. The message goes out only after it has resolved with that. If it fails, nothing is sent and the tool gets `CHANNEL_STORAGE_FAILED` or `EMAIL_STORAGE_FAILED`. Throw `SendLedgerStoreError("SEND_LEDGER_FULL")` to refuse a new key (`*_RESOURCE_LIMIT`).
+- Keep `reservedBy` and `createdAt` as given: who reserved the record and when.
+- `settle(owner, key, operationId, outcome)` replaces the record's state, receipt and error. An email with a sent copy is settled twice.
+- `list` answers the records of one owner, kind and scope. `prune(owner, of, before)` removes the finished records reserved before `before`; `sendRecordPrunable` says which those are. A pending or unknown send, or one whose sent copy is, is never removed.
+- A record that is still pending when the same send is asked for again, and that this Host is not sending at that moment, is `CHANNEL_SEND_OUTCOME_UNKNOWN` or `EMAIL_SEND_OUTCOME_UNKNOWN`. It is never resent, whichever Host reserved it.
+
+`MailboxStore` keeps one text per owner and scope (the project root), as `email-events.json` holds it: folder progress and the received events, saved together. `put(owner, scope, text, { expected })` takes the text the caller last read (`undefined` when there was none) and throws `MailboxStoreError("MAILBOX_CONFLICT")` when it changed, so the comparison and the write must be one atomic step. After a failed write the Host reads the store again.
+
+- An error that is not a `SendLedgerStoreError` or `MailboxStoreError` is treated as a storage failure, and its message is dropped.
+- With a store given, the files it replaces are neither read nor written. Files already on disk are not copied into the store: a Host moved to empty stores no longer knows what it sent before, and starts each mailbox at its newest message.
+- A scope is the project's absolute path, so a redeployed Host finds its records when its `rootDir` is the same. Channel sends of an owner other than the Host owner are scoped to that owner's folder under `$STAGEFLOW_HOME`, so keep `$STAGEFLOW_HOME` at the same path too.
+- These stores make sends safe across a replaced disk. They do not make two Hosts on the same stores supported.
+
+Test your stores with `defineSendLedgerStoreConformance` and `defineMailboxStoreConformance` from `stageflow/conformance`. `MemorySendLedgerStore` and `MemoryMailboxStore` (`stageflow/kernel`) keep them in memory, for tests.
+
 ## The stage worker
 
-Claude stages (`agent: claude`), Cursor models (`cursor/...`) and every stage under the deprecated `STAGEFLOW_STAGE_EXECUTION=process` run in the stage worker, a child process that opens the SQLite store under `$STAGEFLOW_HOME` and the local credentials itself. It would not see your stores or your model access. So when you inject any store (`stores.config` included), `blobs`, `secrets` or `modelAccess` (since 0.73.41; `secrets` since 0.73.70):
+Claude stages (`agent: claude`), Cursor models (`cursor/...`) and every stage under the deprecated `STAGEFLOW_STAGE_EXECUTION=process` run in the stage worker, a child process that opens the SQLite store under `$STAGEFLOW_HOME` and the local credentials itself. It would not see your stores or your model access. So when you inject any store (`stores.config`, `stores.sends` and `stores.mailboxes` included), `blobs`, `secrets` or `modelAccess` (since 0.73.41; `secrets` since 0.73.70):
 
 - `createHost` throws `CreateHostError` if `STAGEFLOW_STAGE_EXECUTION=process` is set, in `process.env` or in `env`.
 - The Host reports `agent_backend:claude` and `model_provider:cursor` as unavailable (`reason: "not_configured"`), so a pipeline with a Claude or Cursor stage fails validation with `stage.capability_unavailable`, and a stage that reaches launch anyway fails with the same code. A pipeline that sets `agent: pi` under a manifest `agent: claude` runs its stages on the Pi port, on your model access.
@@ -410,6 +437,7 @@ When every store is injected, the Host opens no SQLite database and writes nothi
 - Run workspaces, where stages read and write files: the run store's `getWorkspaceDir`.
 - Host configuration, the control token, telemetry consent and the data directory lock under `$STAGEFLOW_HOME`, and provider credentials under `$STAGEFLOW_CREDENTIAL_HOME` unless you pass `modelAccess`. With an injected `stores.run` the Host takes no data directory lock, so you must not start two Hosts on the same stores.
 - Browser sessions and profile locks, which are shared by every Host on the machine. A Host with an injected `stores.run` does not reclaim profile locks or close leftover browser sessions at start: it cannot see another Host's runs, so it would take a local Host's live session for an orphan. Only a Host on the local run store does that cleanup.
+- Channel and email send records and mailbox progress, in each project's `.stageflow/`, unless you pass `stores.sends` and `stores.mailboxes` ([Sends and mailbox progress](#sends-and-mailbox-progress)).
 - Email trigger rules, which are kept in memory when `stores.run` is not SQLite, so they do not survive a restart.
 - Agents' Pi session files under `$STAGEFLOW_HOME/agents/pi-sessions`, only on a Host without `stores.agents`: they are a transcript, and a session is always rebuilt from the agent store's messages, so a Host with an injected agent store writes none. With `modelAccess`, agents need no `auth.json`; without it, an agent whose model provider Stageflow does not know needs a usable `auth.json` under `$STAGEFLOW_CREDENTIAL_HOME`.
 - Consumer identity keeps its settings and database under `$STAGEFLOW_HOME/identity`, and another owner's under `$STAGEFLOW_HOME/owners/<digest>/identity`, unless you pass `stores.identity`. Its order API credential and signing key are in the Host's secret files unless you pass `secrets`.
@@ -424,6 +452,7 @@ The artifact search index needs the SQLite connection and is off when `stores.ru
 
 - Hosts in one process share where artifact content lives. A `createHost` whose `blobs` differs from a running Host's, including one that leaves `blobs` out while another passed one, throws `CreateHostError` until the other Host is closed. Hosts given the same `BlobStore` run side by side.
 - Hosts in one process share where Host configuration lives (`stores.config`), under the same rule.
+- Hosts in one process share where send records and mailbox progress live (`stores.sends`, `stores.mailboxes`), under the same rule.
 - Hosts in one process share where secrets live, under the same rule: a `createHost` whose `secrets` differs from a running Host's throws `CreateHostError`.
 - A Host on injected stores, blobs, `secrets` or `modelAccess` turns off Claude and Cursor stages for every Host in the process. See [The stage worker](#the-stage-worker).
 - `createHost` installs the same `SIGTERM` and `SIGINT` handling as `sf ui`, and removes it on `close()`.

@@ -1,8 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import { attachmentReferencesSchema } from "./attachments.js";
+import { requestOwnerOrLocal } from "../config/fileHostConfigStore.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import {
+  SEND_RETENTION_MS,
+  SendLedgerStoreError,
+  type SendKey,
+  type SendLedgerScope,
+  type SendLedgerStore,
+  type SendOutcome,
+  type SendRecord,
+} from "../sends/sendLedgerStore.js";
+import { sendLedgerStore } from "../sends/storeSelection.js";
 import type { EmailAccount } from "./accounts.js";
 import { EmailError, type SendEmailInput, type SendEmailResult, type EmailErrorCode } from "./port.js";
 
@@ -33,88 +43,133 @@ export type SubmissionRecord = {
   receipt?: SendEmailResult; error?: { code: EmailErrorCode; retryable: boolean };
 };
 
-/** The host is the single writer. Pending records survive crashes as uncertain outcomes. */
+type Submit = (operationId: string, accepted: (receipt: SendEmailResult) => Promise<void>) => Promise<SendEmailResult>;
+
+/**
+ * Durable record of email submissions, so a retried tool call or a resumed stage never sends twice. The message goes
+ * out only after the record is reserved in the store, and a record found still pending that this ledger is not sending
+ * is an uncertain outcome, never a resend.
+ */
 export class EmailSubmissions {
-  private readonly file: string;
-  private records: SubmissionRecord[];
+  private readonly of: SendLedgerScope;
+  private readonly store: SendLedgerStore;
+  private readonly writer = randomUUID();
+  /** Submissions in flight, by account, operation key and content. */
   private readonly active = new Map<string, Promise<SendEmailResult>>();
   private accepting = true;
-  constructor(scope: string) {
-    this.file = path.join(scope, ".stageflow", "email-submissions.json");
-    this.records = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : [];
-    for (const record of this.records) if (record.state === "pending") record.state = "unknown";
-    for (const record of this.records) if (record.receipt?.sentCopy?.state === "pending") {
-      record.receipt.sentCopy = { state: "unknown" };
-      record.receipt.warnings = ["EMAIL_SENT_COPY_OUTCOME_UNKNOWN"];
-    }
+
+  constructor(scope: string, private readonly owner: OwnerScope = requestOwnerOrLocal()) {
+    this.of = { kind: "email", scope };
+    this.store = sendLedgerStore(owner, this.of);
   }
-  list(): SubmissionRecord[] { return structuredClone(this.records); }
+
+  async list(): Promise<SubmissionRecord[]> {
+    let records: SendRecord[];
+    try {
+      records = await this.store.list(this.owner, this.of);
+    } catch {
+      throw new EmailError("EMAIL_STORAGE_FAILED", true);
+    }
+    return records.map((record) => this.view(record));
+  }
   async drain(): Promise<void> { await Promise.allSettled(this.active.values()); }
   setAccepting(accepting: boolean): void { this.accepting = accepting; }
 
-  async send(input: SendEmailInput, submit: (operationId: string, accepted: (receipt: SendEmailResult) => void) => Promise<SendEmailResult>, identity?: unknown): Promise<SendEmailResult> {
+  async send(input: SendEmailInput, submit: Submit, identity?: unknown): Promise<SendEmailResult> {
     if (!this.accepting) throw new EmailError("EMAIL_CONNECTION_FAILED", true);
     const hash = createHash("sha256").update(JSON.stringify(identity === undefined ? input : { input, identity })).digest("hex");
-    const key = `${input.accountId}\0${input.operationKey}`;
-    const found = this.records.find(record => record.accountId === input.accountId && record.operationKey === input.operationKey);
-    if (found) {
+    const flight = flightKey(input.accountId, input.operationKey, hash);
+    let work = this.active.get(flight);
+    if (!work) {
+      work = this.perform(input, hash, submit).finally(() => { this.active.delete(flight); });
+      this.active.set(flight, work);
+    }
+    return work;
+  }
+
+  private async perform(input: SendEmailInput, hash: string, submit: Submit): Promise<SendEmailResult> {
+    const key: SendKey = { ...this.of, accountId: input.accountId, operationKey: input.operationKey };
+    const operationId = randomUUID();
+    const createdAt = new Date().toISOString();
+    let reservation;
+    try {
+      reservation = await this.store.reserve(this.owner, key, { operationId, hash, reservedBy: this.writer, createdAt });
+    } catch (error) {
+      if (error instanceof SendLedgerStoreError && error.code === "SEND_LEDGER_FULL") throw new EmailError("EMAIL_RESOURCE_LIMIT");
+      throw new EmailError("EMAIL_STORAGE_FAILED", true);
+    }
+    if (!reservation.reserved) {
+      const found = reservation.record;
       if (found.hash !== hash) throw new EmailError("EMAIL_OPERATION_CONFLICT");
-      const active = this.active.get(key);
-      if (active) return active;
-      if (found.receipt) return structuredClone(found.receipt);
-      if (found.state === "failed" && found.error) throw new EmailError(found.error.code, found.error.retryable);
+      const receipt = readableReceipt(found.receipt as SendEmailResult | undefined);
+      if (receipt) return receipt;
+      if (found.state === "failed" && found.error) throw new EmailError(found.error.code as EmailErrorCode, found.error.retryable);
       throw new EmailError("EMAIL_SEND_OUTCOME_UNKNOWN");
     }
-    // Completed records expire after 30 days; unresolved records are never evicted.
-    const cutoff = Date.now() - 30 * 86400000;
-    this.records = this.records.filter(record => !["submitted", "failed"].includes(record.state)
-      || ["pending", "unknown"].includes(record.receipt?.sentCopy?.state ?? "") || Date.parse(record.createdAt) >= cutoff);
-    if (this.records.length >= 10000) throw new EmailError("EMAIL_RESOURCE_LIMIT");
-    const record: SubmissionRecord = { operationId: randomUUID(), accountId: input.accountId,
-      operationKey: input.operationKey, hash, state: "pending", createdAt: new Date().toISOString() };
-    this.records.push(record);
-    this.persist();
-    let checkpointed = false;
-    const work = Promise.resolve().then(() => submit(record.operationId, receipt => {
-      checkpointed = true;
-      record.state = "submitted";
-      record.receipt = structuredClone(receipt);
-      this.persist();
-    })).then(receipt => {
-      record.state = "submitted";
-      record.receipt = receipt;
-      this.persist();
+    try {
+      // Completed records expire after 30 days; unresolved records are never evicted.
+      await this.store.prune(this.owner, this.of, new Date(Date.parse(createdAt) - SEND_RETENTION_MS).toISOString());
+    } catch { /* Old records stay until a later send removes them. */ }
+
+    const settle = (outcome: SendOutcome) => this.store.settle(this.owner, key, operationId, structuredClone(outcome));
+    let checkpoint: SendEmailResult | undefined;
+    try {
+      const receipt = await submit(operationId, async (accepted) => {
+        checkpoint = structuredClone(accepted);
+        await settle({ state: "submitted", receipt: checkpoint });
+      });
+      // After a checkpoint, what is kept when this write fails is the receipt with the copy's outcome.
+      if (checkpoint) checkpoint = structuredClone(receipt);
+      await settle({ state: "submitted", receipt });
       return structuredClone(receipt);
-    }).catch(error => {
-      if (checkpointed && record.receipt) {
-        if (record.receipt.sentCopy?.state === "pending") {
-          record.receipt.sentCopy = { state: "unknown", error: "EMAIL_STORAGE_FAILED" };
-          record.receipt.warnings = ["EMAIL_SENT_COPY_OUTCOME_UNKNOWN"];
+    } catch (error) {
+      if (checkpoint) {
+        if (checkpoint.sentCopy?.state === "pending") {
+          checkpoint.sentCopy = { state: "unknown", error: "EMAIL_STORAGE_FAILED" };
+          checkpoint.warnings = ["EMAIL_SENT_COPY_OUTCOME_UNKNOWN"];
         }
-        record.receipt.warnings = [...record.receipt.warnings ?? [], "EMAIL_STORAGE_FAILED"];
-        try { this.persist(); } catch { /* The durable pending record still forbids resubmission. */ }
-        return structuredClone(record.receipt);
+        checkpoint.warnings = [...checkpoint.warnings ?? [], "EMAIL_STORAGE_FAILED"];
+        try { await settle({ state: "submitted", receipt: checkpoint }); } catch { /* The stored record still forbids resubmission. */ }
+        return structuredClone(checkpoint);
       }
       const fault = error instanceof EmailError ? error : new EmailError("EMAIL_SEND_OUTCOME_UNKNOWN");
-      record.state = fault.code === "EMAIL_SEND_OUTCOME_UNKNOWN" ? "unknown" : "failed";
-      record.error = { code: fault.code, retryable: fault.retryable };
-      delete record.receipt;
       try {
-        this.persist();
+        await settle({
+          state: fault.code === "EMAIL_SEND_OUTCOME_UNKNOWN" ? "unknown" : "failed",
+          error: { code: fault.code, retryable: fault.retryable },
+        });
       } catch {
         // The previously durable pending record is sufficient to forbid resubmission.
-        record.state = "unknown";
         throw new EmailError("EMAIL_SEND_OUTCOME_UNKNOWN");
       }
       throw fault;
-    }).finally(() => { this.active.delete(key); });
-    this.active.set(key, work);
-    return work;
+    }
   }
-  private persist(): void {
-    mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const temporary = `${this.file}.${randomUUID()}.tmp`;
-    writeFileSync(temporary, JSON.stringify(this.records), { mode: 0o600 });
-    renameSync(temporary, this.file);
+
+  private view(record: SendRecord): SubmissionRecord {
+    const sending = this.active.has(flightKey(record.accountId, record.operationKey, record.hash));
+    const receipt = record.receipt as SendEmailResult | undefined;
+    return {
+      operationId: record.operationId, accountId: record.accountId, operationKey: record.operationKey, hash: record.hash,
+      state: record.state === "pending" && !sending ? "unknown" : record.state,
+      createdAt: record.createdAt,
+      ...(receipt ? { receipt: sending ? receipt : readableReceipt(receipt)! } : {}),
+      ...(record.error ? { error: record.error as SubmissionRecord["error"] } : {}),
+    };
   }
+}
+
+/** A sent copy still pending in a record nobody here is filing was left by a writer that stopped. */
+function readableReceipt(receipt: SendEmailResult | undefined): SendEmailResult | undefined {
+  if (!receipt) return undefined;
+  const copy = structuredClone(receipt);
+  if (copy.sentCopy?.state === "pending") {
+    copy.sentCopy = { state: "unknown" };
+    copy.warnings = ["EMAIL_SENT_COPY_OUTCOME_UNKNOWN"];
+  }
+  return copy;
+}
+
+function flightKey(accountId: string, operationKey: string, hash: string): string {
+  return JSON.stringify([accountId, operationKey, hash]);
 }

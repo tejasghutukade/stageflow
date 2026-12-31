@@ -4,14 +4,20 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
 import { MemoryCatalogDefinitionStore } from "../src/catalog/memoryDefinitionStore.js";
+import type { StageHandle, StagePort, StageRunInput } from "../src/agent/port.js";
+import { runStageViaOpen } from "../src/agent/port.js";
 import { ownerA2aBasePath } from "../src/a2a/ownerEndpoints.js";
+import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { channelProviders, registerChannelProvider } from "../src/channels/providers.js";
+import { ownerConnectionsFile } from "../src/channels/registry.js";
 import { createTelegramProvider } from "../src/channels/providers/telegram.js";
 import { MemoryHostConfigStore } from "../src/config/memoryHostConfigStore.js";
+import { MemoryMailboxStore } from "../src/email/memoryMailboxStore.js";
 import { type CreateHostOptions, type StageflowHost } from "../src/host/index.js";
 import { LOCAL_OWNER, type OwnerScope } from "../src/owner/ownerScope.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
 import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
+import { MemorySendLedgerStore } from "../src/sends/memorySendLedgerStore.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import {
   ALICE,
@@ -20,6 +26,7 @@ import {
   caller,
   mcpAs,
   memoryStores,
+  onCleanup,
   OWNER_HEADER,
   poll,
   project,
@@ -28,7 +35,9 @@ import {
   scratch,
   startHost,
 } from "./helpers/multiOwnerHost.js";
+import { okEnvelope } from "./helpers/envelopes.js";
 import { withEnv } from "./helpers/withEnv.js";
+import { mailServer } from "./fixtures/mailServers.js";
 
 /** Telegram's API, answered here: no call leaves the machine. */
 const realTelegram = channelProviders().find((provider) => provider.id === "telegram")!;
@@ -66,7 +75,7 @@ async function durable(options: Partial<CreateHostOptions> = ALL) {
   const timers = new MemoryTimerStore();
   const catalog = new MemoryCatalogDefinitionStore();
   const stores = { ...memoryStores(await scratch("sf-disk-ws-"), agents, timers), catalog };
-  if (options.stores?.config) Object.assign(stores, { config: options.stores.config });
+  Object.assign(stores, options.stores);
   const start = async (root?: string): Promise<StageflowHost> =>
     startHost(root ?? (await project("sf-disk-host-")), agents, timers, { resolveOwner, ...options, stores });
   return { start, catalog };
@@ -235,6 +244,15 @@ describe("a Host with a config store, started again on an empty disk", () => {
     });
   });
 
+  it("refuses a second Host on another send or mailbox store while this one runs", async () => {
+    for (const stores of [{ sends: new MemorySendLedgerStore() }, { mailboxes: new MemoryMailboxStore() }]) {
+      const first = await durable({ stores, blobs: undefined });
+      const host = await first.start();
+      await expect((await durable({ blobs: undefined })).start()).rejects.toThrow(/send records or mailbox progress/);
+      await host.close();
+    }
+  });
+
   it("refuses a second Host on another config store while this one runs", async () => {
     const first = await durable({ stores: { config: new MemoryHostConfigStore() }, blobs: undefined });
     const host = await first.start();
@@ -242,6 +260,216 @@ describe("a Host with a config store, started again on an empty disk", () => {
     await (await first.start()).close();
     await host.close();
   });
+});
+
+/**
+ * A stage that sends once and notes what came of it. With `stays`, it then never finishes, so the Host can be
+ * stopped with the run still going and the next one opens the stage again.
+ */
+function sendingAgent(send: (input: StageRunInput) => Promise<unknown>) {
+  const state = { outcomes: [] as Array<{ receipt?: unknown; code?: string }>, stays: true };
+  const agent: StagePort = {
+    openStage(input): StageHandle {
+      const stays = state.stays;
+      return {
+        stageId: input.stage.id,
+        async next() {
+          state.outcomes.push(await send(input).then(
+            (receipt) => ({ receipt }),
+            (error: { code?: string }) => ({ code: error.code }),
+          ));
+          if (stays) await new Promise(() => undefined);
+          return { status: "completed", result: { ok: true, envelope: okEnvelope("sent") } };
+        },
+        deliverAnswer() {},
+        async close() {},
+      };
+    },
+    runStage(input) {
+      return runStageViaOpen(agent, input);
+    },
+  };
+  return { agent, state };
+}
+
+/** Saves a one-stage pipeline with `permission` on its stage, and a task, then starts a run of it. */
+async function startSending(host: StageflowHost, owner: OwnerScope, root: string, permission: string): Promise<void> {
+  const call = caller(host, owner);
+  await saved(call("PUT", "/api/catalog/file", {
+    project_root: root,
+    path: "pipelines/notify.pipeline.yaml",
+    create: true,
+    content:
+      `id: notify\nmodel: faux-embedded/agent-model\nstages:\n  - id: s\n    system_prompt: Send it.\n${permission}` +
+      "    io:\n      input:\n        schema:\n          type: object\n      output:\n        schema:\n          type: object\n",
+  }));
+  await saved(call("POST", "/api/tasks", { project_root: root, directory: "tasks", id: "work", goal: "Send." }));
+  const started = await call("POST", "/api/runs", { project_root: root, pipeline: "pipelines/notify.pipeline.yaml", task: "tasks/work.task.yaml" });
+  expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);
+}
+
+type Sending = {
+  owner: OwnerScope;
+  state: ReturnType<typeof sendingAgent>["state"];
+  /** How many times the provider was given the message. */
+  delivered: () => number;
+  /** A Host on the same stores; its disk is wiped first when one ran before. */
+  start: () => Promise<StageflowHost>;
+  /** Saves the run that sends and starts it. */
+  run: (host: StageflowHost) => Promise<void>;
+};
+
+/** A Telegram send as a stage of ALICE's. With `hang`, Telegram takes the message and never answers. */
+async function channelSending(hang: boolean): Promise<Sending> {
+  let delivered = 0;
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => { release = resolve; });
+  registerChannelProvider(createTelegramProvider({
+    fetch: async (input) => {
+      if (!String(input).endsWith("/sendMessage")) return Response.json({ ok: true, result: { id: 1, username: "test_bot" } });
+      delivered += 1;
+      if (hang) await answered;
+      return Response.json({ ok: true, result: { message_id: 7 } });
+    },
+  }));
+  const { agent, state } = sendingAgent((input) => input.channels!.send({ text: "done", operationKey: "notice" }));
+  const { start } = await durable({
+    ...ALL,
+    agent,
+    blobs: new MemoryBlobStore(),
+    secrets: new MemorySecretSource(),
+    stores: { config: new MemoryHostConfigStore(), sends: new MemorySendLedgerStore(), mailboxes: new MemoryMailboxStore() },
+  });
+  const hostRoot = await project("sf-disk-send-host-");
+  let root: string | undefined;
+  return {
+    owner: ALICE,
+    state,
+    delivered: () => delivered,
+    start: async () => {
+      if (root !== undefined) {
+        await replaceDisk(root);
+        await replaceDisk(hostRoot);
+        // ALICE's channel sends are a file beside her connections.
+        await replaceDisk(path.join(path.dirname(ownerConnectionsFile(ALICE)), ".stageflow"));
+      }
+      const host = await start(hostRoot);
+      // Registered after the Host's own cleanup, so it runs first and the Host can close.
+      onCleanup(async () => release());
+      return host;
+    },
+    run: async (host) => {
+      root = await emptyProject(host, ALICE);
+      await saved(caller(host, ALICE)("POST", "/api/connections", { provider: "telegram", id: "tg", secrets: { botToken: "1:alice-bot-token-value", inboundSecret: "alice-inbound-value" } }));
+      await startSending(host, ALICE, root, "    channels:\n      - connection: tg\n        to: \"4242\"\n        operations: [send]\n");
+    },
+  };
+}
+
+/** An email send as a stage of the Host owner's. With `hang`, the SMTP server takes the message and never answers. */
+async function emailSending(hang: boolean): Promise<Sending & { inbox: Awaited<ReturnType<typeof mailServer>> }> {
+  const smtp = await mailServer("smtp", { stallAfterData: hang });
+  const inbox = await mailServer("imap");
+  onCleanup(async () => { await inbox.close(); });
+  let accountId = "";
+  const { agent, state } = sendingAgent((input) => input.email!.send({ accountId, operationKey: "notice", to: [{ address: "someone@example.com" }], subject: "Done", text: "done" }));
+  const { start } = await durable({
+    ...ALL,
+    agent,
+    blobs: new MemoryBlobStore(),
+    secrets: new MemorySecretSource(),
+    stores: { config: new MemoryHostConfigStore(), sends: new MemorySendLedgerStore(), mailboxes: new MemoryMailboxStore() },
+  });
+  const hostRoot = await project("sf-disk-mail-host-");
+  await writeFile(path.join(hostRoot, "stageflow.yaml"), "version: 1\ncatalog:\n  pipelines: [pipelines]\n  tasks: [tasks]\n");
+  let ran = false;
+  return {
+    owner: HOST_OWNER,
+    state,
+    inbox,
+    delivered: () => smtp.messages.length,
+    start: async () => {
+      if (ran) await replaceDisk(hostRoot);
+      const host = await start(hostRoot);
+      onCleanup(async () => { await smtp.close(); });
+      return host;
+    },
+    run: async (host) => {
+      ran = true;
+      await register(host, HOST_OWNER, hostRoot);
+      const server = (port: number) => ({ host: "127.0.0.1", port, username: "agent", tls: "none", auth: { type: "password", secretRef: "env:MAIL_PASSWORD" } });
+      const account = await saved(caller(host, HOST_OWNER)("POST", "/api/email/accounts", {
+        displayName: "Inbox", address: "agent@example.com", imap: server(inbox.port), smtp: server(smtp.port),
+        allowInsecureLocalDevelopment: true, connectionTimeoutMs: 60000, pollingIntervalMs: 1000,
+      }));
+      accountId = account.accountId as string;
+      await startSending(host, HOST_OWNER, hostRoot, `    email:\n      - accountId: ${accountId}\n        operations: [send]\n`);
+    },
+  };
+}
+
+const sending = <T>(run: () => Promise<T>) =>
+  withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0", SF_ENGINE: "next", MAIL_PASSWORD: "fixture-secret" }, run);
+
+describe("a send, on a Host started again with an empty disk", () => {
+  it.each([
+    { kind: "channel", make: channelSending },
+    { kind: "email", make: emailSending },
+  ])("does not send a $kind message again after a settled send", ({ make }) => sending(async () => {
+    const send = await make(false);
+    const first = await send.start();
+    await send.run(first);
+    await poll(async () => send.state.outcomes.length === 1, "the first Host sends");
+    expect(send.state.outcomes[0]!.receipt).toBeDefined();
+    await first.close();
+
+    send.state.stays = false;
+    await send.start();
+    await poll(async () => send.state.outcomes.length === 2, "the resumed stage sends");
+    expect(send.state.outcomes[1]).toEqual(send.state.outcomes[0]);
+    expect(send.delivered()).toBe(1);
+  }));
+
+  it.each([
+    { kind: "channel", make: channelSending, unknown: "CHANNEL_SEND_OUTCOME_UNKNOWN" },
+    { kind: "email", make: emailSending, unknown: "EMAIL_SEND_OUTCOME_UNKNOWN" },
+  ])("answers $unknown when the Host was killed between reserving and settling", ({ make, unknown }) => sending(async () => {
+    const send = await make(true);
+    const first = await send.start();
+    await send.run(first);
+    await poll(async () => send.delivered() === 1, "the provider has the message");
+
+    // The first Host is left as a killed one leaves its stores: reserved, never settled.
+    send.state.stays = false;
+    await send.start();
+    await poll(async () => send.state.outcomes.length >= 1, "the resumed stage sends");
+    expect(send.state.outcomes[0]).toEqual({ code: unknown });
+    expect(send.delivered()).toBe(1);
+  }));
+
+  it("reads on from where the mailbox was, so no message is received twice or missed", () => sending(async () => {
+    const send = await emailSending(false);
+    send.state.stays = false;
+    const events = async (host: StageflowHost) =>
+      (await caller(host, HOST_OWNER)("GET", "/api/email/events")).body.events as Array<{ state: string; event: { message: { subject?: string } } }>;
+    const deliver = (uid: number) => send.inbox.mailboxes.get("INBOX")!.messages.push({
+      uid, source: Buffer.from(`From: a@example.com\r\nSubject: m${uid}\r\n\r\nhi\r\n`), flags: new Set(), receivedAt: new Date(),
+    });
+    const watching = async (host: StageflowHost) =>
+      ((await caller(host, HOST_OWNER)("GET", "/api/email/watchers")).body.watchers as Array<{ state: string }>).some((w) => w.state === "watching");
+
+    const first = await send.start();
+    await send.run(first);
+    await poll(() => watching(first), "the mailbox is watched");
+    deliver(1);
+    await poll(async () => (await events(first)).filter((e) => e.state === "accepted").length === 1, "the first message is received");
+    await first.close();
+    deliver(2);
+
+    const second = await send.start();
+    await poll(async () => (await events(second)).filter((e) => e.state === "accepted").length === 2, "the message that arrived meanwhile is received");
+    expect((await events(second)).map((e) => e.event.message.subject)).toEqual(["m1", "m2"]);
+  }));
 });
 
 describe("trigger, eval and dataset definitions kept in the store", () => {
