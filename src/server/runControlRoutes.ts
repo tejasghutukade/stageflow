@@ -37,7 +37,7 @@ export async function handleRunControlRoutes(
     actor: OperatorActor,
     action: string,
     result: { ok: boolean; code?: string },
-    runId: string,
+    runId: string | undefined,
     stageId?: string,
   ): void => {
     const record: AuditRecord = {
@@ -45,7 +45,7 @@ export async function handleRunControlRoutes(
       surface: actor.surface,
       ...(actor.client ? { client: actor.client } : {}),
       action,
-      target_run_id: runId,
+      ...(runId !== undefined ? { target_run_id: runId } : {}),
       ...(stageId !== undefined ? { target_stage_id: stageId } : {}),
       outcome: result.ok ? "ok" : "error",
       ...(!result.ok && result.code !== undefined ? { error_code: result.code } : {}),
@@ -535,7 +535,10 @@ export async function handleRunControlRoutes(
   if (method === "POST" && pathname === "/api/runs/gc") {
     const body = (await runsGetCall(() => readJsonBody(req))) as { execute?: unknown };
     const execute = body.execute === true;
+    const actor = operator();
     const result = await runsGetCall(() => manager.gcRuns({ execute, channel: "rest" }));
+    // A dry run changes nothing. GC spans runs, so the record names none.
+    if (execute) audit(actor, "gc_runs", result, undefined);
     if (!result.ok) {
       json(res, result.status ?? 500, {
         error: (result as Extract<GcRunsResult, { ok: false }>).reason,

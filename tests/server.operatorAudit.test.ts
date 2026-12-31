@@ -238,6 +238,40 @@ describe("audit records for operator routes", () => {
     expect(failed).toEqual([expect.objectContaining({ actor: { caller_id: null, surface: "mcp" } })]);
   });
 
+  it("audits run GC over HTTP and MCP when it executes, not on a dry run", async () => {
+    const { store, manager, post, audits } = await setup("current");
+    expect((await post("/api/runs/gc")).status).toBe(200);
+    expect(audits()).toEqual([]);
+    expect((await post("/api/runs/gc", { execute: true })).status).toBe(200);
+    expect(audits()).toEqual([
+      expect.objectContaining({ action: "gc_runs", caller_id: "ops-token", surface: "rest", client: "console", actor_id: "u-7", outcome: "ok" }),
+    ]);
+
+    const tools = new Map<string, (input: Record<string, unknown>) => Promise<unknown>>();
+    const server = { registerTool: (name: string, _config: unknown, handler: never) => tools.set(name, handler) };
+    registerControlTools(server as unknown as McpServer, { manager, store, cwd: FIXTURES_ROOT } as McpToolDeps);
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    const gc = (execute: boolean) =>
+      runWithAccess({ scope: "manage", actor: { id: "u-7", scope: "manage" } }, () =>
+        runWithOwner(LOCAL_OWNER, () => tools.get("delete_runs")!({ gc: true, execute })),
+      );
+    const records = () => written.filter((line) => line.includes("gc_runs"));
+    try {
+      await gc(false);
+      expect(records()).toEqual([]);
+      await gc(true);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(records()).toHaveLength(1);
+    expect(records()[0]).toContain("mcp");
+    expect(records()[0]).toContain("u-7");
+  });
+
   it("names an unauthenticated caller as such", () => {
     expect(operatorActionText(ABANDON_REASON, { caller_id: null, surface: "mcp" }, "T")).toBe(
       "Abandoned by unauthenticated via mcp at T",

@@ -37,14 +37,14 @@ function audit(
   actor: OperatorActor,
   action: string,
   result: { ok: boolean; code?: string },
-  runId: string,
+  runId: string | undefined,
   stageId?: string,
 ): void {
   writeAudit(auditLog, {
     caller_id: actor.caller_id,
     surface: actor.surface,
     action,
-    target_run_id: runId,
+    ...(runId !== undefined ? { target_run_id: runId } : {}),
     ...(stageId !== undefined ? { target_stage_id: stageId } : {}),
     outcome: result.ok ? "ok" : "error",
     ...(!result.ok && result.code !== undefined ? { error_code: result.code } : {}),
@@ -382,12 +382,14 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     },
     async ({ runId, force, gc, execute }) => {
       if (gc === true) {
+        const actor = requestOperatorActor("mcp");
         const result = await controlDep(() =>
           manager.gcRuns({
             execute: execute === true,
             channel: "mcp",
           }),
         );
+        if (execute === true) audit(actor, "gc_runs", result, undefined);
         if (!result.ok) {
           const fail = result as Extract<GcRunsResult, { ok: false }>;
           return textResult({ error: fail.reason, status: fail.status }, true);
