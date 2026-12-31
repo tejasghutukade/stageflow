@@ -215,6 +215,10 @@ export function createDurableRootPathDenyExtension(options: {
     });
   };
 }
+/** Cursor's native tools are not Pi's, so `--tools` and the stage tool list do not take them away. */
+const CURSOR_BUILTIN_TOOLS_REASON =
+  "stage uses a cursor/... model, and Cursor runs its own file and shell tools; this Host limits its stages' built-in tools, which cannot be applied to them";
+
 /** Refusal for a browser stage on a Host that leaves out `bash`, the only way to drive the browser. */
 export function browserNeedsBash(input: StageRunInput): string | undefined {
   if (input.stage.browser === undefined || stageBuiltinToolNames(input.builtinTools).includes("bash")) return undefined;
@@ -1363,6 +1367,12 @@ async function prepareStageSessionWiring(
   const { roots } = input;
   if (stageMcpAllowlistRestricts(input.stage) && isCursorModelRef(input.stage.model ?? "")) {
     return { ok: false, reason: STAGE_MCP_NATIVE_TOOLS_REASON };
+  }
+  if (
+    isCursorModelRef(input.stage.model ?? "") &&
+    stageBuiltinToolNames(input.builtinTools).length < STAGE_BUILTIN_TOOL_NAMES.length
+  ) {
+    return { ok: false, reason: CURSOR_BUILTIN_TOOLS_REASON };
   }
   const functionAttachments = input.stage.tools?.functions ?? [];
   if (functionAttachments.length > 0 && isCursorModelRef(input.stage.model ?? "")) {

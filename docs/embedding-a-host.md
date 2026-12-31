@@ -91,7 +91,7 @@ Every stage gets `read`, `bash`, `write`, `edit`, `grep`, `find` and `ls` unless
 const host = await createHost({ builtinTools: ["read", "grep", "find", "ls"] });
 ```
 
-A tool left out is not registered for the session and not named in the stage prompt, on the Pi and Claude backends, in the Host and in the stage worker. An `agent` you pass receives the list as `StageRunInput.builtinTools`; the Pi and Claude ports honor it, and a port of your own has to. Stage tools (`emit_stage_envelope`, `write_stage_artifact`, `edit_stage_artifact` and the rest), MCP tools, functions and agent sessions are not affected. A stage with a `browser:` fails when `bash` is left out, and a stage skill or system prompt that asks for a tool you removed has to be changed by its author. An unknown name makes `createHost` throw `CreateHostError`.
+A tool left out is not registered for the session and not named in the stage prompt, on the Pi and Claude backends, in the Host and in the stage worker. An `agent` you pass receives the list as `StageRunInput.builtinTools`; the Pi and Claude ports honor it, and a port of your own has to. Stage tools (`emit_stage_envelope`, `write_stage_artifact`, `edit_stage_artifact` and the rest), MCP tools, functions and agent sessions are not affected. A `cursor/...` stage fails when any built-in tool is left out: Cursor runs its own file and shell tools, which this list cannot take away. A stage with a `browser:` fails when `bash` is left out, and a stage skill or system prompt that asks for a tool you removed has to be changed by its author. An unknown name makes `createHost` throw `CreateHostError`.
 
 ## Secrets
 

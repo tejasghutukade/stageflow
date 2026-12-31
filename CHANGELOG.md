@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `edit_stage_artifact`: a stage can change part of an artifact this attempt wrote, with the same paths as `write_stage_artifact` and the same input as `edit`, on the Host, in a checkout, in a container and on the Claude backend. The rest of the file is left as it is. ([#372](https://github.com/tejasghutukade/stageflow/issues/372))
-- `createHost({ builtinTools })` limits the built-in tools (`read`, `bash`, `write`, `edit`, `grep`, `find`, `ls`) the Host's stages get, in the Host and in the stage worker. A tool left out is not registered or named in the stage prompt. A browser stage needs `bash`. Default: all of them.
+- `createHost({ builtinTools })` limits the built-in tools (`read`, `bash`, `write`, `edit`, `grep`, `find`, `ls`) the Host's stages get, in the Host and in the stage worker. A tool left out is not registered or named in the stage prompt. A browser stage needs `bash`. A `cursor/...` stage fails when any tool is left out, because Cursor runs its own file and shell tools. Default: all of them.
 
 ### Changed
 - The stage prompt says which folder the built-in tools work in and that artifacts are changed only with the artifact tools.

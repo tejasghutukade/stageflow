@@ -38,7 +38,6 @@
  * environment/auth (ANTHROPIC_API_KEY or a logged-in session) — the same
  * story as running `claude` by hand.
  */
-import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   query,
@@ -69,6 +68,7 @@ import {
   type AskOperatorCapture,
 } from "./claudeTools.js";
 import { claudeFunctionToolReason, functionCatalogRoot, resolveFunctionTools } from "../functions/toolCall.js";
+import { createLocalToolExecutor } from "../toolExecutor/local.js";
 import { createClaudeActivityMapper } from "./claudeActivity.js";
 import {
   contentLeakedToolCall,
@@ -140,10 +140,18 @@ function artifactNameHooks(input: StageRunInput): Pick<Options, "hooks"> {
   const matched = ["Read", "Edit"].filter((name) => names.includes(name));
   if (matched.length === 0 || input.roots.containerName !== undefined) return {};
   const hint = stageArtifactNameHint(input, WRITE_STAGE_ARTIFACT_TOOL_NAME);
+  const executor = createLocalToolExecutor({
+    workspace: { owner: input.owner, id: input.roots.runWorkspaceDir, root: input.roots.cwd },
+  });
+  const exists = (file: string) =>
+    executor.access(path.resolve(input.roots.cwd, file)).then(
+      () => true,
+      () => false,
+    );
   const check: HookCallback = async (hookInput) => {
     if (hookInput.hook_event_name !== "PreToolUse") return {};
     const requested = (hookInput.tool_input as { file_path?: unknown } | undefined)?.file_path;
-    if (typeof requested !== "string" || existsSync(path.resolve(input.roots.cwd, requested))) return {};
+    if (typeof requested !== "string" || (await exists(requested))) return {};
     const reason = await hint(requested);
     if (reason === undefined) return {};
     return {

@@ -198,6 +198,21 @@ it("draft-with-approval: a rejection with a note is applied by editing, with no 
   expect(await draftOf(workspace)).toBe(DRAFT.replace("Saturday", "Saturday and Sunday"));
 });
 
+it("a cursor model stage is refused on a Host that limits the built-in tools", async () => {
+  const { roots } = await rootsFor("no checkout");
+  const model = scriptedPiModel([emit]);
+  const result = await withStageBuiltinTools(new PiAgentAdapter(model.modelAccess), [
+    "read",
+    "write",
+    "edit",
+    "grep",
+    "find",
+    "ls",
+  ]).runStage(input(roots, { model: "cursor/some-model" }));
+  expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("Cursor runs its own file and shell tools") });
+  expect(model.seen.tools).toEqual([]);
+});
+
 describe("edit_stage_artifact containment", () => {
   async function setup() {
     const workspace = await temp();

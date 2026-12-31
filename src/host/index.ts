@@ -149,7 +149,8 @@ export type CreateHostOptions = {
   /**
    * The built-in file and shell tools this Host's stages get, out of `read`, `bash`, `write`, `edit`, `grep`, `find`
    * and `ls`. One left out is not registered or named in the stage prompt, on either backend and in the stage worker.
-   * Stage tools such as `write_stage_artifact` are unaffected. A browser stage needs `bash`. Default: all of them.
+   * Stage tools such as `write_stage_artifact` are unaffected. A browser stage needs `bash`, and a `cursor/...` stage fails
+   * when any tool is left out. Default: all of them.
    */
   builtinTools?: readonly StageBuiltinToolName[];
   /**

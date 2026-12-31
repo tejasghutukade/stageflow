@@ -69,14 +69,15 @@ export async function writeContainedArtifact(
 }
 
 /**
- * Read one file of a stage attempt's artifacts directory, or undefined when there is none. Refuses a directory or
- * file reached through a link, and hard-linked files: the path must be exactly where it says it is in the run folder.
+ * The real path of one file of a stage attempt's artifacts directory, or undefined when there is none. Refuses a
+ * directory or file reached through a link, and hard-linked files: the path must be exactly where it says it is in
+ * the run folder.
  */
-export async function readContainedArtifact(
+export async function findContainedArtifact(
   runWorkspaceDir: string,
   artifactsDirectory: string,
   absolutePath: string,
-): Promise<Buffer | undefined> {
+): Promise<string | undefined> {
   const escapes = () => new Error("path escapes the stage artifacts directory");
   const segments = [
     ...path.relative(runWorkspaceDir, artifactsDirectory).split(path.sep),
@@ -93,15 +94,35 @@ export async function readContainedArtifact(
       if (!st.isFile()) throw new Error("path is not a regular file");
       if (st.nlink > 1) throw new Error("refusing to edit a hard-linked file");
     }
-    const handle = await open(current, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    return current;
+  } catch (err) {
+    if (isMissing(err)) return undefined;
+    throw err;
+  }
+}
+
+/** The bytes of the file `findContainedArtifact` finds, or undefined when there is none. */
+export async function readContainedArtifact(
+  runWorkspaceDir: string,
+  artifactsDirectory: string,
+  absolutePath: string,
+): Promise<Buffer | undefined> {
+  const found = await findContainedArtifact(runWorkspaceDir, artifactsDirectory, absolutePath);
+  if (found === undefined) return undefined;
+  try {
+    const handle = await open(found, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
       return await handle.readFile();
     } finally {
       await handle.close();
     }
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    if (isMissing(err)) return undefined;
     throw err;
   }
+}
+
+function isMissing(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENOTDIR";
 }

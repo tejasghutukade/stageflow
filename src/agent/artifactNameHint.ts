@@ -2,9 +2,9 @@
  * The error a stage gets when it uses a built-in file tool on the name of one of its own artifacts. The built-in
  * tools work in another folder, so the plain "no such file" leaves the agent guessing.
  */
-import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { acceptArtifactListedPath } from "../runtime/artifactPath.js";
+import { findContainedArtifact } from "../runstore/writeContainedArtifact.js";
 import { resolveArtifactTarget } from "../runstore/workspaceLayout.js";
 
 export type ArtifactNameHintOptions = {
@@ -30,13 +30,15 @@ export function createArtifactNameHint(options: ArtifactNameHintOptions) {
     if (!accepted) return undefined;
     let absolutePath: string;
     try {
-      ({ absolutePath } = resolveArtifactTarget(
+      const target = resolveArtifactTarget(
         options.runWorkspaceDir,
         options.stageId,
         options.attempt,
         accepted.relative,
-      ));
-      if (!(await lstat(absolutePath)).isFile()) return undefined;
+      );
+      absolutePath = target.absolutePath;
+      const found = await findContainedArtifact(options.runWorkspaceDir, target.artifactsDir, absolutePath);
+      if (found === undefined) return undefined;
     } catch {
       return undefined;
     }
