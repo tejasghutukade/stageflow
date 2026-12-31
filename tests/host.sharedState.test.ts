@@ -29,8 +29,8 @@ describe("shared Host objects", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "sf-launcher-"));
     const launcher = new StageProcessLauncher({});
     const host = (launcher as unknown as { channelHostForCwd(cwd: string, owner: OwnerScope): ReturnType<typeof createChannelHost> }).channelHostForCwd(dir, LOCAL_OWNER);
-    const before = host.registry;
-    launcher.reloadChannelHosts();
+    const before = (await host.open()).registry;
+    await launcher.reloadChannelHosts();
     expect(host.registry).not.toBe(before);
     await launcher.stopChannelHosts();
     const again = (launcher as unknown as { channelHostForCwd(cwd: string, owner: OwnerScope): unknown }).channelHostForCwd(dir, LOCAL_OWNER);

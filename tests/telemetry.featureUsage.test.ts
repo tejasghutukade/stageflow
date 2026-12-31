@@ -221,7 +221,7 @@ connections:
     secrets: { token: env:CH_FEATURE_TOKEN }
 `,
     );
-    const host = createChannelHost(root, { owner: LOCAL_OWNER });
+    const host = await createChannelHost(root, { owner: LOCAL_OWNER }).open();
     const stage = {
       id: "notify",
       system_prompt: "x",

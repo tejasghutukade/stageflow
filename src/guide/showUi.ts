@@ -309,9 +309,9 @@ async function evalResource(
   };
 }
 
-function connectionResource(deps: McpToolDeps, id: string): Omit<ResourceUi, "component" | "title"> {
+async function connectionResource(deps: McpToolDeps, id: string): Promise<Omit<ResourceUi, "component" | "title">> {
   if (!deps.channels) throw new GuideUiError("guide.ui_unavailable");
-  const listing = deps.channels.list();
+  const listing = await deps.channels.list();
   const connection = listing.connections.find((item) => item.id === id);
   if (!connection) throw new GuideUiError(listing.error ? "guide.ui_read_failed" : "guide.ui_not_found");
   const health = connection.health;
@@ -400,7 +400,7 @@ async function resourceUi(deps: McpToolDeps, args: Record<string, unknown>): Pro
         : kind === "eval"
           ? await evalResource(deps, input.id, input.project_root)
           : kind === "connection"
-            ? connectionResource(deps, input.id)
+            ? await connectionResource(deps, input.id)
             : kind === "memory"
               ? await memoryResource(deps, input.id)
               : await taskResource(deps, input.id, input.project_root);

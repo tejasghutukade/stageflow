@@ -969,7 +969,7 @@ export async function openStageAttempt(
       ? (input.channelHost ?? createChannelHost(input.factoryCwd ?? process.cwd(), { owner: ownerScope(meta.ownerScope) }))
       : undefined;
   if (hostChannels) {
-    try { validateStageChannelConnections(hostChannels, input.stage); }
+    try { validateStageChannelConnections(await hostChannels.open(), input.stage); }
     catch (error) {
       if (error instanceof ChannelError) return { ok: false, reason: error.code };
       throw error;

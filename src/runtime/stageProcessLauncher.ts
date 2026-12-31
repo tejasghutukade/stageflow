@@ -492,7 +492,7 @@ export class StageProcessLauncher {
     const root = path.resolve(cwd);
     const shared = this.channelHostSource?.(owner);
     // An owner-wide host (an owner other than the Host owner) serves every project of its owner.
-    if (shared && shared.registry.owner.id === owner.id && (shared.ownerWide || path.resolve(shared.cwd) === root)) return shared;
+    if (shared && shared.owner.id === owner.id && (shared.ownerWide || path.resolve(shared.cwd) === root)) return shared;
     const key = `${owner.id}\0${root}`;
     let host = this.channelHosts.get(key);
     if (!host) {
@@ -503,10 +503,9 @@ export class StageProcessLauncher {
   }
 
   /** Re-reads connections.yaml in every private host this launcher created. */
-  reloadChannelHosts(): void {
-    for (const host of this.channelHosts.values()) {
-      try { host.reload(); } catch { /* a file that no longer loads keeps the old registry */ }
-    }
+  async reloadChannelHosts(): Promise<void> {
+    // A configuration that no longer loads keeps the old registry.
+    await Promise.all([...this.channelHosts.values()].map(host => host.reload().catch(() => undefined)));
   }
 
   /** Stops every private host this launcher created. */
@@ -599,7 +598,10 @@ export class StageProcessLauncher {
       throw error;
     }
     try {
-      if (input.stage?.channels?.length) validateStageChannelConnections(this.channelHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir, input.owner), input.stage);
+      const channelHost = this.channelHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir, input.owner);
+      // Opened for a stage without channels too: the worker's environment drops the variables connections name.
+      if (input.stage?.channels?.length) validateStageChannelConnections(await channelHost.open(), input.stage);
+      else await channelHost.open().catch(() => undefined);
     } catch (error) {
       if (error instanceof ChannelError) return { result: Promise.resolve({ type: "failed", reason: error.code }) };
       throw error;

@@ -580,19 +580,19 @@ function collectMcpAllowlistNames(loaded: LoadedPipeline): string[] {
   return [...names];
 }
 
-function findingsForStageChannels(
+async function findingsForStageChannels(
   cwd: string,
   pipelinePath: string,
   loaded: LoadedPipeline,
   projectRoot: string,
   providers: readonly AnyChannelProvider[] | undefined,
   owner?: OwnerScope,
-): ValidationFinding[] {
+): Promise<ValidationFinding[]> {
   const users = loaded.stages.filter((stage) => (stage.channels?.length ?? 0) > 0);
   if (users.length === 0) return [];
   let registry: ChannelRegistry;
   try {
-    registry = new ChannelRegistry({ cwd: projectRoot, owner: owner ?? getRequestOwner(), providers });
+    registry = await ChannelRegistry.open({ cwd: projectRoot, owner: owner ?? getRequestOwner(), providers });
   } catch (error) {
     const code = error instanceof ChannelError ? error.code : "CHANNEL_INVALID_INPUT";
     const field = error instanceof ChannelError && error.detail?.connectionId
@@ -959,7 +959,7 @@ async function runPipelineValidation(
   findings.push(...(await findingsForHostCapabilities(cwd, pipelinePath, outcome.value, projectRoot)));
   findings.push(...(await findingsForStageSecrets(cwd, pipelinePath, outcome.value)));
   findings.push(
-    ...findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders, options.owner),
+    ...(await findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders, options.owner)),
   );
   findings.push(...(await findingsForMemories(cwd, pipelinePath, outcome.value, options.memories, options.owner)));
   findings.push(...findingsForStageflowHomeAbsolutePaths(cwd, outcome.value));

@@ -9,7 +9,8 @@ import { ChannelError, type ChannelErrorCode } from "./errors.js";
 import { channelProviders } from "./providers.js";
 import { ChannelHealthMonitor, type ChannelHealthOptions } from "./health.js";
 import { createChannelHost, type ChannelHost } from "./host.js";
-import { ChannelRegistry, connectionsFilePath, defaultSecretStore, sealed } from "./registry.js";
+import { ChannelRegistry, defaultSecretStore, sealed } from "./registry.js";
+import { hostConfigStore } from "../config/hostConfigSelection.js";
 import { STORE_NAME_PATTERN, type ChannelSecretStore } from "./secretStore.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { stageChannelLimit } from "./stageChannels.js";
@@ -27,22 +28,25 @@ export type ChannelMeta = {
   errors: Record<string, { reason: string; hint?: string }>;
 };
 
+/** Every read waits for the connections to be loaded. */
 export type ChannelService = {
   /** What the console shows about each provider and each error code. Static; needs no secrets. */
   meta(): ChannelMeta;
-  list(): ChannelListing;
+  list(): Promise<ChannelListing>;
   /** Runs one live check now. Returns undefined when the connection is unknown or disabled. */
   checkNow(id: string): Promise<ConnectionHealth | undefined>;
   /** Checks entered values without saving anything. */
   test(input: unknown): Promise<ConnectionHealth>;
   /** Static check of a pinned recipient for a connection. No network, no secret read. */
-  validateTarget(id: string, input: unknown): { ok: true } | { ok: false; issues: string[] };
+  validateTarget(id: string, input: unknown): Promise<{ ok: true } | { ok: false; issues: string[] }>;
   create(input: unknown): Promise<{ id: string; health: ConnectionHealth }>;
   update(id: string, input: unknown): Promise<{ health?: ConnectionHealth }>;
   remove(id: string): Promise<void>;
   stop(): Promise<void>;
   /** The host this service loaded, when connections.yaml loaded. */
-  host(): ChannelHost | undefined;
+  host(): Promise<ChannelHost | undefined>;
+  /** The same host without waiting: `open` it before reading its registry. */
+  lazyHost(): ChannelHost;
 };
 
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/);
@@ -99,21 +103,18 @@ export function startChannelService(
   options: Pick<ChannelHealthOptions, "intervalMs" | "timeoutMs"> & {
     owner: OwnerScope;
     secrets?: ChannelSecretStore;
-    onReload?: () => void;
+    onReload?: () => void | Promise<void>;
     onStop?: () => Promise<void>;
-    /** The connections file, in place of `connectionsFilePath(cwd)`. */
-    file?: string;
     /** The host serves one owner whatever project a run is in (`ChannelHost.ownerWide`). */
     ownerWide?: boolean;
   },
 ): ChannelService {
-  const file = (): string => options.file ?? connectionsFilePath(cwd, process.env, options.owner);
   const hostOptions = {
     owner: options.owner,
-    ...(options.file !== undefined ? { file: options.file } : {}),
     ...(options.ownerWide ? { ownerWide: true } : {}),
   };
   const store = options.secrets ?? defaultSecretStore(options.owner);
+  const candidate = createChannelHost(cwd, { ...hostOptions, secretStore: store });
   let host: ChannelHost | undefined;
   let monitor: ChannelHealthMonitor | undefined;
   let error: ChannelErrorCode | undefined;
@@ -130,22 +131,31 @@ export function startChannelService(
     monitor?.start();
   };
 
-  const load = (): void => {
-    error = undefined;
+  const load = async (): Promise<void> => {
     try {
-      host = createChannelHost(cwd, { ...hostOptions, secretStore: store });
+      host = await candidate.open();
+      error = undefined;
     } catch (caught) {
-      host = undefined;
       error = caught instanceof ChannelError ? caught.code : "CHANNEL_INVALID_INPUT";
     }
     startMonitor();
+  };
+
+  let loading: Promise<void> | undefined = load();
+
+  /** Waits for the connections; a load that could not reach them is tried again. */
+  const ready = async (): Promise<void> => {
+    await loading;
+    if (host || error !== "CHANNEL_STORAGE_FAILED") return;
+    loading = load();
+    await loading;
   };
 
   const reload = (): Promise<void> => runChannelPromise(async () => {
     await monitor?.stop();
     if (host) {
       try {
-        host.reload();
+        await host.reload();
       } catch (caught) {
         error = caught instanceof ChannelError ? caught.code : "CHANNEL_INVALID_INPUT";
         monitor = undefined;
@@ -154,25 +164,29 @@ export function startChannelService(
       error = undefined;
       startMonitor();
     } else {
-      load();
+      await load();
     }
-    try { options.onReload?.(); } catch { /* private hosts keep their previous registry */ }
+    try { await options.onReload?.(); } catch { /* private hosts keep their previous registry */ }
   });
-
-  load();
 
   const requireHost = (): ChannelHost => {
     if (!host) throw new ChannelError(error ?? "CHANNEL_STORAGE_FAILED");
     return host;
   };
 
+  const config = () => hostConfigStore({ cwd, env: process.env });
   /** Validates the edit against the real provider rules before anything is written. */
   const validate = (text: string): void => {
     const parsed = parseConnectionsYaml(text);
     new ChannelRegistry({ cwd, ...hostOptions, parsed, secretStore: store, providers: requireHost().registry.providerList() });
   };
 
-  const edits = new ConnectionEdits({ file, store, validate });
+  const edits = new ConnectionEdits({
+    read: () => config().get(options.owner, "connections"),
+    write: (text, expected) => config().put(options.owner, "connections", text, { expected }),
+    store,
+    validate,
+  });
 
   const uniqueId = (base: string, taken: (id: string) => boolean): string => {
     if (!taken(base)) return base;
@@ -219,6 +233,7 @@ export function startChannelService(
   };
 
   const checkNowFor = (id: string): Promise<ConnectionHealth | undefined> => runChannelPromise(async () => {
+    await ready();
     if (!host || !monitor) return undefined;
     try {
       host.registry.get(id);
@@ -237,7 +252,8 @@ export function startChannelService(
       };
     },
 
-    list() {
+    async list() {
+      await ready();
       if (!host) return { connections: [], ...(error ? { error } : {}), limits: limits() };
       const health = monitor?.snapshot() ?? {};
       return {
@@ -251,7 +267,8 @@ export function startChannelService(
       return checkNowFor(id);
     },
 
-    validateTarget(id, input) {
+    async validateTarget(id, input) {
+      await ready();
       const parsed = targetSchema.safeParse(input);
       if (!parsed.success) return { ok: false, issues: ["target"] };
       const provider = requireHost().registry.providerFor(id);
@@ -261,6 +278,7 @@ export function startChannelService(
 
     test(input) {
       return runChannelPromise(async () => {
+        await ready();
         const parsed = parseCreate(input);
         const connection = await draft(parsed, parsed.id ?? "draft");
         const provider = requireHost().registry.providerById(parsed.provider);
@@ -276,6 +294,7 @@ export function startChannelService(
 
     create(input) {
       return serialized(() => runChannelPromise(async () => {
+        await ready();
         const parsed = parseCreate(input);
         const registry = requireHost().registry;
         const provider = registry.providerById(parsed.provider);
@@ -311,6 +330,7 @@ export function startChannelService(
 
     update(id, input) {
       return serialized(() => runChannelPromise(async () => {
+        await ready();
         const parsed = updateSchema.safeParse(input);
         if (!parsed.success) throw invalid();
         const registry = requireHost().registry;
@@ -341,6 +361,7 @@ export function startChannelService(
 
     remove(id) {
       return serialized(() => runChannelPromise(async () => {
+        await ready();
         requireHost().registry.get(id, false);
         await runEffect(applyConnectionEdit(edits, {
           rewrite: text => {
@@ -357,14 +378,20 @@ export function startChannelService(
 
     stop() {
       return serialized(() => runChannelPromise(async () => {
+        await loading;
         await monitor?.stop();
         if (host) await host.stop();
         await options.onStop?.();
       }));
     },
 
-    host() {
+    async host() {
+      await ready();
       return host;
+    },
+
+    lazyHost() {
+      return candidate;
     },
   };
 }
