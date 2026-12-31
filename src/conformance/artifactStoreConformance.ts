@@ -610,6 +610,70 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
       expect(await store.listPublishedForRun(OTHER, { runId: "run-1", run: { projectRoot: PROJECT, pipelineId: "sales" } })).toEqual([]);
     });
 
+    it("records the run, stage, attempt and path a version was published from", async () => {
+      const { store } = await create();
+      const key = "proj::stage:sales:report/doc";
+      const attemptOf = (runId: string, attempt: number, unchanged = false) => ({
+        runId,
+        stageId: "report",
+        attempt,
+        unchanged,
+        createdAt: NOW,
+        path: `stages/report/attempts/${attempt}/artifacts/out.md`,
+      });
+      const row = { title: "Doc", description: null, tagsJson: "[]", summary: null, scope: "project" as const, expiresAt: null, now: NOW };
+      const search = { title: "Doc", description: null, tagsJson: "[]", summary: null, ownerText: "x", projectRootId: PROJECT, kind: "static.markdown", body: "" };
+      const commit = (version: number, runId: string) =>
+        store.commitVersion(LOCAL_OWNER, {
+          storageKey: key,
+          version,
+          id: "doc",
+          projectRootId: PROJECT,
+          ownerColumns: { owner_kind: "stage", owner_pipeline: "sales", owner_stage: "report", owner_agent: null },
+          kind: "static.markdown",
+          row,
+          provenance: { source: "stage", sourceRunId: runId, sourceStageId: "report", sourceAttempt: 1, sourceSessionId: null, hidden: 0 },
+          versionRow: { contentType: "text/markdown", sizeBytes: version, contentHash: `h${version}`, manifestJson: '{"kind":"static.markdown"}', relativePath: "content.md" },
+          attempt: attemptOf(runId, 1),
+          search,
+          liveBindings: null,
+        });
+      const files = async (runId: string, owner = LOCAL_OWNER) => store.listRunFiles!(owner, runId);
+      const file = (version: number, attempt = 1) => ({
+        path: `stages/report/attempts/${attempt}/artifacts/out.md`,
+        stage_id: "report",
+        attempt,
+        storage_key: key,
+        version,
+        relative_path: "content.md",
+        content_hash: `h${version}`,
+        size_bytes: version,
+      });
+
+      await commit(1, "run-1");
+      await commit(2, "run-2");
+      await store.republishUnchanged(LOCAL_OWNER, { storageKey: key, version: 2, row, attempt: attemptOf("run-3", 2, true), search });
+      expect(await files("run-1")).toEqual([file(1)]);
+      expect(await files("run-2")).toEqual([file(2)]);
+      expect(await files("run-3")).toEqual([file(2, 2)]);
+      expect(await files("run-1", OTHER)).toEqual([]);
+      expect((await store.listVersionsForPrune(LOCAL_OWNER, key)).map((item) => item.runFile)).toEqual([true, true]);
+
+      await store.expireIndexedRun(LOCAL_OWNER, "run-1", "run_slimmed", NOW);
+      expect(await files("run-1")).toEqual([file(1)]);
+      await store.expireIndexedRun(OTHER, "run-1", "run_deleted", NOW);
+      expect(await files("run-1")).toEqual([file(1)]);
+      await store.expireIndexedRun(LOCAL_OWNER, "run-1", "run_deleted", NOW);
+      expect(await files("run-1")).toEqual([]);
+      expect((await store.listVersionsForPrune(LOCAL_OWNER, key)).find((item) => item.version === 1)?.runFile).toBeUndefined();
+
+      await store.deleteVersionRow(LOCAL_OWNER, key, 2);
+      expect(await files("run-2")).toEqual([]);
+      await commit(3, "run-4");
+      await store.deleteArtifactRows(LOCAL_OWNER, key, { keepAttemptPublishes: true });
+      expect(await files("run-4")).toEqual([]);
+    });
+
     it("indexes a stage attempt's deliverables and replaces an earlier attempt", async () => {
       const { store } = await create();
       const deliverable = (id: string) => ({

@@ -1130,6 +1130,7 @@ export class StageProcessLauncher {
                     summary: wire.summary,
                     bytes: decodeWorkerPublishBytes(wire.content_base64),
                     ...(wire.manifest !== undefined ? { manifest: wire.manifest } : {}),
+                    ...(typeof wire.source_path === "string" ? { sourcePath: wire.source_path } : {}),
                   },
                 );
                 response = { result };

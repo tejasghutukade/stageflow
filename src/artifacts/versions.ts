@@ -73,7 +73,7 @@ export async function pruneArtifactVersions(
   const keepSet = new Set<number>();
   for (const row of rows.slice(0, keep)) keepSet.add(row.version);
   for (const row of rows) {
-    if (row.pinned) keepSet.add(row.version);
+    if (row.pinned || row.runFile) keepSet.add(row.version);
   }
   keepSet.add(currentVersion);
   for (const row of rows) {

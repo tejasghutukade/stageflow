@@ -184,7 +184,28 @@ export type ArtifactSearchFields = {
 };
 
 /** The row a stage attempt leaves for each artifact it publishes. */
-export type AttemptPublishInput = { runId: string; stageId: string; attempt: number; unchanged: boolean; createdAt: string };
+export type AttemptPublishInput = {
+  runId: string;
+  stageId: string;
+  attempt: number;
+  unchanged: boolean;
+  createdAt: string;
+  /** The run-relative file that was published (`stages/<id>/attempts/<n>/artifacts/...`). Absent for inline content. */
+  path?: string;
+};
+
+/** A file of a run that was published, and the version that holds its copy. */
+export type RunFileRow = {
+  path: string;
+  stage_id: string;
+  attempt: number;
+  storage_key: string;
+  version: number;
+  /** The file name of the version's stored content. */
+  relative_path: string;
+  content_hash: string | null;
+  size_bytes: number | null;
+};
 
 /** Fields a publish writes to the artifact row. */
 export type PublishRowFields = {
@@ -226,7 +247,13 @@ export type CommitVersionInput = {
   failAfterInsert?: boolean;
 };
 
-export type VersionPruneRow = { version: number; pinned: boolean; storage: string | null };
+export type VersionPruneRow = {
+  version: number;
+  pinned: boolean;
+  storage: string | null;
+  /** True when the version is the published copy of a run's file. Pruning keeps it. */
+  runFile?: boolean;
+};
 
 /** One artifact version a run published or indexed, for the run's artifact list. */
 export type PublishedRunRow = {
@@ -373,7 +400,10 @@ export interface ArtifactStorePort {
   /** Sets the purge time of the run's indexed artifacts that have none. */
   stampIndexedExpiry(owner: OwnerScope, runId: string, expiresAt: string): Promise<void>;
 
-  /** Expires the run's available indexed artifacts and drops them from search. */
+  /**
+   * Expires the run's available indexed artifacts and drops them from search. With `run_deleted` or `run_purged`
+   * it also forgets the run's published files (`listRunFiles`), so pruning can drop those versions.
+   */
   expireIndexedRun(owner: OwnerScope, runId: string, reason: ArtifactExpiredReason, now: string): Promise<void>;
 
   /** The run's available indexed artifacts, with their current file path. */
@@ -438,6 +468,15 @@ export interface ArtifactStorePort {
     owner: OwnerScope,
     input: { runId: string; run: { projectRoot: string | null; pipelineId: string } | undefined },
   ): Promise<PublishedRunRow[]>;
+
+  /**
+   * The published files of one run, ordered by path: one row per path, its latest publish. A publish records one
+   * when `AttemptPublishInput.path` is set, unchanged republishes included. Rows go with their version, their
+   * artifact, or `expireIndexedRun` with `run_deleted` or `run_purged`. Hidden (eval) artifacts are listed.
+   * Optional so that a store written before it still loads; without it a run's files open only from its
+   * workspace. The conformance suite requires it.
+   */
+  listRunFiles?(owner: OwnerScope, runId: string): Promise<RunFileRow[]>;
 
   /** Removes the indexed artifacts of one stage attempt and their search, snapshots and approvals. */
   clearIndexedAttempt(owner: OwnerScope, attempt: StageAttemptRef): Promise<void>;
