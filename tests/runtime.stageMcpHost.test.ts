@@ -959,8 +959,8 @@ describe("review fixes", () => {
     expect(names[1]).toHaveLength(64);
     const stage = { mcp: ["echo", server], mcp_tools: { echo: [tool], [server]: ["*"] } };
     const shortened = new Map([
-      [names[0]!, { server: "echo", tool }],
-      [names[1]!, { server, tool: "read" }],
+      [names[0]!, `echo_${tool}`],
+      [names[1]!, `${server}_read`],
     ]);
     expect(filterStageWorkerMcpToolNames(stage, ["echo", server], names, shortened)).toEqual(names.slice(0, 2));
   });
@@ -974,9 +974,9 @@ describe("review fixes", () => {
     ];
     const names = owned.map(({ server, tool }) => stageMcpSessionToolName(server, tool));
     const stage = { mcp: [open, limited], mcp_tools: { [open]: ["*"], [limited]: ["read_it"] } };
-    const shortened = new Map(names.map((name, index) => [name, owned[index]!]));
+    const shortened = new Map(names.map((name, index) => [name, `${owned[index]!.server}_${owned[index]!.tool}`]));
     expect(filterStageWorkerMcpToolNames(stage, [open, limited], names, shortened)).toEqual(names.slice(0, 2));
-    // A shortened name whose owner is not known is left out.
+    // A shortened name whose full name is not known is left out.
     expect(filterStageWorkerMcpToolNames(stage, [open, limited], names)).toEqual([names[1]]);
   });
 

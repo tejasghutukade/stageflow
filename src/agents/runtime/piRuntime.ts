@@ -158,7 +158,7 @@ export type OpenedSession = {
   /** Tool names that exist on the session (builtins + MCP + delegation) for grant mapping. */
   toolNames: string[];
   /** MCP tools the model sees under a cut name. */
-  shortenedMcpTools?: ShortenedMcpTools;
+  shortenedMcpTools: ShortenedMcpTools;
   shutdown(): Promise<void>;
 };
 

@@ -7,8 +7,11 @@ import {
   composeContextSystemPrompt,
   createPiSessionContext,
   prepareProviderForSession,
+  shortenedMcpTools,
 } from "../src/agent/piSessionAssembly.js";
 import type { StageProviderSupport } from "../src/agent/providerSupport.js";
+import { grantIdForSessionTool, grantedMcpToolNames } from "../src/agents/runtime/mcpGrants.js";
+import { filterStageWorkerMcpToolNames, stageMcpSessionToolName } from "../src/runtime/stageMcpHost.js";
 import { WORKING_STATE_TOOL_NAME } from "../src/compaction/types.js";
 import { WORKING_STATE_GUIDANCE } from "../src/compaction/workingState.js";
 
@@ -210,5 +213,30 @@ describe("Pi session assembly", () => {
     for (const file of ["src/agent/piAdapter.ts", "src/agents/runtime/piRuntime.ts", "src/operatorAgent/piModel.ts"]) {
       expect(sources.find(([name]) => name === file)?.[1], file).toContain("openSessionStep(");
     }
+  });
+});
+
+describe("shortened MCP tools of servers whose names overlap", () => {
+  // The adapter does not prefix a tool name that already starts with its server's name.
+  const tool = `github_enterprise_${"delete_all_".repeat(6)}now`;
+  const name = stageMcpSessionToolName("github_enterprise", tool);
+  const loader = {
+    getExtensions: () => ({
+      extensions: [{ path: "<inline:stageflow-mcp>", tools: new Map([[name, { definition: { label: `MCP: ${tool}` } }]]) }],
+    }),
+  } as never;
+
+  it.each([[["github", "github_enterprise"]], [["github_enterprise", "github"]]])("are checked as their full name, for %j", (servers) => {
+    const shortened = shortenedMcpTools(loader, servers);
+    const grant = tool.slice("github_enterprise_".length);
+    expect(name).toHaveLength(64);
+    expect(shortened).toEqual(new Map([[name, tool]]));
+    expect(grantIdForSessionTool(name, servers, [], shortened)).toBe(`github_enterprise.${grant}`);
+    const granted = (enterprise: string[]) =>
+      grantedMcpToolNames(Object.fromEntries(servers.map((server) => [server, server === "github" ? ["*"] : enterprise])), [name], shortened);
+    expect(granted(["read_it"])).toEqual([]);
+    expect(granted([grant])).toEqual([name]);
+    const stage = { mcp: servers, mcp_tools: { github: ["read_it"], github_enterprise: ["*"] } };
+    expect(filterStageWorkerMcpToolNames(stage, servers, [name], shortened)).toEqual([name]);
   });
 });

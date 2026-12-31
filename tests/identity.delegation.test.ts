@@ -208,7 +208,7 @@ describe("narrowed consumer delegation", () => {
   owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: async (input) => {
       opened.push(input);
       const listeners = new Set<(event: unknown) => void>();
-      return { toolNames: input.toolNames, shutdown: vi.fn(async () => undefined), session: {
+      return { toolNames: input.toolNames, shortenedMcpTools: new Map(), shutdown: vi.fn(async () => undefined), session: {
         subscribe: (listener: (event: unknown) => void) => { listeners.add(listener); return async () => listeners.delete(listener); },
         prompt: async () => { await input.delegateTool?.("helper", "task", "call-1"); },
         dispose: () => undefined, abort: async () => undefined,

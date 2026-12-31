@@ -138,6 +138,7 @@ async function agentSurface(agentId: "conv" | "arts", htmlCards: boolean): Promi
       opened = input;
       return {
         toolNames: input.toolNames,
+        shortenedMcpTools: new Map(),
         shutdown: async () => undefined,
         session: {
           subscribe: (listener: (event: unknown) => void) => {
@@ -550,6 +551,7 @@ describe("generative UI conformance: save_card", () => {
         opened = input;
         return {
           toolNames: input.toolNames,
+          shortenedMcpTools: new Map(),
           shutdown: async () => undefined,
           session: { subscribe: () => () => undefined, prompt: async () => undefined, dispose: () => undefined, abort: async () => undefined },
         } as never;

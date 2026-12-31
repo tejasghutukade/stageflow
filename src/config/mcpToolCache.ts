@@ -21,8 +21,8 @@ export function grantNameForMcpTool(server: string, tool: string): string {
     : sanitized;
 }
 
-/** Pi tool names the adapter cut to 64 characters, with the server and full tool name behind each. */
-export type ShortenedMcpTools = ReadonlyMap<string, { server: string; tool: string }>;
+/** Pi tool names the adapter cut to 64 characters, with the full `<server>_<tool>` name behind each. */
+export type ShortenedMcpTools = ReadonlyMap<string, string>;
 
 /** The adapter cuts a name over 64 characters, which most model providers refuse, to its first 55 plus a hash. */
 export function isShortenedMcpToolName(piTool: string): boolean {

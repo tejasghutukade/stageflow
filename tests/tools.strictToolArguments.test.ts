@@ -99,6 +99,34 @@ describe("strict tool arguments", () => {
     expect(() => call(tool, { tags: "x" })).toThrow(/tags: expected array, got string/);
   });
 
+  it.each<[string, object, unknown, unknown]>([
+    ["a fraction as text where the field takes an integer or text", { anyOf: [{ type: "integer" }, { type: "string" }] }, 1.5, "1.5"],
+    ["text as a number where the field takes a list or an integer", { anyOf: [{ type: "array", items: { type: "string" } }, { type: "integer" }] }, "1", 1],
+    ["zero as null", { anyOf: [{ type: "string", minLength: 5 }, { type: "null" }] }, 0, null],
+    ["false as null", { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] }, false, null],
+    ["an empty value as null inside allOf", { allOf: [{ anyOf: [{ type: "integer" }, { type: "null" }] }] }, "", null],
+    [
+      "an empty value as null in a later object branch",
+      {
+        anyOf: [
+          { type: "object", required: ["a"], properties: { a: { type: "integer" } } },
+          { type: "object", required: ["b"], properties: { b: { type: ["integer", "null"] } } },
+        ],
+      },
+      { b: "" },
+      { b: null },
+    ],
+    ["the values of a map", { type: "object", additionalProperties: { type: ["integer", "null"] } }, { x: "", y: "2" }, { x: null, y: 2 }],
+  ])("reads %s, as Pi did before", (_name, field, given, expected) => {
+    const tool = { name: "fn", parameters: { type: "object", required: ["v"], properties: { v: field } } };
+    expect(call(tool, { v: given })).toEqual({ v: expected });
+  });
+
+  it("refuses a changed value in a map", () => {
+    const parameters = { type: "object", additionalProperties: { type: "integer" } };
+    expect(() => call({ name: "fn", parameters }, { x: 1.5 })).toThrow(/x: expected integer, got number/);
+  });
+
   it("runs the tool's own prepareArguments first", () => {
     const tool = {
       name: "fn",

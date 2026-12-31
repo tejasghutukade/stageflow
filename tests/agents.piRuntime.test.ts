@@ -34,6 +34,7 @@ function fakeOpen(script: (emit: (event: unknown) => void, input: OpenSessionInp
     const listeners = new Set<(event: unknown) => void>();
     return {
       toolNames: input.toolNames,
+      shortenedMcpTools: new Map(),
       shutdown: vi.fn(async () => undefined),
       session: {
         subscribe: (listener: (event: unknown) => void) => {
@@ -142,6 +143,7 @@ describe("Pi agent runtime", () => {
         const listeners = new Set<(event: unknown) => void>();
         return {
           toolNames: input.toolNames,
+          shortenedMcpTools: new Map(),
           shutdown: vi.fn(async () => undefined),
           session: {
             subscribe: (listener: (event: unknown) => void) => (listeners.add(listener), () => listeners.delete(listener)),
@@ -308,7 +310,7 @@ describe("Pi agent runtime", () => {
 
 describe("MCP tool names the adapter shortened", () => {
   const long = "delete_production_database_and_all_of_its_backups_permanently_now";
-  const shortened = new Map([[stageMcpSessionToolName("ops", long), { server: "ops", tool: long }]]);
+  const shortened = new Map([[stageMcpSessionToolName("ops", long), `ops_${long}`]]);
   const [piName] = [...shortened.keys()] as [string];
 
   it("reach the approval gate and the trace under their full name", async () => {
@@ -339,7 +341,7 @@ describe("MCP tool names the adapter shortened", () => {
     expect(h.events).toContain(`start ops.${long}`);
   });
 
-  it("are exposed by a full-name grant or a star, and left out when their owner is unknown", () => {
+  it("are exposed by a full-name grant or a star, and left out when their full name is unknown", () => {
     const names = [piName, "ops_status"];
     const exposed = (tools: string[], known = shortened) => grantedMcpToolNames({ ops: tools }, names, known);
     expect(exposed([long])).toEqual([piName]);

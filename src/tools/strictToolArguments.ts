@@ -1,20 +1,8 @@
 import { validateToolArguments, type Tool, type ToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { coercePlainArguments, isObject, type Schema } from "./plainArgumentCoercion.js";
 
 type AnyTool = Pick<ToolDefinition, "name" | "parameters"> & { prepareArguments?: (args: unknown) => unknown };
-
-type Schema = {
-  type?: string | string[];
-  properties?: Record<string, Schema>;
-  additionalProperties?: Schema | boolean;
-  items?: Schema;
-  anyOf?: Schema[];
-  oneOf?: Schema[];
-} & object;
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** TypeBox marks what its builders return; the mark is lost when a schema is spread or comes from JSON. */
 function isTypeBox(schema: Schema): boolean {
@@ -27,83 +15,53 @@ function hasPlainPart(schema: unknown): boolean {
   return !isTypeBox(schema) || Object.values(properties ?? {}).some(hasPlainPart) || hasPlainPart(items);
 }
 
-function branches(schema: Schema | undefined): Schema[] {
-  return schema === undefined ? [] : [schema, ...[...(schema.anyOf ?? []), ...(schema.oneOf ?? [])].flatMap(branches)];
-}
-
-function allows(schema: Schema | undefined, type: string): boolean {
-  return branches(schema).some((branch) => [branch.type].flat().includes(type));
-}
-
-function propertySchema(schema: Schema | undefined, key: string): Schema | undefined {
-  for (const { properties, additionalProperties } of branches(schema)) {
-    if (properties !== undefined && Object.hasOwn(properties, key)) return properties[key];
-    if (isObject(additionalProperties)) return additionalProperties as Schema;
-  }
-  return undefined;
-}
-
-function itemSchema(schema: Schema | undefined): Schema | undefined {
-  return branches(schema).find(({ items }) => isObject(items))?.items;
-}
-
 function typeName(value: unknown): string {
-  return value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
 }
 
-/** Applies `guard` to every plain part of a schema; TypeBox parts keep the conversions they always had. */
-function guardPlainParts(schema: Schema, given: unknown, coerced: unknown, at: string, errors: string[]): unknown {
-  if (!isTypeBox(schema)) return guard(schema, given, coerced, at, errors);
-  if (isObject(given) && isObject(coerced) && schema.properties !== undefined) {
-    const next = { ...given };
-    for (const [key, part] of Object.entries(schema.properties)) {
-      if (!Object.hasOwn(given, key) || !Object.hasOwn(coerced, key) || !hasPlainPart(part)) continue;
-      next[key] = guardPlainParts(part, given[key], coerced[key], at ? `${at}.${key}` : key, errors);
-    }
-    return next;
-  }
-  if (Array.isArray(given) && Array.isArray(coerced) && isObject(schema.items) && hasPlainPart(schema.items)) {
-    const { items } = schema;
-    return given.map((item, index) => guardPlainParts(items as Schema, item, coerced[index], at ? `${at}.${index}` : String(index), errors));
-  }
-  return given;
-}
-
-/** The arguments to validate, with what Pi's coercion would silently change either refused or corrected. */
-function guard(schema: Schema | undefined, given: unknown, coerced: unknown, at: string, errors: string[]): unknown {
-  const refuse = (expected: string) => {
-    // A field that takes several types is read as the one the value fits, as Pi did before.
-    if ((given === "" || given === 0 || given === false) && allows(schema, "null")) return null;
-    if ((given === "true" || given === "false") && allows(schema, "boolean")) return given === "true";
-    errors.push(`  - ${at || "root"}: expected ${expected}, got ${typeName(given)}`);
-    return given;
-  };
-  if (Array.isArray(coerced)) {
-    if (!Array.isArray(given)) return refuse("array");
-    return given.map((item, index) => guard(itemSchema(schema), item, coerced[index], at ? `${at}.${index}` : String(index), errors));
-  }
-  if (isObject(coerced) && isObject(given)) {
-    // A null that Pi drops for an omitted optional property is absent from `coerced`; it stays for Pi to drop.
+/** Converts every plain part of a schema's arguments as before; Pi still converts the TypeBox parts as it always did. */
+function coercePlainParts(schema: Schema, value: unknown): unknown {
+  if (!isTypeBox(schema)) return coercePlainArguments(value, schema);
+  const { properties, items, required = [] } = schema;
+  if (isObject(value) && properties !== undefined) {
     return Object.fromEntries(
-      Object.entries(given).map(([key, item]) => [
-        key,
-        Object.hasOwn(coerced, key) ? guard(propertySchema(schema, key), item, coerced[key], at ? `${at}.${key}` : key, errors) : item,
-      ]),
+      Object.entries(value).map(([key, item]) => {
+        const part = Object.hasOwn(properties, key) ? properties[key] : undefined;
+        // Pi drops a null sent for an optional property.
+        const keep = part === undefined || !hasPlainPart(part) || (item === null && !required.includes(key));
+        return [key, keep ? item : coercePlainParts(part, item)];
+      }),
     );
   }
-  if (typeof coerced === "number") {
-    const changed = typeof given === "number" ? given !== coerced : typeof given === "string" && (given.trim() === "" || Number(given) !== coerced);
-    if (changed) return refuse(Number.isInteger(coerced) ? "integer" : "number");
+  if (Array.isArray(value) && isObject(items) && hasPlainPart(items)) return value.map((item) => coercePlainParts(items as Schema, item));
+  return value;
+}
+
+/** Lists the values in the plain parts of a schema that Pi would still change. */
+function changedValues(schema: Schema | undefined, given: unknown, parsed: unknown, at: string): string[] {
+  const under = (key: string | number) => (at ? `${at}.${key}` : String(key));
+  const typeBox = schema !== undefined && isTypeBox(schema);
+  if (typeBox && !hasPlainPart(schema)) return [];
+  if (Array.isArray(given) && Array.isArray(parsed)) {
+    const items = typeBox ? (schema.items as Schema) : undefined;
+    return given.flatMap((item, index) => changedValues(items, item, parsed[index], under(index)));
   }
-  if (typeof coerced === "boolean" && typeof given === "string" && given !== String(coerced)) return refuse("boolean");
-  if (typeof coerced === "string" && given === null) return "";
-  return given;
+  if (isObject(given) && isObject(parsed)) {
+    return Object.entries(given).flatMap(([key, item]) =>
+      Object.hasOwn(parsed, key) ? changedValues(typeBox ? schema.properties?.[key] : undefined, item, parsed[key], under(key)) : [],
+    );
+  }
+  if (typeBox || Object.is(given, parsed)) return [];
+  const expected = Number.isInteger(parsed) ? "integer" : typeName(parsed);
+  return [`  - ${at || "root"}: expected ${expected}, got ${typeName(given)}`];
 }
 
 /**
  * Since 1.5 Pi coerces the arguments of plain JSON Schema tools further than before: `"x"` becomes `["x"]`, `1.5`
  * becomes `1` for an integer, `""` becomes `0`. A tool would then run on a value the model never sent, so these are
- * refused as they were before, and the model sees why. Harmless conversions such as `"42"` to `42` still happen.
+ * refused as they were before, and the model sees why. The conversions Pi made before still happen.
  * This covers the payload inside `emit_stage_envelope`, whose schema comes from YAML.
  */
 export function withStrictArguments<T extends AnyTool>(tool: T): T {
@@ -112,10 +70,10 @@ export function withStrictArguments<T extends AnyTool>(tool: T): T {
   return {
     ...tool,
     prepareArguments: (raw: unknown) => {
-      const args = prepareArguments ? prepareArguments(raw) : raw;
-      let coerced: unknown;
+      const args = coercePlainParts(tool.parameters as Schema, prepareArguments ? prepareArguments(raw) : raw);
+      let parsed: unknown;
       try {
-        coerced = validateToolArguments(tool as unknown as Tool, {
+        parsed = validateToolArguments(tool as unknown as Tool, {
           type: "toolCall",
           id: "",
           name: tool.name,
@@ -125,9 +83,8 @@ export function withStrictArguments<T extends AnyTool>(tool: T): T {
         // Pi validates again right after this and reports the error.
         return args;
       }
-      const errors: string[] = [];
-      const guarded = guardPlainParts(tool.parameters as Schema, args, coerced, "", errors);
-      if (errors.length === 0) return guarded;
+      const errors = changedValues(tool.parameters as Schema, args, parsed, "");
+      if (errors.length === 0) return args;
       throw new Error(
         `Validation failed for tool "${tool.name}":\n${errors.join("\n")}\n\nReceived arguments:\n${JSON.stringify(args, null, 2)}`,
       );

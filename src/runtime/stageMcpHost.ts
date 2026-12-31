@@ -421,9 +421,9 @@ export function filterStageWorkerMcpToolNames(
     if (wildcard(named)) {
       const head = `${getServerPrefix(server, "server")}_`;
       for (const name of names) {
-        // A cut name can lose part of a long server name, so its owner decides, not its start.
-        const owned = isShortenedMcpToolName(name) ? shortened.get(name)?.server === server : name.startsWith(head);
-        if (owned) allowed.add(name);
+        // A cut name can lose part of a long server name, so its full name decides.
+        const full = isShortenedMcpToolName(name) ? shortened.get(name) : name;
+        if (full?.startsWith(head)) allowed.add(name);
       }
     } else {
       for (const tool of named) allowed.add(stageMcpSessionToolName(server, tool));

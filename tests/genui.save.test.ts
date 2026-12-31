@@ -92,6 +92,7 @@ function host(options: { evalGates?: EvalGateRegistry } = {}) {
       };
       return {
         toolNames: input.toolNames,
+        shortenedMcpTools: new Map(),
         shutdown: async () => undefined,
         session: {
           subscribe: (listener: (event: unknown) => void) => {
