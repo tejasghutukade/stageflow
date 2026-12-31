@@ -534,8 +534,9 @@ export class RunManager {
   private a2aStore: A2aStorage | undefined;
   private readonly hitl: StageHitlController;
   private readonly nextEngine = new NextEngineHost(
-    (owner, runId) => this.loadNextEngineContext(owner, runId),
+    (owner, runId) => this.asRunOwner(owner, () => this.loadNextEngineContext(owner, runId)),
     (store) => this.runEvents(store),
+    (owner, turn) => this.asRunOwner(owner, turn),
   );
   private readonly attachedWaiting = new Set<string>();
   private readonly retryCoordinator = new RunRetryCoordinator();
@@ -1338,7 +1339,7 @@ export class RunManager {
       const meta = await this.options.store.readRunMeta(owner, runId).catch(() => undefined);
       if (meta?.engine === "next") continue;
       try {
-        if (await this.tryResumeStalledSchedule(owner, runId)) {
+        if (await this.asRunOwner(owner, () => this.tryResumeStalledSchedule(owner, runId))) {
           resumed.push({ runId });
         }
       } catch (err) {
@@ -3983,7 +3984,8 @@ export class RunManager {
         this.queuedIds.delete(next.entry.runId);
         let outcome: Awaited<ReturnType<RunManager["startDequeuedAdmission"]>>;
         try {
-          outcome = await this.startDequeuedAdmission(next, blockedCallers);
+          // The drain runs in whatever work freed the slot; the queued run starts as its own owner's.
+          outcome = await this.asRunOwner(next.owner, () => this.startDequeuedAdmission(next, blockedCallers));
         } catch (err) {
           await this.releaseClaim(next, "removed");
           throw err;
@@ -4045,13 +4047,13 @@ export class RunManager {
     }
 
     if (!(await this.isProjectRootAvailable(next.entry.projectRoot))) {
-      await this.cancelRunAs(owner, runId, PROJECT_ROOT_UNAVAILABLE_REASON);
+      await this.cancelRun(runId, PROJECT_ROOT_UNAVAILABLE_REASON);
       return "cancelled";
     }
 
     const diskGate = await this.checkDiskFloorAdmission();
     if (diskGate !== undefined) {
-      await this.cancelRunAs(owner, runId, INSUFFICIENT_DISK_CANCEL_REASON);
+      await this.cancelRun(runId, INSUFFICIENT_DISK_CANCEL_REASON);
       return "cancelled";
     }
 
@@ -4101,9 +4103,7 @@ export class RunManager {
         callerId = pending.callerId ?? meta.caller_id ?? null;
         const loadedTask = loadTaskFromYamlOutcome(taskYaml, pending.taskLabel);
         if (!loadedTask.ok) {
-          await this.cancelRunAs(
-            owner,
-            runId,
+          await this.cancelRun(runId,
             loadedTask.issues[0]?.message ?? "Invalid task",
           );
           return "cancelled";
@@ -4116,9 +4116,7 @@ export class RunManager {
           `run ${runId} task`,
         );
         if (!loadedTask.ok) {
-          await this.cancelRunAs(
-            owner,
-            runId,
+          await this.cancelRun(runId,
             loadedTask.issues[0]?.message ?? "Invalid task",
           );
           return "cancelled";
@@ -4126,9 +4124,7 @@ export class RunManager {
         task = loadedTask.value;
         const bindingOutcome = resolveWorkspaceBinding(task, {});
         if (!bindingOutcome.ok) {
-          await this.cancelRunAs(
-            owner,
-            runId,
+          await this.cancelRun(runId,
             bindingOutcome.issues[0]?.message ?? "Invalid workspace binding",
           );
           return "cancelled";
@@ -4146,19 +4142,19 @@ export class RunManager {
         if (meta.pipeline_source === "inline") {
           const body = await this.options.store.readPipelineBody(owner, runId);
           if (body === null || body === "") {
-            await this.cancelRunAs(owner, runId, "pipeline_body unavailable after restart");
+            await this.cancelRun(runId, "pipeline_body unavailable after restart");
             return "cancelled";
           }
           try {
             pipeline = JSON.parse(body) as InlinePipelineDefinition;
           } catch {
-            await this.cancelRunAs(owner, runId, "pipeline_body invalid after restart");
+            await this.cancelRun(runId, "pipeline_body invalid after restart");
             return "cancelled";
           }
         } else if (meta.pipeline_path) {
           pipeline = normalizeCatalogPath(meta.pipeline_path);
         } else {
-          await this.cancelRunAs(owner, runId, "pipeline_path unavailable after restart");
+          await this.cancelRun(runId, "pipeline_path unavailable after restart");
           return "cancelled";
         }
         taskPath = meta.task_path;
@@ -4170,9 +4166,7 @@ export class RunManager {
         };
       }
     } catch (err) {
-      await this.cancelRunAs(
-        owner,
-        runId,
+      await this.cancelRun(runId,
         err instanceof Error ? err.message : String(err),
       );
       return "cancelled";
@@ -4285,14 +4279,9 @@ export class RunManager {
           : err instanceof Error
             ? err.message
             : String(err);
-      await this.cancelRunAs(owner, runId, reason);
+      await this.cancelRun(runId, reason);
       return "cancelled";
     }
-  }
-
-  /** Cancels a run as its owner, for Host work (the admission drain) that holds the owner but runs outside its context. */
-  private cancelRunAs(owner: OwnerScope, runId: string, reason: string): Promise<CancelRunResult> {
-    return this.asRunOwner(owner, () => this.cancelRun(runId, reason));
   }
 
   private clearReservation(provisionalId: string): void {
