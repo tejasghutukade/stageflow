@@ -23,6 +23,7 @@ import { storedBrowserOwners } from "./browserOwners.js";
 function requiredEntryOwner(owner: OwnerScope | undefined): OwnerScope {
   return owner ?? getRequestOwner();
 }
+import type { OperatorActor } from "../types/operatorActor.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
 import { acquireStageProfile } from "../browser/stageProfileLock.js";
@@ -73,6 +74,10 @@ export type ResumeTimedOutContext = {
   /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
   memories?: MemoryStorePort;
   channelHost?: ChannelHost;
+  /** The operator who asked for the resume. */
+  actor?: OperatorActor;
+  /** Set when an operator abandoned the stage, so its failure is recorded as that. */
+  abandoned?: () => { reason: string; actor?: OperatorActor } | undefined;
 };
 
 export function assertResumableStage(
@@ -149,7 +154,7 @@ export async function reconstructTimedOutAndContinue(
       };
     }
 
-    const resumed = { event: "resumed" as const };
+    const resumed = { event: "resumed" as const, ...(ctx.actor ? { actor: ctx.actor } : {}) };
     await store.appendStageEvent(owner, runId, stageId, resumed, attemptOpt);
     try {
       const execution = await store.getStageExecution(owner, runId, stageId, attempt);
@@ -358,11 +363,16 @@ export async function reconstructTimedOutAndContinue(
         if (launchResult.type === "failed") {
           const recorded = await store.listStageEvents(owner, runId, stageId, attempt);
           if (!recorded.some((event) => event.event === "failed")) {
+            const stopped = ctx.abandoned?.();
             await store.appendStageEvent(
               owner,
               runId,
               stageId,
-              { event: "failed", reason: launchResult.reason },
+              {
+                event: "failed",
+                reason: stopped?.reason ?? launchResult.reason,
+                ...(stopped?.actor ? { actor: stopped.actor } : {}),
+              },
               attemptOpt,
             );
           }

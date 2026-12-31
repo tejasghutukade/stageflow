@@ -1,3 +1,5 @@
+import type { OperatorActor } from "../types/operatorActor.js";
+import { requestOperatorActor } from "../server/operatorActor.js";
 import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
 import { Effect } from "effect";
@@ -13,10 +15,6 @@ import type {
   GcRunsResult,
 } from "../runtime/runManager.js";
 import { mapRetryStageFailure, mapStoreLookupError } from "../server/operatorResults.js";
-import {
-  callerIdFromRequestAuth,
-  getRequestAuth,
-} from "../server/requestAuthContext.js";
 import { attemptStreamLogPath } from "../runstore/workspaceLayout.js";
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
 import { runEffect } from "../effect/runEffect.js";
@@ -34,6 +32,24 @@ import {
 } from "../toolkit/runToolModes.js";
 
 const auditLog = rootLogger.child({ component: "audit" });
+
+function audit(
+  actor: OperatorActor,
+  action: string,
+  result: { ok: boolean; code?: string },
+  runId: string,
+  stageId?: string,
+): void {
+  writeAudit(auditLog, {
+    caller_id: actor.caller_id,
+    surface: actor.surface,
+    action,
+    target_run_id: runId,
+    ...(stageId !== undefined ? { target_stage_id: stageId } : {}),
+    outcome: result.ok ? "ok" : "error",
+    ...(!result.ok && result.code !== undefined ? { error_code: result.code } : {}),
+  });
+}
 
 function controlDep<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
@@ -119,41 +135,23 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       }),
     },
     async ({ runId, stageId, answer }) => {
+      const actor = requestOperatorActor("mcp");
       let parsed;
       try {
         parsed = parseAskOperatorAnswer(answer);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        writeAudit(auditLog, {
-          caller_id: callerIdFromRequestAuth(),
-          surface: getRequestAuth()?.surface ?? "mcp",
-          action: "answer_gate",
-          target_run_id: runId,
-          outcome: "error",
-        });
+        audit(actor, "answer_gate", { ok: false }, runId, stageId);
         return textResult({ error: message, status: 400 }, true);
       }
-      const result = await controlDep(() => manager.deliverAnswer(runId, stageId, parsed));
+      const result = await controlDep(() => manager.deliverAnswer(runId, stageId, parsed, actor));
+      audit(actor, "answer_gate", result, runId, stageId);
       if (!result.ok) {
-        writeAudit(auditLog, {
-          caller_id: callerIdFromRequestAuth(),
-          surface: getRequestAuth()?.surface ?? "mcp",
-          action: "answer_gate",
-          target_run_id: runId,
-          outcome: "error",
-        });
         return textResult(
           { error: result.reason, status: result.status },
           true,
         );
       }
-      writeAudit(auditLog, {
-        caller_id: callerIdFromRequestAuth(),
-        surface: getRequestAuth()?.surface ?? "mcp",
-        action: "answer_gate",
-        target_run_id: runId,
-        outcome: "ok",
-      });
       return textResult(
         result.verification !== undefined
           ? { ok: true, verification: result.verification }
@@ -176,13 +174,15 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       }),
     },
     async ({ runId, stageId, decision, loopId, reason }) => {
+      const actor = requestOperatorActor("mcp");
       const result = await controlDep(() =>
         manager.decideFeedbackLoop(runId, stageId, {
           decision,
           ...(loopId !== undefined ? { loopId } : {}),
           ...(reason !== undefined ? { reason } : {}),
-        }),
+        }, actor),
       );
+      audit(actor, "decide_feedback_loop", result, runId, stageId);
       if (!result.ok) {
         return textResult(
           { error: result.reason, status: result.status },
@@ -268,10 +268,12 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       inputSchema: stageActionFlatSchema,
     },
     async ({ runId, stageId, action, guidance }) => {
+      const actor = requestOperatorActor("mcp");
       if (action === "recover") {
         const result = await controlDep(() =>
-          manager.recoverManualStage(runId, stageId, guidance, { awaitRoot: false }),
+          manager.recoverManualStage(runId, stageId, guidance, { awaitRoot: false }, actor),
         );
+        audit(actor, "recover_stage", result, runId, stageId);
         if (!result.ok) {
           return textResult({ ...mapRetryStageFailure(result), status: result.status }, true);
         }
@@ -282,57 +284,30 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
         });
       }
       if (action === "stop_recovery") {
-        const result = await controlDep(() => manager.stopManualRecovery(runId, stageId));
+        const result = await controlDep(() => manager.stopManualRecovery(runId, stageId, actor));
+        audit(actor, "stop_recovery", result, runId, stageId);
         if (!result.ok) {
           return textResult({ error: result.reason, status: result.status }, true);
         }
         return textResult(result);
       }
       if (action === "resume") {
-        const result = await controlDep(() => manager.resumeTimedOutStage(runId, stageId));
+        const result = await controlDep(() => manager.resumeTimedOutStage(runId, stageId, undefined, actor));
+        audit(actor, "resume_stage", result, runId, stageId);
         if (!result.ok) {
-          writeAudit(auditLog, {
-            caller_id: callerIdFromRequestAuth(),
-            surface: getRequestAuth()?.surface ?? "mcp",
-            action: "resume_stage",
-            target_run_id: runId,
-            outcome: "error",
-            ...(result.code !== undefined ? { error_code: result.code } : {}),
-          });
           return textResult({ ...mapRetryStageFailure(result), status: result.status }, true);
         }
-        writeAudit(auditLog, {
-          caller_id: callerIdFromRequestAuth(),
-          surface: getRequestAuth()?.surface ?? "mcp",
-          action: "resume_stage",
-          target_run_id: runId,
-          outcome: "ok",
-        });
         return textResult({
           runId: result.runId,
           stageId: result.stageId,
           attemptIndex: result.attemptIndex,
         });
       }
-      const result = await controlDep(() => manager.retryStage(runId, stageId, { awaitRoot: false }));
+      const result = await controlDep(() => manager.retryStage(runId, stageId, { awaitRoot: false }, actor));
+      audit(actor, "retry_stage", result, runId, stageId);
       if (!result.ok) {
-        writeAudit(auditLog, {
-          caller_id: callerIdFromRequestAuth(),
-          surface: getRequestAuth()?.surface ?? "mcp",
-          action: "retry_stage",
-          target_run_id: runId,
-          outcome: "error",
-          ...(result.code !== undefined ? { error_code: result.code } : {}),
-        });
         return textResult({ ...mapRetryStageFailure(result), status: result.status }, true);
       }
-      writeAudit(auditLog, {
-        caller_id: callerIdFromRequestAuth(),
-        surface: getRequestAuth()?.surface ?? "mcp",
-        action: "retry_stage",
-        target_run_id: runId,
-        outcome: "ok",
-      });
       return textResult({
         runId: result.runId,
         stageId: result.stageId,
@@ -352,28 +327,16 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       }),
     },
     async ({ runId, stageId }) => {
-      const result = await controlDep(() => manager.abandonStage(runId, stageId));
+      const actor = requestOperatorActor("mcp");
+      const result = await controlDep(() => manager.abandonStage(runId, stageId, actor));
+      audit(actor, "abandon_stage", result, runId, stageId);
       if (!result.ok) {
         const fail = result as Extract<AbandonStageResult, { ok: false }>;
-        writeAudit(auditLog, {
-          caller_id: callerIdFromRequestAuth(),
-          surface: getRequestAuth()?.surface ?? "mcp",
-          action: "abandon_stage",
-          target_run_id: runId,
-          outcome: "error",
-        });
         return textResult(
           { error: fail.reason, status: fail.status },
           true,
         );
       }
-      writeAudit(auditLog, {
-        caller_id: callerIdFromRequestAuth(),
-        surface: getRequestAuth()?.surface ?? "mcp",
-        action: "abandon_stage",
-        target_run_id: runId,
-        outcome: "ok",
-      });
       return textResult({
         ok: true,
         runId: result.runId,
@@ -393,28 +356,16 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       }),
     },
     async ({ runId, reason }) => {
-      const result = await controlDep(() => manager.cancelRun(runId, reason));
+      const actor = requestOperatorActor("mcp");
+      const result = await controlDep(() => manager.cancelRun(runId, reason, actor));
+      audit(actor, "cancel_run", result, runId);
       if (!result.ok) {
         const fail = result as Extract<CancelRunResult, { ok: false }>;
-        writeAudit(auditLog, {
-          caller_id: callerIdFromRequestAuth(),
-          surface: getRequestAuth()?.surface ?? "mcp",
-          action: "cancel_run",
-          target_run_id: runId,
-          outcome: "error",
-        });
         return textResult(
           { error: fail.reason, status: fail.status },
           true,
         );
       }
-      writeAudit(auditLog, {
-        caller_id: callerIdFromRequestAuth(),
-        surface: getRequestAuth()?.surface ?? "mcp",
-        action: "cancel_run",
-        target_run_id: runId,
-        outcome: "ok",
-      });
       return textResult({
         ok: true,
         runId: result.runId,
@@ -447,30 +398,19 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
           bareCachesEvicted: result.bareCachesEvicted,
         });
       }
+      const actor = requestOperatorActor("mcp");
       const result = await controlDep(() =>
         manager.deleteRun(runId!, {
           force,
           channel: "mcp",
+          actor,
         }),
       );
+      audit(actor, "delete_run", result, runId!);
       if (!result.ok) {
         const fail = result as Extract<DeleteRunResult, { ok: false }>;
-        writeAudit(auditLog, {
-          caller_id: callerIdFromRequestAuth(),
-          surface: getRequestAuth()?.surface ?? "mcp",
-          action: "delete_run",
-          target_run_id: runId,
-          outcome: "error",
-        });
         return textResult({ error: fail.reason, status: fail.status }, true);
       }
-      writeAudit(auditLog, {
-        caller_id: callerIdFromRequestAuth(),
-        surface: getRequestAuth()?.surface ?? "mcp",
-        action: "delete_run",
-        target_run_id: runId,
-        outcome: "ok",
-      });
       return textResult({ ok: true, runId: result.runId });
     },
   );

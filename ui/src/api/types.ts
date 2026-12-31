@@ -1,3 +1,4 @@
+import type { OperatorActor } from "../../../src/types/operatorActor.ts";
 export type RunStatus =
   | "created"
   | "queued"
@@ -215,6 +216,7 @@ export type RunSummary = {
   waiting_questions?: string[];
   failed_stage_id?: string;
   failed_reason?: string;
+  failed_by?: OperatorActor & { at?: string };
   active_feedback_loop?: FeedbackLoopRecord;
   total_cost_usd?: number;
   /** Every token the stages' usage counts (input, output, cache read, cache write); omitted when no stage reported usage. */

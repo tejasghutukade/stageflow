@@ -62,6 +62,7 @@ import {
 import { BROWSER_STAGE_PATTERNS, redact } from "../logging/redact.js";
 import { getNamedSecrets } from "../logging/namedSecrets.js";
 import { isStageTimeoutReason } from "../agent/stageTimeout.js";
+import type { OperatorActor } from "../types/operatorActor.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type RunStageOutcome = StageRunResult | { waiting: true };
@@ -112,6 +113,8 @@ export type RunStageOptions = {
   execEnv?: Record<string, string>;
   /** `inprocess` mode: aborting closes the stage session and kills the tool processes it started. */
   abortSignal?: AbortSignal;
+  /** Who is stopping the stage, recorded on the failure the abort causes. */
+  stopActor?: () => OperatorActor | undefined;
   /** Test seam for the Host login check run by a `browser_login` verify item. */
   browser?: Pick<StageBrowserSupport, "runner" | "loginCheck">;
   functionRouteInvoker?: FunctionRouteInvoker;
@@ -266,6 +269,7 @@ async function finalizeStageResult(options: {
   activityChain: Promise<void>;
   attemptCtx?: StageAttemptContext;
   browser?: boolean;
+  stopActor?: OperatorActor;
 }): Promise<StageRunResult> {
   const { owner } = options;
   const { store, runId, stageId, result, activityChain, attemptCtx, browser } =
@@ -296,7 +300,12 @@ async function finalizeStageResult(options: {
       store,
       runId,
       stageId,
-      event: { event: "failed", reason: result.reason, usage: result.usage },
+      event: {
+        event: "failed",
+        reason: result.reason,
+        usage: result.usage,
+        ...(options.stopActor ? { actor: options.stopActor } : {}),
+      },
       attemptCtx,
     });
     console.error(`Stage ${stageId} failed: ${result.reason}`);
@@ -596,6 +605,10 @@ export async function runStage(
   const onAbort = () => {
     void closeHandle();
   };
+  const stoppedBy = (): { actor?: OperatorActor } => {
+    const actor = abortSignal?.aborted ? options.stopActor?.() : undefined;
+    return actor ? { actor } : {};
+  };
   if (abortSignal?.aborted) onAbort();
   else abortSignal?.addEventListener("abort", onAbort, { once: true });
 
@@ -625,7 +638,8 @@ export async function runStage(
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     const synced = await runBeforeVerify(beforeVerify);
-    const fullReason = synced === undefined ? reason : `${reason}; ${synced}`;
+    const stopped = abortSignal?.aborted && typeof abortSignal.reason === "string" ? abortSignal.reason : undefined;
+    const fullReason = stopped || (synced === undefined ? reason : `${reason}; ${synced}`);
     await activityChain;
     hitl?.clearLiveWait(runId, stageId);
     await appendLifecycleEventAndPatchExecution({
@@ -633,7 +647,7 @@ export async function runStage(
       store,
       runId,
       stageId,
-      event: { event: "failed", reason: fullReason },
+      event: { event: "failed", reason: fullReason, ...stoppedBy() },
       attemptCtx,
     });
     console.error(`Stage ${stageId} failed: ${fullReason}`);
@@ -704,6 +718,7 @@ export async function runStage(
       activityChain,
       attemptCtx,
       browser: stage.browser !== undefined,
+      stopActor: stoppedBy().actor,
     });
     if (
       finalized.ok &&

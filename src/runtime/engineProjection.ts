@@ -83,6 +83,7 @@ async function projectOne(
       await appendStage(store, owner, runId, event.stageInstanceId, {
         event: "failed",
         reason: STAGE_ABANDONED_REASON,
+        ...(event.actor ? { actor: event.actor } : {}),
       });
       return;
     }
@@ -206,6 +207,7 @@ async function projectFeedbackDecision(
     await appendStage(store, owner, runId, event.sourceId, {
       event: "failed",
       reason: event.reason?.trim() || "feedback loop abandoned after max_replays",
+      ...(event.actor ? { actor: event.actor } : {}),
     });
     return;
   }

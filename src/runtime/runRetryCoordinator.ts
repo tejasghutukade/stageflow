@@ -13,6 +13,7 @@ import {
   type RetryMutationQueue,
   type SchedulerPreparedPipeline,
 } from "./pipelineScheduler.js";
+import type { SchedulingHalt } from "./workGate.js";
 import { loadRunContext } from "./resumeReconstruct.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
@@ -92,6 +93,7 @@ export type RunRetryCoordinatorStartOptions = {
   executionMode?: StageExecutionMode;
   stageProcessLauncher?: StageProcessLauncher;
   onLoopTick?: () => void | Promise<void>;
+  schedulingHalt?: SchedulingHalt;
 };
 
 export type RetryStageResult =
@@ -141,6 +143,8 @@ export type RetryStageRequest = {
   tracking: RetryTrackingPort;
   awaitRoot?: boolean;
   beforeAttemptStart?: (attempt: number) => Promise<void>;
+  /** The run's halt, read by the scheduler: an abandon or cancel of a retried stage is recorded through it. */
+  schedulingHalt?: () => SchedulingHalt;
 };
 
 function mutationKey(stageId: string, attempt: number): string {
@@ -326,6 +330,7 @@ export class RunRetryCoordinator {
       stageProcessLauncher: options.stageProcessLauncher,
       mutationQueue,
       onLoopTick: options.onLoopTick,
+      ...(options.schedulingHalt ? { schedulingHalt: options.schedulingHalt } : {}),
       onRetryRootTerminal: (stageId, attempt) => {
         const key = rootWaitKey(runId, stageId, attempt);
         terminalRoots.add(key);
@@ -532,6 +537,7 @@ export class RunRetryCoordinator {
           maxActiveStagesPerRun: req.maxActiveStagesPerRun,
           executionMode: req.executionMode,
           stageProcessLauncher: req.stageProcessLauncher,
+          ...(req.schedulingHalt ? { schedulingHalt: req.schedulingHalt() } : {}),
         });
         const orchestrationPromise = this.getOrchestrationPromise(runId);
         if (orchestrationPromise !== undefined) {

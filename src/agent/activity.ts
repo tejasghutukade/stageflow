@@ -1,3 +1,4 @@
+import type { OperatorActor } from "../types/operatorActor.js";
 /**
  * Pi-agnostic stage activity events.
  *
@@ -141,7 +142,10 @@ export type OperatorAnswerActivityEvent = Extract<
 >;
 
 /** Lifecycle lines written by stageRunner (not the adapter). */
-export type StageLifecycleEvent =
+export type StageLifecycleEvent = {
+  /** The operator whose action wrote this event. */
+  actor?: OperatorActor;
+} & (
   | { event: "started" }
   | { event: "waiting_for_input" }
   | { event: "resumed" }
@@ -160,7 +164,10 @@ export type StageLifecycleEvent =
       decision: "extend" | "continue" | "abandon";
       loopId: string;
       reason?: string;
-    };
+    }
+  /** An operator asked for this new attempt. */
+  | { event: "retry_requested" }
+);
 
 export type StageLogLine = StageActivityEvent | StageLifecycleEvent;
 

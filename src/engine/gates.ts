@@ -1,4 +1,5 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { OperatorActor } from "../types/operatorActor.js";
 import { readGateWindows, type GateRef } from "./decide.js";
 import { engineAwait } from "./engineAwait.js";
 import { EngineError } from "./errors.js";
@@ -47,6 +48,7 @@ export async function answerGate(input: {
   gateId: string;
   answer: unknown;
   at: string;
+  actor?: OperatorActor;
 }): Promise<void> {
   const once = async (): Promise<void> => {
     const events = await engineAwait(() => input.store.read(input.owner, input.runId));
@@ -59,7 +61,7 @@ export async function answerGate(input: {
     const last = events.length === 0 ? 0 : events[events.length - 1]!.seq;
     await engineAwait(() =>
       input.store.append(input.owner, input.runId, last, [
-        { at: input.at, event: { type: "GateAnswered", gateId: input.gateId, answer: input.answer } },
+        { at: input.at, event: { type: "GateAnswered", gateId: input.gateId, answer: input.answer, ...(input.actor ? { actor: input.actor } : {}) } },
       ]),
     );
   };

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.83] - 2026-12-31
+
+### Added
+- The run records who changed it. Abandon, cancel, retry, resume, recovery and gate decisions carry `actor: { caller_id, surface, client?, actor_id?, actor_name? }` on the events they write (next engine: on its operator events). `caller_id` is null when there is no control token, `actor_id` and `actor_name` are the person `resolveOwner` named, and `client` (`console` or `cli`, from `X-Stageflow-Client`) is unverified. See [MCP: Audit and who changed a run](docs/mcp.md#audit-and-who-changed-a-run).
+- `get_run` and `GET /api/runs` report `failed_by`, and `sf runs show` and the console say `Abandoned by <who> via <client or surface> at <time>`.
+- Every run-changing HTTP route and MCP tool writes an audit record, with `target_stage_id` for stage actions.
+
+### Fixed
+- Abandoning a stage records one `failed` event: the scheduler that runs the stage writes it, and the Host writes it only when no scheduler does. This includes a stage abandoned during a retry. ([#207](https://github.com/tejasghutukade/stageflow/issues/207))
+
 ## [0.73.80] - 2026-12-31
 
 ### Fixed

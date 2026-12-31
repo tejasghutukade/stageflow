@@ -1,3 +1,4 @@
+import { operatorActionText, type OperatorActor } from "../../../src/types/operatorActor.ts";
 import type { PendingPrompt, StageAnswer, StageLogEvent } from "../api/types";
 import { formatTokenCount } from "../redesign/runs/stageUsage";
 import { waitingOnYouTitle } from "./runStatus";
@@ -129,7 +130,10 @@ export function formatActivityDescription(event: StageLogEvent): string | undefi
   if (event.event === "tool_start" && event.argsPreview) return event.argsPreview;
   if (event.event === "tool_end" && event.resultPreview) return event.resultPreview;
   if (event.event === "tool_progress" && event.textPreview) return event.textPreview;
-  if (event.event === "failed" && event.reason) return event.reason;
+  if (event.event === "failed" && event.reason) {
+    const actor = event.actor as OperatorActor | undefined;
+    return actor ? `${event.reason} — ${operatorActionText(event.reason, actor, event.at)}` : event.reason;
+  }
   if (event.event === "interrupted" && event.reason) return event.reason;
   if (event.event === "turn_start" && event.reason) return event.reason;
   if (event.event === "context_compacted") return describeContextCompacted(event);
