@@ -19,7 +19,13 @@ import {
   setMcpSecret,
   type HostMcpError,
 } from "../config/mcpHostCatalog.js";
-import { hostOwnerOnlyMessage, hostOwnerOnlyReason, hostOwnerOnlySaveReason, unsupportedAuthField } from "../config/mcpRemoteOnly.js";
+import {
+  hostOwnerOnlyMessage,
+  hostOwnerOnlyReason,
+  hostOwnerOnlySaveReason,
+  noLocalToolsSaveReason,
+  unsupportedAuthField,
+} from "../config/mcpRemoteOnly.js";
 import { maskEntry } from "../config/mcpRedaction.js";
 import { listCachedMcpTools } from "../config/mcpToolCache.js";
 import {
@@ -146,6 +152,17 @@ async function handleRoutes(
     });
     return true;
   };
+  /** Sends the refusal when `local_tool_servers` is off and a URL entry runs a command or reads the environment. */
+  const refusedWithoutLocalTools = (name: string, raw: unknown): boolean => {
+    if (isCapabilityEnabled("local_tool_servers") || raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const reason = noLocalToolsSaveReason(normaliseSnippet(raw as Record<string, unknown>));
+    if (reason === undefined) return false;
+    json(res, 403, {
+      ...capabilityDisabledBody("local_tool_servers"),
+      error: `MCP server "${name}" ${reason}, and this Host does not offer local_tool_servers`,
+    });
+    return true;
+  };
   const hostFailure = (err: unknown): boolean => {
     const code = (err as Partial<HostMcpError> | undefined)?.code;
     if (code === "invalid_server" || code === "invalid_secret" || code === "reserved_name") {
@@ -192,6 +209,7 @@ async function handleRoutes(
         json(res, 403, capabilityDisabledBody("local_tool_servers"));
         return true;
       }
+      if (Object.entries(entries).some(([name, entry]) => refusedWithoutLocalTools(name, entry))) return true;
       if (Object.entries(entries).some(([name, entry]) => refusedSave(name, entry))) return true;
       const added: string[] = [];
       const secretsStored: string[] = [];
@@ -333,7 +351,7 @@ async function handleRoutes(
       return true;
     }
     try {
-      if (refusedSave(name, body.config)) return true;
+      if (refusedWithoutLocalTools(name, body.config) || refusedSave(name, body.config)) return true;
       json(res, 200, await saveHostMcpServer(name, body.config, home, secretSource));
     } catch (err) {
       if (!hostFailure(err)) throw err;

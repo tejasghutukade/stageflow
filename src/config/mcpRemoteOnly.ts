@@ -26,18 +26,23 @@ function strings(value: unknown): string[] {
 
 const runsCommand = (value: string): boolean => value.startsWith("!") && !value.startsWith("!!");
 
+function reasonFor(entry: Record<string, unknown>, commandFields: readonly string[], values: unknown[], filledValues: unknown[]): string | undefined {
+  if (commandFields.some((field) => entry[field] !== undefined)) return "runs a command on this Host";
+  const found = strings(values);
+  if (found.some(runsCommand)) return "runs a command on this Host";
+  if (found.some((value) => value.includes("$env:") || value.includes("{env:")) || strings(filledValues).some((value) => value.includes("${"))) {
+    return "reads this Host's environment";
+  }
+  return undefined;
+}
+
 /**
  * Why `entry` is for the Host's owner only, or undefined. `filled` says `${NAME}` placeholders have been replaced, so
  * one that is left came from a value.
  */
 export function hostOwnerOnlyReason(entry: Record<string, unknown>, filled = false): string | undefined {
-  if (COMMAND_FIELDS.some((field) => entry[field] !== undefined)) return "runs a command on this Host";
-  const values = strings([entry.url, entry.headers, entry.bearerToken, entry.oauth]);
-  if (values.some(runsCommand)) return "runs a command on this Host";
-  if (values.some((value) => value.includes("$env:") || value.includes("{env:") || (filled && value.includes("${")))) {
-    return "reads this Host's environment";
-  }
-  return undefined;
+  const values = [entry.url, entry.headers, entry.bearerToken, entry.oauth];
+  return reasonFor(entry, COMMAND_FIELDS, values, filled ? values : []);
 }
 
 /** Fields, in every spelling, that name Host variables. A run drops them; a save refuses them. */
@@ -59,5 +64,53 @@ export function hostOwnerOnlyMessage(name: string, reason: string): string {
 
 /** `entry` without the settings only the Host's owner may use. */
 export function remoteOnlyFields(entry: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(REMOTE_FIELDS.filter((field) => entry[field] !== undefined).map((field) => [field, entry[field]]));
+  return pick(entry, REMOTE_FIELDS);
+}
+
+function pick(entry: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(fields.filter((field) => entry[field] !== undefined).map((field) => [field, entry[field]]));
+}
+
+/*
+ * With `local_tool_servers` off, the same rules hold for every owner, the Host's included, except that `${NAME}`
+ * placeholders and sign-in settings stay.
+ */
+
+const NO_LOCAL_TOOLS_COMMAND_FIELDS = [...COMMAND_FIELDS, "headersHelper"] as const;
+
+/** What a URL entry keeps at run time: a field not named here is not passed on. */
+const NO_LOCAL_TOOLS_FIELDS = [
+  ...REMOTE_FIELDS,
+  "type",
+  "bearerToken",
+  "bearerTokenStore",
+  "auth",
+  "oauth",
+  "caFile",
+  "protocolVersion",
+  "tasks",
+  "lifecycle",
+  "idleTimeout",
+  "timeout",
+  "directTools",
+  "toolPrefix",
+  "searchKeywords",
+  "debug",
+  "trace",
+] as const;
+
+/** Why `entry` may not be used with `local_tool_servers` off, or undefined. `filled` as in `hostOwnerOnlyReason`. */
+export function noLocalToolsReason(entry: Record<string, unknown>, filled = false): string | undefined {
+  const values = [entry.url, entry.headers, entry.http_headers, entry.bearerToken, entry.oauth, entry.caFile];
+  // Only `url` and `headers` are filled before this check; a placeholder elsewhere is as written.
+  return reasonFor(entry, NO_LOCAL_TOOLS_COMMAND_FIELDS, values, filled ? [entry.url, entry.headers] : []);
+}
+
+/** Why a save of `entry`, already normalised, is refused with `local_tool_servers` off, or undefined. */
+export function noLocalToolsSaveReason(entry: Record<string, unknown>): string | undefined {
+  return noLocalToolsReason(entry) ?? (ENV_FIELDS.some((field) => entry[field] !== undefined) ? "reads this Host's environment" : undefined);
+}
+
+export function withoutCommandAndEnvFields(entry: Record<string, unknown>): Record<string, unknown> {
+  return pick(entry, NO_LOCAL_TOOLS_FIELDS);
 }
