@@ -10,7 +10,8 @@ import type { IdentityStorePort } from "../identity/storePort.js";
 import type { IdentitySettingsStore } from "../identity/runtime.js";
 import type { AuthorSessionStorePort } from "../agents/authorSessionStore.js";
 import type { MemoryStorePort } from "../memory/store.js";
-import type { StagePort } from "../agent/port.js";
+import { withStageBuiltinTools, type StagePort } from "../agent/port.js";
+import { STAGE_BUILTIN_TOOL_NAMES, type StageBuiltinToolName } from "../tools/stageToolNames.js";
 import type { AgentStorePort } from "../agents/storePort.js";
 import { createPiStagePort } from "../agent/resolveStagePort.js";
 import { readOpenRouterMaxTokens } from "../config/hostConfig.js";
@@ -47,6 +48,7 @@ import type { TimerStore } from "../timers/timerStore.js";
 export type { OwnerAnswer, OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
 export type { Actor, ControlScope } from "../owner/access.js";
 export { createPiStagePort, type PiStagePortOptions } from "../agent/resolveStagePort.js";
+export type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 
 /** The kernel stores a Host runs on. Each one left out is the local implementation. */
 export type HostStores = {
@@ -144,6 +146,12 @@ export type CreateHostOptions = {
    * under `$STAGEFLOW_CREDENTIAL_HOME`. With `agent` given, build it with `createPiStagePort({ modelAccess })`.
    */
   modelAccess?: ModelAccess;
+  /**
+   * The built-in file and shell tools this Host's stages get, out of `read`, `bash`, `write`, `edit`, `grep`, `find`
+   * and `ls`. One left out is not registered or named in the stage prompt, on either backend and in the stage worker.
+   * Stage tools such as `write_stage_artifact` are unaffected. A browser stage needs `bash`. Default: all of them.
+   */
+  builtinTools?: readonly StageBuiltinToolName[];
   /**
    * Runs the stage attempts whose loop runs in the Host. Default: the Pi stage port on `modelAccess`. Claude stages
    * and `cursor/...` models never use it: they run in the stage worker.
@@ -278,16 +286,24 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       `${STAGE_EXECUTION_ENV}=process runs every stage in the stage worker, which opens local stores and credentials; it cannot be used with injected stores, blobs, secrets or modelAccess`,
     );
   }
+  const unknownTool = options.builtinTools?.find((name) => !STAGE_BUILTIN_TOOL_NAMES.includes(name));
+  if (unknownTool !== undefined) {
+    throw new CreateHostError(
+      `builtinTools: unknown tool "${unknownTool}"; the built-in tools are ${STAGE_BUILTIN_TOOL_NAMES.join(", ")}`,
+    );
+  }
   const cwd = options.cwd ?? process.cwd();
   // Only Pi stages run their loop in the Host: a Claude or Cursor stage goes to the stage worker whatever the manifest
   // selects, so the Host's own port is always Pi, even under a global `agent: claude` that a pipeline overrides.
   const openRouterMaxTokens = readOpenRouterMaxTokens(env);
-  const agent =
+  const agent = withStageBuiltinTools(
     options.agent ??
-    createPiStagePort({
-      ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
-      openRouterMaxTokens,
-    });
+      createPiStagePort({
+        ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
+        openRouterMaxTokens,
+      }),
+    options.builtinTools,
+  );
   let uninstallBlobs: () => void;
   try {
     uninstallBlobs = claimArtifactBlobStore(options.blobs);
@@ -334,6 +350,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
   try {
     started = await startUiServer({
       agent,
+      ...(options.builtinTools !== undefined ? { builtinTools: options.builtinTools } : {}),
       cwd,
       env,
       host: options.listen?.host ?? "127.0.0.1",

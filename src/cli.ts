@@ -64,6 +64,7 @@ import { exitForOutcome, runStageWorker } from "./runtime/stageWorker.js";
 import { scheduleExitWithDrain } from "./runtime/stageWorkerProtocol.js";
 import { SF_STAGE_WORKER } from "./runtime/stageWorkerProtocol.js";
 import type { OperatorCatalog } from "./runtime/stageAttemptBootstrap.js";
+import { STAGE_BUILTIN_TOOL_NAMES, type StageBuiltinToolName } from "./tools/stageToolNames.js";
 import { DEFAULT_PORT, startUiServer } from "./server/http.js";
 import { startMcpServer } from "./server/mcpHost.js";
 import { resolveListenHost } from "./server/listenHost.js";
@@ -386,7 +387,9 @@ export function parseRunStageArgs(argv: string[]): {
   sessionFilePath?: string;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
+  builtinTools?: StageBuiltinToolName[];
 } {
+  let builtinTools: StageBuiltinToolName[] | undefined;
   let runId: string | undefined;
   let stageId: string | undefined;
   let owner: OwnerScope = LOCAL_OWNER;
@@ -462,6 +465,10 @@ export function parseRunStageArgs(argv: string[]): {
       }
     } else if (argv[i] === "--skip-gates") {
       skipGates = true;
+    } else if (argv[i] === "--builtin-tools") {
+      // Comma-separated; an empty value leaves the stage no built-in tools.
+      const names = (argv[++i] ?? "").split(",");
+      builtinTools = STAGE_BUILTIN_TOOL_NAMES.filter((name) => names.includes(name));
     }
   }
   if (!runId || !stageId) {
@@ -483,6 +490,7 @@ export function parseRunStageArgs(argv: string[]): {
     sessionFilePath,
     skipGates,
     operatorCatalog,
+    ...(builtinTools !== undefined ? { builtinTools } : {}),
   };
 }
 
@@ -532,6 +540,7 @@ async function handleInternalRunStage(argv: string[]): Promise<number> {
     sessionFilePath: parsed.sessionFilePath,
     operatorCatalog: parsed.operatorCatalog,
     skipGates: parsed.skipGates,
+    ...(parsed.builtinTools !== undefined ? { builtinTools: parsed.builtinTools } : {}),
   });
   return exitForOutcome(outcome);
 }

@@ -269,6 +269,8 @@ artifacts:
   expect: [weekly-report]
 ```
 
+To change part of an artifact already written, a stage uses `edit_stage_artifact` (same path, same `edits` as `edit`); `edit` itself works in the stage's working folder and does not reach artifacts.
+
 Use `write_stage_artifact` first; pass the returned path as `publish_artifact` `path` (inside the attempt `artifacts/` directory). Kinds: `static.markdown`, `static.table`, `static.text`, `static.image`, `static.html`. Content cap 5 MiB. See [artifacts.md](artifacts.md).
 
 ## A2A publication

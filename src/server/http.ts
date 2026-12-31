@@ -161,6 +161,7 @@ export type UiServerOptions = {
   evalDefinitions?: StageflowHostOptions["evalDefinitions"];
   blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
+  builtinTools?: StageflowHostOptions["builtinTools"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
   env?: NodeJS.ProcessEnv;
 };

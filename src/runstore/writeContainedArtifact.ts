@@ -4,7 +4,8 @@
  * the artifacts directory.
  */
 import { randomBytes } from "node:crypto";
-import { lstat, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   ensureRealArtifactsDir,
@@ -64,5 +65,43 @@ export async function writeContainedArtifact(
   const realWritten = await realpath(targetPath);
   if (!isInsideDir(realWritten, realArtifacts)) {
     throw new Error("path escapes the stage artifacts directory");
+  }
+}
+
+/**
+ * Read one file of a stage attempt's artifacts directory, or undefined when there is none. Refuses a directory or
+ * file reached through a link, and hard-linked files: the path must be exactly where it says it is in the run folder.
+ */
+export async function readContainedArtifact(
+  runWorkspaceDir: string,
+  artifactsDirectory: string,
+  absolutePath: string,
+): Promise<Buffer | undefined> {
+  const escapes = () => new Error("path escapes the stage artifacts directory");
+  const segments = [
+    ...path.relative(runWorkspaceDir, artifactsDirectory).split(path.sep),
+    ...path.relative(artifactsDirectory, absolutePath).split(path.sep),
+  ];
+  try {
+    let current = await realpath(runWorkspaceDir);
+    for (const [index, segment] of segments.entries()) {
+      if (segment === "..") throw escapes();
+      current = path.join(current, segment);
+      const st = await lstat(current);
+      if (st.isSymbolicLink()) throw escapes();
+      if (index < segments.length - 1) continue;
+      if (!st.isFile()) throw new Error("path is not a regular file");
+      if (st.nlink > 1) throw new Error("refusing to edit a hard-linked file");
+    }
+    const handle = await open(current, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      return await handle.readFile();
+    } finally {
+      await handle.close();
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw err;
   }
 }

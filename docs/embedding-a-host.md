@@ -47,6 +47,7 @@ await host.close();
 | `blobs` | `BlobStore` that holds artifact content (namespace `artifacts`) and A2A artifact content (namespace `a2a-artifacts`). It must accept both namespaces (since 0.73.40) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
 | `secrets` | `SecretSource`: every secret the Host is given, for every owner. See [Secrets](#secrets) (since 0.73.70) | Files under `$STAGEFLOW_CREDENTIAL_HOME` and `$STAGEFLOW_HOME/secrets` |
 | `modelAccess` | `ModelAccess`, how the Host and its stages open model runtimes. See [Model access](#model-access) | The local implementation, with credentials under `$STAGEFLOW_CREDENTIAL_HOME` |
+| `builtinTools` | The built-in file and shell tools stages get. See [Built-in tools](#built-in-tools) | All of `read`, `bash`, `write`, `edit`, `grep`, `find`, `ls` |
 | `agent` | `StagePort` that runs the stage attempts whose loop runs in the Host | The Pi stage port, on `modelAccess`. Claude stages and `cursor/...` models never use it: they run in the stage worker |
 | `listen` | `{ host, port }` | `127.0.0.1` and port 3847. Port `0` picks a free port |
 | `rootDir` | Project root that runs default to | The project that contains `cwd` |
@@ -81,6 +82,16 @@ import { createHost, createPiStagePort } from "stageflow/host";
 
 const host = await createHost({ modelAccess, agent: createPiStagePort({ modelAccess }) });
 ```
+
+## Built-in tools
+
+Every stage gets `read`, `bash`, `write`, `edit`, `grep`, `find` and `ls` unless the Host names a shorter list (since 0.73.77):
+
+```ts
+const host = await createHost({ builtinTools: ["read", "grep", "find", "ls"] });
+```
+
+A tool left out is not registered for the session and not named in the stage prompt, on the Pi and Claude backends, in the Host and in the stage worker. An `agent` you pass receives the list as `StageRunInput.builtinTools`; the Pi and Claude ports honor it, and a port of your own has to. Stage tools (`emit_stage_envelope`, `write_stage_artifact`, `edit_stage_artifact` and the rest), MCP tools, functions and agent sessions are not affected. A stage with a `browser:` fails when `bash` is left out, and a stage skill or system prompt that asks for a tool you removed has to be changed by its author. An unknown name makes `createHost` throw `CreateHostError`.
 
 ## Secrets
 

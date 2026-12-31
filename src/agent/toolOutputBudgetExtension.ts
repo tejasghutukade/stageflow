@@ -41,6 +41,8 @@ export type ToolOutputBudgetOptions = {
   /** Exempt tools that keep output inline but share the per-turn token cap (read, bash). */
   turnCapped?: ReadonlySet<string>;
   onSpill?: (event: ToolOutputSpillEvent) => void;
+  /** The built-in tools the session has, so the notice names only those. Left out means all. */
+  builtinTools?: readonly string[];
 };
 
 type ContentBlock = TextContent | ImageContent;
@@ -49,7 +51,14 @@ export function formatSpillNotice(
   spilled: SpilledToolOutput,
   estTokens: number,
   lostReason?: string,
+  builtinTools?: readonly string[],
 ): string {
+  const has = (name: string) => builtinTools === undefined || builtinTools.includes(name);
+  const readers = [
+    ...(has("read") ? ["read it with `read` (offset/limit)"] : []),
+    ...(has("grep") ? [has("read") ? "grep it" : "grep that file"] : []),
+  ];
+  const howToRead = readers.length > 0 ? `${readers.join(" or ")}, and ` : "";
   return [
     `[Tool output saved as stage artifact: ${spilled.runRelativePath}`,
     ` Read path: ${spilled.absolutePath}`,
@@ -61,9 +70,9 @@ export function formatSpillNotice(
       ? ` Long lines were wrapped at 4 KiB so the file can be paged; the breaks are not part of the data.`
       : undefined,
     spilled.hasLongLines
-      ? ` Some JSON lines are long string values; page them with bash (jq, cut -c) rather than read.`
+      ? ` Some JSON lines are long string values${has("bash") ? "; page them with bash (jq, cut -c)" : ""}.`
       : undefined,
-    ` It is already a stage artifact: read it with \`read\` (offset/limit) or grep it, and list`,
+    ` It is already a stage artifact: ${howToRead}list`,
     ` this path in the envelope artifacts if the stage output depends on it. Do not copy it.]`,
   ]
     .filter((line): line is string => line !== undefined)
@@ -189,6 +198,7 @@ export function createToolOutputBudgetExtension(
           spilled,
           decision.estTokens,
           adapterSpill.kind === "lost" ? adapterSpill.reason : undefined,
+          options.builtinTools,
         );
         replacement = `${notice}\n\n${buildPreview(spilled.body, spilled.json !== undefined ? { json: spilled.json } : {})}`;
         spillDetails = {
