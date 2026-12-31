@@ -51,6 +51,7 @@ import {
   capabilityUnavailableMessage,
   isCapabilityEnabled,
   isLocalToolServerEntry,
+  localToolServerUse,
   unavailableStageCapability,
   isCapabilityDisabledByHost,
 } from "../server/hostCapabilities.js";
@@ -841,12 +842,17 @@ async function findingsForStageMcpCatalog(
   if (!isCapabilityEnabled("local_tool_servers")) {
     for (const stage of loaded.stages) {
       const local = (stage.mcp ?? []).filter((name) => isLocalToolServerEntry(catalog.servers[name]));
-      if (local.length === 0) continue;
+      const uses = (stage.mcp ?? []).flatMap((name) => {
+        const use = local.includes(name) ? undefined : localToolServerUse(catalog.servers[name]);
+        return use === undefined ? [] : [`MCP server "${name}" ${use}`];
+      });
+      if (local.length > 0) uses.unshift(`stdio MCP server ${local.map((n) => `"${n}"`).join(", ")}`);
+      if (uses.length === 0) continue;
       findings.push(
         findingStageError(
           cwd,
           loaded.pipelinePath,
-          `${capabilityUnavailableMessage("local_tool_servers", stage.id)} (stdio MCP server ${local.map((n) => `"${n}"`).join(", ")})`,
+          `${capabilityUnavailableMessage("local_tool_servers", stage.id)} (${uses.join("; ")})`,
           CAPABILITY_UNAVAILABLE_FINDING,
           stage.id,
         ),

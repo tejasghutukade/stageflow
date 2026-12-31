@@ -27,7 +27,7 @@ import type { DerivedBindingKind } from "./repositoryMaterialize.js";
 import {
   CAPABILITY_UNAVAILABLE_FINDING,
   capabilityUnavailableMessage,
-  localToolServerRefused,
+  refusedLocalToolUse,
   unavailableStageCapability,
 } from "../server/hostCapabilities.js";
 
@@ -66,8 +66,9 @@ export async function stageCapabilityFailure(input: {
   projectRoot: string;
 }): Promise<string | undefined> {
   for (const name of input.stage.mcp ?? []) {
-    if (await localToolServerRefused(input.projectRoot, name)) {
-      return `${CAPABILITY_UNAVAILABLE_FINDING}: Stage "${input.stageId}" uses MCP server "${name}", which starts a local command, and this Host does not offer local_tool_servers`;
+    const use = await refusedLocalToolUse(input.projectRoot, name);
+    if (use !== undefined) {
+      return `${CAPABILITY_UNAVAILABLE_FINDING}: Stage "${input.stageId}" uses MCP server "${name}", which ${use}, and this Host does not offer local_tool_servers`;
     }
   }
   const manifest = await loadStageflowManifestOutcome(input.projectRoot).catch(() => undefined);

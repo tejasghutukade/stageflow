@@ -38,6 +38,8 @@ Paste JSON accepts a full `.mcp.json` (`{ "mcpServers": { … } }`), a bare map 
 
 **Names:** 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit. `stageflow` is reserved. A console server with the same name as a project `.mcp.json` server **wins**.
 
+With the Host capability `local_tool_servers` switched off, `command` servers are refused, and so are URL servers that run a command or read the Host's environment, for every owner: see [MCP entries with `local_tool_servers` off](host-capabilities.md#mcp-entries-with-local_tool_servers-off).
+
 **Never allowed:**
 
 - A `url` pointing at a link-local or cloud-metadata address (for example `169.254.169.254`).

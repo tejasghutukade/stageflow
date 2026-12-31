@@ -251,6 +251,10 @@ export function buildStageEnvironment(
     env.HOME = input.attemptHome;
   }
 
+  // After grants: a stage cannot switch a capability back on in its worker.
+  if (hostEnv.STAGEFLOW_DISABLED_CAPABILITIES !== undefined) {
+    env.STAGEFLOW_DISABLED_CAPABILITIES = hostEnv.STAGEFLOW_DISABLED_CAPABILITIES;
+  }
   env[SF_STAGE_WORKER] = "1";
 
   return {

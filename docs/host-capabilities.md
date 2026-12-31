@@ -11,7 +11,7 @@ A Host reports which features it offers as a list of capabilities. A Host operat
 | `model_provider:cursor` | Stages whose model is `cursor/...` | yes |
 | `browser_sessions` | Stage `browser:` and saved logins (`/api/browser/profiles`) | yes; otherwise available when the Host has a browser host wired, else `not_configured` |
 | `inbound_email` | Email accounts and email triggers (`/api/email/*`) | yes |
-| `local_tool_servers` | MCP servers that start a local command (`stdio` transport) | yes |
+| `local_tool_servers` | MCP servers that start a local command (`stdio` transport), and URL entries that run a command or read the Host's environment | yes |
 | `stage_sandbox` | The per-attempt stage container sandbox | no; available when `STAGEFLOW_STAGE_CONTAINER_IMAGE` is set, otherwise `not_configured` |
 
 Each entry is `{ id, available, reason? }`. `reason` is `disabled_by_host` when the operator switched the capability off and `not_configured` when the Host is not set up for it.
@@ -37,13 +37,27 @@ The list and its errors carry ids and codes only, never secrets.
 |-------|-----------|
 | HTTP routes | `403 { "code": "capability_disabled", "capability": "<id>" }`. With `provider_setup` off, `GET /api/providers` and `GET /api/models` still list what the Host offers, read-only. |
 | CLI | `sf providers login`, `logout`, `source` and `detect` exit 1 and print `capability_disabled` when `provider_setup` is off. |
-| MCP | `probe_project_mcp` returns `capability_disabled` (an error result) for a `stdio` server when `local_tool_servers` is off. |
-| Validation | A pipeline with a stage that needs a switched-off model family (`agent_backend:claude`, `model_provider:cursor`), sets `browser:` while `browser_sessions` is off, or lists a `stdio` MCP server while `local_tool_servers` is off fails with `stage.capability_unavailable`. `sf validate`, the console editor and run start all report it. |
+| MCP | `probe_project_mcp` returns `capability_disabled` (an error result) when `local_tool_servers` is off and the server needs it ([MCP entry rules](#mcp-entries-with-local_tool_servers-off)). |
+| Validation | A pipeline with a stage that needs a switched-off model family (`agent_backend:claude`, `model_provider:cursor`), sets `browser:` while `browser_sessions` is off, or lists an MCP server that needs `local_tool_servers` while it is off fails with `stage.capability_unavailable`. `sf validate`, the console editor and run start all report it. |
 | Browser | With `browser_sessions` off the Host wires no saved-login catalog: `/api/browser/profiles` answers `403 capability_disabled`, and a stage with `browser:` fails with `stage.capability_unavailable`. |
 | Email | With `inbound_email` off the Host watches no mailbox and fires no email trigger. |
-| Stored runs | A run that started before the capability was switched off fails its next stage attempt with `stage.capability_unavailable` instead of starting the stage. This covers new attempts, resuming a timed-out or interrupted stage, and answering a stage that waits for input. It also covers a stage that lists a `stdio` MCP server while `local_tool_servers` is off. |
-| Agents | With `local_tool_servers` off, an Agent turn that lists a `stdio` MCP server fails instead of starting the server. |
+| Stored runs | A run that started before the capability was switched off fails its next stage attempt with `stage.capability_unavailable` instead of starting the stage. This covers new attempts, resuming a timed-out or interrupted stage, and answering a stage that waits for input. It also covers a stage that lists an MCP server that needs `local_tool_servers` while `local_tool_servers` is off. |
+| Skill listing | With `local_tool_servers` off, listing and resolving skills loads no Pi extension, from the agent dir, the project or a Pi package. Skills are still listed. |
+| Agents | With `local_tool_servers` off, an Agent turn that lists an MCP server that needs it fails instead of starting or calling the server. |
 | Console | The console reads the list once at load and calls no provider-setup route (`/api/providers/<id>/auth`, `/api/providers/detect`) before it has it. With `provider_setup` off, the provider pages and connect screen show "Model providers are set up by the Host." The model picker leaves out switched-off families. The rail and Overview show the providers as "Set up by the Host" instead of checking each one's sign-in, and the Start a run dialog counts the provider check as met ("Provider: set up by the Host") without calling the provider routes. Turn `provider_setup` off on a Host whose model access is injected: its models come from the embedder, not from providers connected in the console. |
+
+## MCP entries with `local_tool_servers` off
+
+The rules below apply to every owner, the Host owner included, and to every MCP entry: saved from the console or read from a project `.mcp.json`.
+
+- An entry with `command` is refused.
+- A URL entry is refused when it runs a command: a `requestHeadersCommand`, `headersHelper` or `socket` field, or a value starting with a single `!` in `url`, `headers`, `http_headers`, `bearerToken`, `oauth` or `caFile`.
+- A URL entry is refused when one of those values reads the environment with `$env:NAME` or `{env:NAME}`, or when one of them, once filled, still asks for a command or a variable.
+- `env`, `bearerTokenEnv`, `bearer_token_env_var` and `env_http_headers` are refused on save and import, and dropped at run time.
+- At run time, fields that are not connection, sign-in or tool-selection settings are not passed on.
+- `${NAME}` placeholders work. In `bearerToken`, `oauth` and `caFile` too, Stageflow fills them by the [same rules as `headers`](mcp-servers.md#who-fills-name), so none is left for the MCP adapter to read from the Host's environment. A name those rules do not provide fails with `unresolved_var`.
+
+A refused save or import answers `403 capability_disabled`. Probe (Check), agents and stages fail with `capability_disabled`; `sf validate` and run start report `stage.capability_unavailable`.
 
 ## See also
 

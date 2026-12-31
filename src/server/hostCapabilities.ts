@@ -1,5 +1,6 @@
 import { isCursorModelRef } from "../agent/cursorProvider.js";
 import { HostConfigError } from "../config/hostConfig.js";
+import { noLocalToolsReason } from "../config/mcpRemoteOnly.js";
 import { loadMcpCatalog } from "../config/resolveStageMcpServers.js";
 import { SANDBOX_CONTAINER_IMAGE_ENV } from "../runtime/sandboxContainer.js";
 
@@ -171,9 +172,20 @@ export function isLocalToolServerEntry(entry: unknown): boolean {
   return entry !== null && typeof entry === "object" && !Array.isArray(entry) && Object.hasOwn(entry, "command");
 }
 
-/** True when `local_tool_servers` is off and the named catalog server is a local command. */
-export async function localToolServerRefused(projectRoot: string, name: string): Promise<boolean> {
-  if (isCapabilityEnabled("local_tool_servers")) return false;
+/** What a catalog entry does that needs `local_tool_servers`, or undefined. */
+export function localToolServerUse(entry: unknown): string | undefined {
+  if (isLocalToolServerEntry(entry)) return "starts a local command";
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return undefined;
+  return noLocalToolsReason(entry as Record<string, unknown>);
+}
+
+/** When `local_tool_servers` is off, what the named catalog server does that needs it. */
+export async function refusedLocalToolUse(projectRoot: string, name: string): Promise<string | undefined> {
+  if (isCapabilityEnabled("local_tool_servers")) return undefined;
   const catalog = await loadMcpCatalog(projectRoot, { scope: { kind: "validate" } }).catch(() => undefined);
-  return isLocalToolServerEntry(catalog?.servers[name]);
+  return localToolServerUse(catalog?.servers[name]);
+}
+
+export async function localToolServerRefused(projectRoot: string, name: string): Promise<boolean> {
+  return (await refusedLocalToolUse(projectRoot, name)) !== undefined;
 }

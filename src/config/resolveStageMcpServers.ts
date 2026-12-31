@@ -3,7 +3,13 @@ import path from "node:path";
 import { STAGEFLOW_MCP_SERVER_NAME } from "../agent/claudeTools.js";
 import { getRequestOwner, isConfinedOwner } from "../owner/context.js";
 import { requestOwnerOrLocal } from "./fileHostConfigStore.js";
-import { hostOwnerOnlyMessage, hostOwnerOnlyReason, remoteOnlyFields } from "./mcpRemoteOnly.js";
+import {
+  hostOwnerOnlyMessage,
+  hostOwnerOnlyReason,
+  noLocalToolsReason,
+  remoteOnlyFields,
+  withoutCommandAndEnvFields,
+} from "./mcpRemoteOnly.js";
 import {
   isMcpHostFailure,
   mcpEnvAllowNames,
@@ -388,6 +394,16 @@ function interpolateField(
   return value;
 }
 
+/** Settings the adapter would otherwise fill itself, from the whole Host environment. */
+const ADAPTER_FILLED_FIELDS = ["bearerToken", "oauth", "caFile"] as const;
+
+function interpolateDeep(value: unknown, env: NodeJS.ProcessEnv, serverName: string, stageId?: string): unknown {
+  if (typeof value === "string") return interpolateString(value, env, serverName, stageId);
+  if (Array.isArray(value)) return value.map((item) => interpolateDeep(item, env, serverName, stageId));
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, interpolateDeep(v, env, serverName, stageId)]));
+}
+
 function hasPathSeparator(value: string): boolean {
   return value.includes("/") || value.includes("\\");
 }
@@ -649,6 +665,13 @@ function assertRemoteOnly(name: string, entry: Record<string, unknown>, filled: 
   if (reason !== undefined) throw new StageMcpError(hostOwnerOnlyMessage(name, reason), "capability_disabled");
 }
 
+function assertNoLocalTools(name: string, entry: Record<string, unknown>, filled: boolean): void {
+  const reason = noLocalToolsReason(entry, filled);
+  if (reason !== undefined) {
+    throw new StageMcpError(`MCP server "${name}" ${reason}, and this Host does not offer local_tool_servers`, "capability_disabled");
+  }
+}
+
 export async function resolveStageMcpServersDetailed(
   options: ResolveStageMcpOptions,
 ): Promise<StageMcpResolution> {
@@ -682,6 +705,7 @@ export async function resolveStageMcpServersDetailed(
   const setups: Record<string, McpSetup> = {};
   // An owner other than the Host's owner reaches URL servers only, whoever saved the entry.
   const remoteOnly = scope?.kind !== "validate" && isConfinedOwner();
+  const localToolsOff = scope?.kind !== "validate" && !isCapabilityEnabled("local_tool_servers");
   for (const name of allowlist) {
     const current = catalog.servers[name]!;
     origins[name] = catalog.origins[name] ?? "project";
@@ -690,22 +714,30 @@ export async function resolveStageMcpServersDetailed(
     const pinned = options.pinnedSetups?.[name];
     const entry = pinned !== undefined ? applyPinnedSetup(name, current, pinned) : current;
     setups[name] = mcpSetupOf(entry);
-    if (scope?.kind !== "validate" && localToolServersOff(entry)) {
-      throw new StageMcpError(
-        `MCP server "${name}" starts a local command, and this Host does not offer local_tool_servers`,
-        "capability_disabled",
-      );
+    if (localToolsOff) {
+      if (isLocalToolServerEntry(entry)) {
+        throw new StageMcpError(
+          `MCP server "${name}" starts a local command, and this Host does not offer local_tool_servers`,
+          "capability_disabled",
+        );
+      }
+      assertNoLocalTools(name, entry, false);
     }
-    servers[name] = interpolateServer(remoteOnly ? remoteOnlyFields(entry) : entry, env, name, options.projectRoot, options.stageId);
+    const passed = remoteOnly ? remoteOnlyFields(entry) : localToolsOff ? withoutCommandAndEnvFields(entry) : entry;
+    servers[name] = interpolateServer(passed, env, name, options.projectRoot, options.stageId);
+    if (localToolsOff && !remoteOnly) {
+      // With local tools off the adapter gets no `${NAME}` to fill, so the scope's rules hold for these too.
+      for (const field of ADAPTER_FILLED_FIELDS) {
+        const value = servers[name]![field];
+        if (value !== undefined) servers[name]![field] = interpolateDeep(value, env, name, options.stageId);
+      }
+    }
     // Again on the filled values: a secret may hold what the entry did not.
     if (remoteOnly) assertRemoteOnly(name, servers[name]!, true);
+    if (localToolsOff) assertNoLocalTools(name, servers[name]!, true);
     if (scope?.kind !== "validate") assertResolvedUrlSafe(name, servers[name]!);
   }
   return { servers, origins, setups };
-}
-
-function localToolServersOff(entry: unknown): boolean {
-  return isLocalToolServerEntry(entry) && !isCapabilityEnabled("local_tool_servers");
 }
 
 function hasResolvedAuthorization(entry: ResolvedMcpServerConfig): boolean {
