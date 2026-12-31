@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readSecretFromEnvOrFile } from "../config/secretFromEnvOrFile.js";
-import { getRequestOwner } from "../owner/context.js";
+import { getRequestOwner, isConfinedOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import {
   globalStageflowHome,
@@ -204,6 +204,15 @@ export async function readCursorApiKey(
   }
 }
 
+/**
+ * The environment the Host process reads a Cursor key from for `owner`. `CURSOR_API_KEY` and its file are the Host
+ * owner's, so another owner has only what the secret source holds. Not for the stage worker, whose launcher already
+ * put the owner's key in the worker's environment.
+ */
+export function cursorKeyEnv(owner: OwnerScope, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return isConfinedOwner(owner) ? {} : env;
+}
+
 export async function getCursorHostStatus(
   env: NodeJS.ProcessEnv = process.env,
   owner?: OwnerScope,
@@ -211,7 +220,8 @@ export async function getCursorHostStatus(
   cursorSdkReady: boolean;
   cursorApiKeyConfigured: boolean;
 }> {
-  const key = await readCursorApiKey(env, undefined, owner ?? getRequestOwner());
+  const of = owner ?? getRequestOwner();
+  const key = await readCursorApiKey(cursorKeyEnv(of, env), undefined, of);
   return {
     cursorSdkReady: resolveCursorExtensionPath() !== undefined,
     cursorApiKeyConfigured: key !== undefined,

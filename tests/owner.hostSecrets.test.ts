@@ -23,6 +23,7 @@ import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { buildStageEnvironment } from "../src/runtime/stageEnvironment.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { loadSecretRegistry, resolveStageSecrets } from "../src/runtime/stageSecrets.js";
+import { createVerifiedStageExecution } from "../src/runtime/verifiedStageExecution.js";
 import { claimSecretSource } from "../src/secrets/hostSecretSource.js";
 import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
@@ -368,5 +369,44 @@ describe("a run on a Host serving several owners", () => {
     expect(retried.ok, JSON.stringify(retried)).toBe(true);
     await poll(async () => seen.has(ALICE.id), "retried stage of alice");
     expect(seen.get(ALICE.id)?.ALLOWED_NAME).toBeUndefined();
+  });
+});
+
+describe("checkout verify checks", () => {
+  it("runs git for another owner without the Host's environment", async () => {
+    const root = await realpath(await scratch("sf-hostsec-checkout-"));
+    const checkout = path.join(root, "checkout");
+    const seen = path.join(root, "seen");
+    const monitor = path.join(root, "monitor.sh");
+    await mkdir(checkout);
+    execFileSync("git", ["init", "-q"], { cwd: checkout });
+    await writeFile(monitor, `#!/bin/sh\nprintf '%s\\n' "\${HOST_ONLY:-unset}" >> '${seen}'\n`, { mode: 0o755 });
+    execFileSync("git", ["config", "core.fsmonitor", monitor], { cwd: checkout });
+    process.env.HOST_ONLY = "host-only-value";
+
+    const capture = async (owner: OwnerScope) => {
+      await rm(seen, { force: true });
+      const execution = createVerifiedStageExecution({
+        owner,
+        store: {} as never,
+        runId: `run-${owner.id}`,
+        stageId: "build",
+        attempt: 1,
+        stage: {} as never,
+        dag: {
+          nodes: [{ id: "build", completion: { checks: [{ id: "c", type: "checkout_changes" }] } }],
+        } as never,
+        roots: {
+          cwd: checkout,
+          checkoutRoot: checkout,
+          runWorkspaceDir: path.join(root, `run-${owner.id}`),
+        } as never,
+      });
+      await asWork(owner, () => execution.prepare());
+      return [...new Set((await readFile(seen, "utf8")).trim().split("\n"))];
+    };
+
+    expect(await capture(ALICE)).toEqual(["unset"]);
+    expect(await capture(HOST_OWNER)).toEqual(["host-only-value"]);
   });
 });

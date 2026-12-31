@@ -22,6 +22,7 @@ import {
   cursorBridgePrompt,
   cursorCredentialMissingReason,
   isCursorModelRef,
+  cursorKeyEnv,
   readCursorApiKey,
 } from "../agent/cursorProvider.js";
 import { findProviderSupport } from "../agent/providerSupport.js";
@@ -492,7 +493,7 @@ async function applyCursorRuntimeKey(
   owner: OwnerScope,
 ): Promise<void> {
   if (!isCursorModelRef(modelId)) return;
-  const key = await readCursorApiKey(process.env, undefined, owner);
+  const key = await readCursorApiKey(cursorKeyEnv(owner), undefined, owner);
   if (!key) throw new Error(cursorCredentialMissingReason());
   await runtime.setRuntimeApiKey("cursor", key);
 }
