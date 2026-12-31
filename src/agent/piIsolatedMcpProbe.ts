@@ -69,7 +69,7 @@ function catalogErrorResult(
   if (err.code === "missing_catalog") {
     return { name, status: "missing_catalog" };
   }
-  if (err.code === "secret_store_unavailable") {
+  if (err.code === "secret_store_unavailable" || err.code === "config_store_unavailable") {
     return { name, status: "connect_failed", error: err.message };
   }
   if (err.code === "host_state_corrupt") {

@@ -13,6 +13,7 @@ import { startUiServer } from "../src/server/http.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 
+import { runWithOwner } from "../src/owner/context.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -156,7 +157,7 @@ describe("MCP catalog inspect", () => {
   it("list_project_mcp returns names plus stdio/http only for a two-server catalog", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-mcp-list-proj-ok-"));
     await writeHostCatalog(root, twoServerCatalog);
-    const expected = await listProjectMcpCatalog(root);
+    const expected = await runWithOwner(LOCAL_OWNER, () => listProjectMcpCatalog(root));
     const { server, base } = await withInspectServer(root);
     try {
       const http = await jsonFetch(`${base}/api/project-mcp`);
@@ -218,7 +219,7 @@ describe("MCP catalog inspect", () => {
 
   it("list_project_mcp missing .mcp.json is helper missing_catalog with empty servers", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-mcp-list-proj-missing-"));
-    const expected = await listProjectMcpCatalog(root);
+    const expected = await runWithOwner(LOCAL_OWNER, () => listProjectMcpCatalog(root));
     const { server, base } = await withInspectServer(root);
     try {
       const mcp = await mcpCall(base, "list_catalog", { kind: "mcp_servers" });

@@ -41,7 +41,7 @@ import type { AnyChannelProvider } from "../channels/types.js";
 import { currentMemoryOwner, inspectMemory, memoryStoreOr } from "../memory/host.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { findingsForModelPlaceholders } from "./modelPlaceholder.js";
-import { getRequestOwner } from "../owner/context.js";
+import { getRequestOwner, runWithOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { asAgentBackendId } from "../agent/agentBackend.js";
 import { resolveStageBackend } from "../agent/resolveStagePort.js";
@@ -955,8 +955,10 @@ async function runPipelineValidation(
     findings.push(...findingsFromLoadIssues(cwd, pipelinePath, outcome.issues));
   }
 
-  findings.push(...(await findingsForStageMcpCatalog(cwd, outcome.value)));
-  findings.push(...(await findingsForHostCapabilities(cwd, pipelinePath, outcome.value, projectRoot)));
+  // MCP servers are listed per owner, so both reads answer for the owner being validated.
+  const asOwner = <T>(read: () => Promise<T>): Promise<T> => (options.owner ? runWithOwner(options.owner, read) : read());
+  findings.push(...(await asOwner(() => findingsForStageMcpCatalog(cwd, outcome.value))));
+  findings.push(...(await asOwner(() => findingsForHostCapabilities(cwd, pipelinePath, outcome.value, projectRoot))));
   findings.push(...(await findingsForStageSecrets(cwd, pipelinePath, outcome.value)));
   findings.push(
     ...(await findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders, options.owner)),

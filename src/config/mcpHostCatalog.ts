@@ -1,16 +1,10 @@
-import { randomBytes } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import { STAGEFLOW_MCP_SERVER_NAME } from "../agent/claudeTools.js";
+import { mcpCatalogFile } from "./fileHostConfigStore.js";
+import { hostConfigStore, hostConfigStoreInjected } from "./hostConfigSelection.js";
+import { isHostConfigConflict } from "./hostConfigStore.js";
 import { KeyedMutex } from "../effect/keyedMutex.js";
 import { runEffect } from "../effect/runEffect.js";
 import { getRequestOwner } from "../owner/context.js";
@@ -30,8 +24,9 @@ import {
 } from "./mcpRedaction.js";
 
 /**
- * Host-level MCP state kept under $STAGEFLOW_HOME so it survives image rebuilds:
- * - `mcp/.mcp.json` — servers added from the console, merged over the project `.mcp.json`
+ * Host-level MCP state:
+ * - console servers, one list per owner (the `mcp` key of the Host's configuration; by default the local owner's
+ *   `$STAGEFLOW_HOME/mcp/.mcp.json`), merged over the project `.mcp.json`
  * - the MCP secrets file under `secrets/` (via the secret source) — write-only values that fill `${VAR}` in those configs
  */
 
@@ -68,22 +63,37 @@ export class McpSecretStoreError extends Error {
   }
 }
 
-export type McpHostFailure = McpHostStateError | McpSecretStoreError;
+/** The console's server list could not be read or saved in the Host's config store. */
+export class McpConfigStoreError extends Error {
+  constructor(readonly code: "config_store_unavailable" | "config_conflict") {
+    super(
+      code === "config_conflict"
+        ? "The console MCP servers changed while saving. Nothing was changed; try again."
+        : "The Host's config store could not be reached. Nothing was changed; try again.",
+    );
+    this.name = "McpConfigStoreError";
+  }
+}
+
+export type McpHostFailure = McpHostStateError | McpSecretStoreError | McpConfigStoreError;
 
 /** Host MCP state could not be read, so it must not be taken for empty. */
 export function isMcpHostFailure(err: unknown): err is McpHostFailure {
-  return err instanceof McpHostStateError || err instanceof McpSecretStoreError;
+  return err instanceof McpHostStateError || err instanceof McpSecretStoreError || err instanceof McpConfigStoreError;
 }
 
 export const MCP_HOST_FAILURE_STATUS: Record<McpHostFailure["code"], number> = {
   host_state_corrupt: 409,
   secret_store_unavailable: 503,
+  config_store_unavailable: 503,
+  config_conflict: 409,
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The local owner's console servers file. Another owner's is under `owners/<digest>/`. */
 export function hostMcpCatalogPath(home: string = globalStageflowHome()): string {
   return path.join(home, "mcp", ".mcp.json");
 }
@@ -130,6 +140,10 @@ async function readableMcpSecrets<T>(
     return await read(mcpSecrets(home, source, owner));
   } catch (err) {
     if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") throw unreadableMcpSecrets(home);
+    // The secret files keep console secrets for the local owner only, so another owner has none.
+    if (err instanceof SecretSourceError && err.code === "SECRET_OWNER_UNSUPPORTED") {
+      throw hostError("invalid_secret", "This Host keeps no console secrets for your owner. Use a ${NAME} placeholder or a project .mcp.json.");
+    }
     throw err;
   }
 }
@@ -145,45 +159,26 @@ async function changeMcpSecrets<T>(
   return change(mcpSecrets(home, source, owner));
 }
 
-/** Write via a uniquely named tmp file created with the final mode, then rename into place. */
-function atomicWrite(file: string, body: string, mode: number): void {
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    writeFileSync(tmp, body, { mode, flag: "wx" });
-    renameSync(tmp, file);
-  } catch (err) {
-    try {
-      unlinkSync(tmp);
-    } catch {
-      /* tmp never created */
-    }
-    throw err;
-  }
-}
+type HostMcpCatalog = { text: string | undefined; servers: Record<string, Record<string, unknown>> };
 
-function readJsonState(file: string): unknown | undefined {
-  if (!existsSync(file)) return undefined;
-  let raw: string;
+const configOf = (home: string) => hostConfigStore({ cwd: home, home });
+
+async function readCatalog(home: string, owner: OwnerScope): Promise<HostMcpCatalog> {
+  const file = hostConfigStoreInjected() ? "mcp" : mcpCatalogFile(home, owner);
+  let text: string | undefined;
   try {
-    raw = readFileSync(file, "utf8");
+    text = await configOf(home).get(owner, "mcp");
   } catch (err) {
+    if (hostConfigStoreInjected()) throw new McpConfigStoreError("config_store_unavailable");
     throw new McpHostStateError(file, `could not be read (${(err as NodeJS.ErrnoException).code ?? "error"})`);
   }
+  if (text === undefined) return { text, servers: {} };
+  let parsed: unknown;
   try {
-    return JSON.parse(raw) as unknown;
+    parsed = JSON.parse(text) as unknown;
   } catch {
     throw new McpHostStateError(file, "is not valid JSON");
   }
-}
-
-/** Servers the console saved. Missing file = empty; a corrupt file throws McpHostStateError. */
-export function readHostMcpServers(
-  home: string = globalStageflowHome(),
-): Record<string, Record<string, unknown>> {
-  const file = hostMcpCatalogPath(home);
-  const parsed = readJsonState(file);
-  if (parsed === undefined) return {};
   if (!isPlainObject(parsed) || !isPlainObject(parsed.mcpServers)) {
     throw new McpHostStateError(file, "does not have an mcpServers object");
   }
@@ -195,18 +190,41 @@ export function readHostMcpServers(
     }
     out[name] = entry;
   }
-  return out;
+  return { text, servers: out };
 }
 
-function writeHostMcpServers(
-  servers: Record<string, Record<string, unknown>>,
+/** Servers the console saved for `owner` (default: the request's). None = empty; a corrupt list throws McpHostStateError. */
+export async function readHostMcpServers(
+  home: string = globalStageflowHome(),
+  owner: OwnerScope = getRequestOwner(),
+): Promise<Record<string, Record<string, unknown>>> {
+  return (await readCatalog(home, owner)).servers;
+}
+
+/**
+ * Reads the list, applies `change` and saves it over what was read. A list that changed in between is read again, so
+ * a save and a removal that cross do not undo each other. `change` returns false to leave the list alone.
+ */
+async function changeHostMcpServers(
   home: string,
-): void {
-  atomicWrite(
-    hostMcpCatalogPath(home),
-    `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`,
-    0o600,
-  );
+  owner: OwnerScope,
+  change: (servers: Record<string, Record<string, unknown>>) => boolean,
+): Promise<boolean> {
+  for (let attempt = 1; ; attempt += 1) {
+    const { text, servers } = await readCatalog(home, owner);
+    if (!change(servers)) return false;
+    try {
+      await configOf(home).put(owner, "mcp", `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`, { expected: text });
+      return true;
+    } catch (err) {
+      if (isHostConfigConflict(err)) {
+        if (attempt < 5) continue;
+        throw new McpConfigStoreError("config_conflict");
+      }
+      if (hostConfigStoreInjected()) throw new McpConfigStoreError("config_store_unavailable");
+      throw err;
+    }
+  }
 }
 
 /** Host env names an owner explicitly lets agents and probes use to fill `${NAME}`. */
@@ -447,7 +465,7 @@ async function saveServerLocked(
 ): Promise<SaveServerResult> {
   const secrets = await readMcpSecrets(home, source, owner);
   // Fails before anything is written when the catalog is corrupt.
-  readHostMcpServers(home);
+  await readCatalog(home, owner);
   const { entry: stored, secrets: pending } = extractSecrets(
     validated,
     (key, value, taken) => secretNameFor(key, name, value, taken),
@@ -455,10 +473,13 @@ async function saveServerLocked(
   );
   for (const secretName of Object.keys(pending)) assertUsableSecret(secretName, pending[secretName]!);
   // Read again right before writing: a server removed while the secrets were stored stays removed.
-  const writeServer = () => writeHostMcpServers({ ...readHostMcpServers(home), [name]: stored }, home);
+  const writeServer = () => changeHostMcpServers(home, owner, (servers) => {
+    servers[name] = stored;
+    return true;
+  });
   const names = Object.keys(pending);
   if (names.length === 0) {
-    writeServer();
+    await writeServer();
     return { name, secretsStored: [] };
   }
   const secretsFile = mcpSecretsFilePath(home);
@@ -471,7 +492,7 @@ async function saveServerLocked(
     owner,
   );
   try {
-    writeServer();
+    await writeServer();
   } catch (err) {
     try {
       // No file even now means the secrets went to an injected source, which is undone like a file that was there.
@@ -498,15 +519,15 @@ async function saveServerLocked(
   return { name, secretsStored: names };
 }
 
-export function removeHostMcpServer(
+export async function removeHostMcpServer(
   name: string,
   home: string = globalStageflowHome(),
-): boolean {
-  const servers = readHostMcpServers(home);
-  if (!Object.hasOwn(servers, name)) return false;
-  delete servers[name];
-  writeHostMcpServers(servers, home);
-  return true;
+): Promise<boolean> {
+  return changeHostMcpServers(home, getRequestOwner(), (servers) => {
+    if (!Object.hasOwn(servers, name)) return false;
+    delete servers[name];
+    return true;
+  });
 }
 
 /** Pull `{ name: entry }` out of pasted JSON: a full `.mcp.json`, a bare map, or `{ mcpServers }`. */
@@ -532,6 +553,7 @@ export async function readMcpSecrets(
   source?: SecretSource,
   owner?: OwnerScope,
 ): Promise<Record<string, string>> {
+  const none: Record<string, string> = {};
   return readableMcpSecrets(
     home,
     async (call) => {
@@ -545,7 +567,10 @@ export async function readMcpSecrets(
     },
     source,
     owner,
-  );
+  ).catch((err: unknown) => {
+    if ((err as Partial<HostMcpError>).code === "invalid_secret") return none;
+    throw err;
+  });
 }
 
 function assertUsableSecret(name: string, value: string): void {

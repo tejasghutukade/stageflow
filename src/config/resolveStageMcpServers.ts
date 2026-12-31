@@ -28,6 +28,8 @@ export type StageMcpErrorCode =
   | "connect_failed"
   | "host_state_corrupt"
   | "secret_store_unavailable"
+  | "config_store_unavailable"
+  | "config_conflict"
   | "capability_disabled"
   | "mcp_setup_changed";
 
@@ -150,9 +152,9 @@ export function parseMcpCatalog(
 }
 
 /** Console servers; a corrupt host file surfaces as a StageMcpError instead of reading as empty. */
-function hostServersOrThrow(): Record<string, Record<string, unknown>> {
+async function hostServersOrThrow(): Promise<Record<string, Record<string, unknown>>> {
   try {
-    return readHostMcpServers();
+    return await readHostMcpServers();
   } catch (err) {
     if (isMcpHostFailure(err)) throw new StageMcpError(err.message, err.code);
     throw err;
@@ -172,7 +174,7 @@ export async function mcpCatalogExists(
   projectRoot: string,
   options: McpCatalogLoadOptions = {},
 ): Promise<boolean> {
-  if (options.scope !== undefined && Object.keys(hostServersOrThrow()).length > 0) {
+  if (options.scope !== undefined && Object.keys(await hostServersOrThrow()).length > 0) {
     return true;
   }
   try {
@@ -190,7 +192,7 @@ export async function loadMcpCatalog(
   options: McpCatalogLoadOptions = {},
 ): Promise<InspectedMcpCatalog> {
   const catalogPath = mcpCatalogPath(projectRoot);
-  const hostServers = options.scope !== undefined ? hostServersOrThrow() : {};
+  const hostServers = options.scope !== undefined ? await hostServersOrThrow() : {};
   let raw: string | undefined;
   try {
     raw = await readFile(catalogPath, "utf8");

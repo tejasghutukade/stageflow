@@ -36,7 +36,6 @@ import {
 } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
 import { getRequestOwner } from "../owner/context.js";
-import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { hostSecretSource } from "../secrets/hostSecretSource.js";
@@ -48,8 +47,6 @@ export type ProjectMcpRoutesCtx = {
   projectRoot: string;
   readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   json: (res: ServerResponse, status: number, body: unknown) => void;
-  /** The only owner that may change the console's servers, which every owner shares. */
-  hostOwner: OwnerScope;
   secretSource?: import("../secrets/secretSource.js").SecretSource;
 };
 
@@ -122,18 +119,6 @@ async function handleRoutes(
   const { projectRoot, json, readJsonBody, secretSource } = ctx;
   const home = globalStageflowHome();
 
-  /**
-   * Every owner resolves the same console servers, each with its own secrets. One owner changing a server's address
-   * would be sent another owner's token.
-   */
-  const refusedToOtherOwner = (): boolean => {
-    if (sameOwner(getRequestOwner(), ctx.hostOwner)) return false;
-    json(res, 403, {
-      error: "Only the Host's owner can change console MCP servers. Add the server to your project's .mcp.json instead.",
-      code: "host_owner_only",
-    });
-    return true;
-  };
   const hostFailure = (err: unknown): boolean => {
     const code = (err as Partial<HostMcpError> | undefined)?.code;
     if (code === "invalid_server" || code === "invalid_secret" || code === "reserved_name") {
@@ -172,7 +157,6 @@ async function handleRoutes(
   }
 
   if (method === "POST" && pathname === "/api/project-mcp/import") {
-    if (refusedToOtherOwner()) return true;
     const body = await bodyObject();
     if (!body) return true;
     try {
@@ -306,13 +290,12 @@ async function handleRoutes(
   if (serverMatch && method === "GET") {
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
-    const config = readHostMcpServers()[name];
+    const config = (await readHostMcpServers())[name];
     if (config) json(res, 200, { name, origin: "console", config: maskEntry(config) });
     else json(res, 404, { error: "Only servers saved from the console can be read back", code: "not_found" });
     return true;
   }
   if (serverMatch && method === "PUT") {
-    if (refusedToOtherOwner()) return true;
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
     const body = await bodyObject();
@@ -329,12 +312,11 @@ async function handleRoutes(
     return true;
   }
   if (serverMatch && method === "DELETE") {
-    if (refusedToOtherOwner()) return true;
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
-    if (Object.hasOwn(readHostMcpServers(), name)) {
+    if (Object.hasOwn(await readHostMcpServers(), name)) {
       await revokeMcpOAuthGrant(name);
-      removeHostMcpServer(name);
+      await removeHostMcpServer(name);
       json(res, 200, { name });
       return true;
     }

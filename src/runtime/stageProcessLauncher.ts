@@ -1017,7 +1017,7 @@ export class StageProcessLauncher {
             this.mcpCalls.set(child, calls);
           }
           calls.set(requestId, controller);
-          void (async () => {
+          void runWithOwner(input.owner, async () => {
             let result: object;
             try {
               const frozen = await frozenPromise;
@@ -1047,7 +1047,7 @@ export class StageProcessLauncher {
                 : { ok: false, code: "connect_failed", message: "connect_failed" };
             }
             if (child.connected && !settled) child.send({ type: "mcp.response", requestId, result });
-          })().finally(() => {
+          }).finally(() => {
             this.mcpCalls.get(child)?.delete(requestId);
           });
           return;

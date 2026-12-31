@@ -139,8 +139,8 @@ describe("host MCP catalog", () => {
 
   it("removes servers and lists secret names only", async () => {
     await saveHostMcpServer("a", { command: "x" }, home);
-    expect(removeHostMcpServer("a", home)).toBe(true);
-    expect(removeHostMcpServer("a", home)).toBe(false);
+    expect(await removeHostMcpServer("a", home)).toBe(true);
+    expect(await removeHostMcpServer("a", home)).toBe(false);
     await setMcpSecret("B", "v", home);
     await setMcpSecret("A", "v", home);
     expect(await listMcpSecretNames(home)).toEqual(["A", "B"]);

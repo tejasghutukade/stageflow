@@ -850,7 +850,6 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
           await runsGetCall(() =>
             handleProjectMcpRoutes(req, res, {
               projectRoot: rootDir,
-              hostOwner: deps.hostOwner,
               readJsonBody,
               json,
               ...(deps.secretSource ? { secretSource: deps.secretSource } : {}),

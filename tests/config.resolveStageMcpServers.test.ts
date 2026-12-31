@@ -1,3 +1,5 @@
+import { runWithOwner } from "../src/owner/context.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it } from "vitest";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -391,7 +393,7 @@ describe("listProjectMcpCatalog", () => {
         headers: { Authorization: `Bearer ${secret}` },
       },
     });
-    const listed = await listProjectMcpCatalog(root);
+    const listed = await runWithOwner(LOCAL_OWNER, () => listProjectMcpCatalog(root));
     expect(listed).toEqual({
       status: "ok",
       servers: [
@@ -417,7 +419,7 @@ describe("listProjectMcpCatalog", () => {
 
   it("returns an empty list for empty mcpServers", async () => {
     const root = await writeCatalog({});
-    await expect(listProjectMcpCatalog(root)).resolves.toEqual({
+    await expect(runWithOwner(LOCAL_OWNER, () => listProjectMcpCatalog(root))).resolves.toEqual({
       status: "ok",
       servers: [],
     });
@@ -432,7 +434,7 @@ describe("listProjectMcpCatalog", () => {
           url: "https://secret-host.example/${API_BASE}/mcp",
         },
       });
-      const listed = await listProjectMcpCatalog(root);
+      const listed = await runWithOwner(LOCAL_OWNER, () => listProjectMcpCatalog(root));
       expect(listed).toEqual({
         status: "ok",
         servers: [{
@@ -456,7 +458,7 @@ describe("listProjectMcpCatalog", () => {
 
   it("returns missing_catalog when the file is absent", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-mcp-list-missing-"));
-    await expect(listProjectMcpCatalog(root)).resolves.toEqual({
+    await expect(runWithOwner(LOCAL_OWNER, () => listProjectMcpCatalog(root))).resolves.toEqual({
       status: "missing_catalog",
       servers: [],
     });
@@ -477,7 +479,7 @@ describe("listProjectMcpCatalog", () => {
   ])("returns invalid_config for $name", async ({ file }) => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-mcp-list-bad-"));
     await writeFile(path.join(root, ".mcp.json"), file);
-    await expect(listProjectMcpCatalog(root)).resolves.toEqual({
+    await expect(runWithOwner(LOCAL_OWNER, () => listProjectMcpCatalog(root))).resolves.toEqual({
       status: "invalid_config",
       servers: [],
     });
