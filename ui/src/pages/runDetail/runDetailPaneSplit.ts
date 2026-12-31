@@ -65,6 +65,12 @@ export function useRunDetailWorkSplit(paneRef: RefObject<HTMLDivElement | null>)
     [paneHeight, paneRef],
   );
 
+  /** Full height for now; the height the person chose stays stored. */
+  const expandWork = useCallback(() => {
+    const height = paneRef.current?.getBoundingClientRect().height;
+    if (height) setWorkHeight(clampWorkHeight(height, height));
+  }, [paneRef]);
+
   const splitMax = Math.max(0, paneHeight - UPPER_MIN_H);
   const splitMin = paneHeight < 340 ? splitMax : WORK_MIN_H;
 
@@ -75,6 +81,7 @@ export function useRunDetailWorkSplit(paneRef: RefObject<HTMLDivElement | null>)
     setSplitDragging,
     splitGestureRef,
     applyWorkHeight,
+    expandWork,
     splitMin,
     splitMax,
   };

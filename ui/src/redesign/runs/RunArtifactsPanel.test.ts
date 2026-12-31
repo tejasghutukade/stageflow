@@ -17,41 +17,46 @@ describe("resolveArtifactsPanelSelection", () => {
   it("selects an on-disk claim by exact run-relative path", () => {
     expect(resolveArtifactsPanelSelection(disk, disk[0])).toEqual({
       selected: disk[0],
-      missingClaim: null,
+      unlisted: null,
     });
   });
 
   it("selects via basename fallback when forms diverge", () => {
     expect(resolveArtifactsPanelSelection(disk, "report.md")).toEqual({
       selected: disk[0],
-      missingClaim: null,
+      unlisted: null,
     });
+  });
+
+  it("does not open another stage's file of the same name for a stages/ path", () => {
+    const other = "stages/draft/attempts/1/artifacts/report.md";
+    expect(resolveArtifactsPanelSelection(disk, other)).toEqual({ selected: other, unlisted: other });
   });
 
   it("does not coerce a missing initialPath to paths[0]", () => {
     expect(
       resolveArtifactsPanelSelection(disk, "stages/review/attempts/1/artifacts/ghost.md"),
     ).toEqual({
-      selected: null,
-      missingClaim: "stages/review/attempts/1/artifacts/ghost.md",
+      selected: "stages/review/attempts/1/artifacts/ghost.md",
+      unlisted: "stages/review/attempts/1/artifacts/ghost.md",
     });
   });
 
   it("defaults to paths[0] only when no initialPath is provided", () => {
     expect(resolveArtifactsPanelSelection(disk, null)).toEqual({
       selected: disk[0],
-      missingClaim: null,
+      unlisted: null,
     });
     expect(resolveArtifactsPanelSelection(disk, undefined)).toEqual({
       selected: disk[0],
-      missingClaim: null,
+      unlisted: null,
     });
   });
 
   it("keeps a still-valid current selection when initialPath is absent", () => {
     expect(resolveArtifactsPanelSelection(disk, null, disk[1])).toEqual({
       selected: disk[1],
-      missingClaim: null,
+      unlisted: null,
     });
   });
 });
@@ -75,7 +80,7 @@ describe("RunArtifactsPanel missing claim UI", () => {
     return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   }
 
-  it("shows a missing empty state instead of opening another file", () => {
+  it("opens an unlisted path as given instead of another file", () => {
     const html = renderToStaticMarkup(
       createElement(RunArtifactsPanel, {
         runId: "run-1",
@@ -85,7 +90,7 @@ describe("RunArtifactsPanel missing claim UI", () => {
       }),
     );
     const out = text(html);
-    expect(out).toContain("ghost.md is not on disk");
+    expect(out).toContain("ghost.md");
     expect(out).toContain("report.md");
     expect(out).toContain("notes.json");
   });
@@ -105,7 +110,7 @@ describe("RunArtifactsPanel missing claim UI", () => {
     expect(html).toContain('href="#/artifacts/stage:p:s/report"');
   });
 
-  it("shows missing when the stage has no disk artifacts at all", () => {
+  it("opens a given path when the stage lists no artifacts at all", () => {
     const emptyStage = { ...stage, artifacts: [] };
     const html = renderToStaticMarkup(
       createElement(RunArtifactsPanel, {
@@ -115,7 +120,8 @@ describe("RunArtifactsPanel missing claim UI", () => {
         initialPath: "ghost.md",
       }),
     );
-    expect(text(html)).toContain("ghost.md is not on disk");
+    expect(text(html)).toContain("ghost.md");
+    expect(text(html)).not.toContain("No artifacts for");
   });
 
   it("names the run's project in the published artifact link unless it is the workspace", () => {

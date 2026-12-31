@@ -226,7 +226,7 @@ describe("stage selection", () => {
     ]);
     const workspace = resolveRunWorkspace(artifactView, run, selection());
     expect(workspace.kind).toBe("artifact");
-    expect(workspace.selectedStageId).toBeNull();
+    expect(workspace.selectedStageId).toBe("design");
     expect(workspace.selectedPath).toBe("plan.md");
   });
 

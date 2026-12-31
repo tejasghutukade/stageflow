@@ -62,25 +62,30 @@ function useArtifactSizes(runId: string, paths: string[]): Record<string, number
 }
 
 /**
- * Pick the selected disk path for the Artifacts panel.
- * When `initialPath` is set but absent from disk, return selected=null (never coerce to paths[0]).
+ * Pick the selected path for the Artifacts panel. A given path the stage does not
+ * list is returned as `unlisted` and opened as given: only the Host knows whether
+ * it can serve it.
  */
 export function resolveArtifactsPanelSelection(
   diskPaths: readonly string[],
   initialPath?: string | null,
   currentSelected?: string | null,
-): { selected: string | null; missingClaim: string | null } {
+): { selected: string | null; unlisted: string | null } {
   if (initialPath != null && initialPath !== "") {
-    const resolved = resolveDiskArtifactPath(initialPath, diskPaths);
-    if (resolved) {
-      return { selected: resolved, missingClaim: null };
-    }
-    return { selected: null, missingClaim: initialPath };
+    // A `stages/…` path names one file, so another stage's file of the same name is not it.
+    const resolved = diskPaths.includes(initialPath)
+      ? initialPath
+      : initialPath.startsWith("stages/")
+        ? null
+        : resolveDiskArtifactPath(initialPath, diskPaths);
+    return resolved
+      ? { selected: resolved, unlisted: null }
+      : { selected: initialPath, unlisted: initialPath };
   }
   if (currentSelected && diskPaths.includes(currentSelected)) {
-    return { selected: currentSelected, missingClaim: null };
+    return { selected: currentSelected, unlisted: null };
   }
-  return { selected: diskPaths[0] ?? null, missingClaim: null };
+  return { selected: diskPaths[0] ?? null, unlisted: null };
 }
 
 /** Console link for a published artifact; names the run's project unless it is the workspace. */
@@ -132,40 +137,31 @@ export function RunArtifactsPanel({
 }: {
   runId: string;
   run: RunDetail;
-  stage: StageSnapshot;
+  /** Null when a linked file belongs to no stage that has started. */
+  stage: StageSnapshot | null;
   initialPath?: string | null;
   readOnly?: boolean;
 }) {
-  const paths = stage.artifacts ?? [];
+  const diskPaths = stage?.artifacts ?? [];
+  const { unlisted } = resolveArtifactsPanelSelection(diskPaths, initialPath);
+  const paths = unlisted ? [...diskPaths, unlisted] : diskPaths;
   const sizes = useArtifactSizes(runId, paths);
-  const [selected, setSelected] = useState<string | null>(() => {
-    return resolveArtifactsPanelSelection(paths, initialPath).selected;
-  });
-  const [missingClaim, setMissingClaim] = useState<string | null>(() => {
-    return resolveArtifactsPanelSelection(paths, initialPath).missingClaim;
-  });
+  const [selected, setSelected] = useState<string | null>(
+    () => resolveArtifactsPanelSelection(diskPaths, initialPath).selected,
+  );
 
   useEffect(() => {
-    const next = resolveArtifactsPanelSelection(paths, initialPath, selected);
-    setSelected(next.selected);
-    setMissingClaim(next.missingClaim);
-  }, [stage.stage_id, paths.join("|"), initialPath]);
+    setSelected(resolveArtifactsPanelSelection(diskPaths, initialPath, selected).selected);
+  }, [stage?.stage_id, diskPaths.join("|"), initialPath]);
 
-  const label = stageCloneLabel(run, stage.stage_id);
-  const published = stage.published_artifacts ?? [];
+  const label = stage ? stageCloneLabel(run, stage.stage_id) : "this run";
+  const published = stage?.published_artifacts ?? [];
 
   if (paths.length === 0 && published.length > 0) {
     return <PublishedList label={label} projectRoot={run.project_root} published={published} />;
   }
 
   if (paths.length === 0) {
-    if (missingClaim) {
-      return (
-        <p className="px-6 py-4 text-[13px] text-[var(--sf-text-2)]">
-          {artifactFileName(missingClaim)} is not on disk for {label}.
-        </p>
-      );
-    }
     return (
       <p className="px-6 py-4 text-[13px] text-[var(--sf-text-2)]">
         No artifacts for {label}.
@@ -192,16 +188,13 @@ export function RunArtifactsPanel({
                       ? "border-l-2 border-l-[#6ca6ff] bg-[#16171b] text-[var(--sf-text-1)]"
                       : "border-l-2 border-l-transparent text-[var(--sf-text-2)] hover:bg-[#ffffff08]"
                   }`}
-                  onClick={() => {
-                    setSelected(path);
-                    setMissingClaim(null);
-                  }}
+                  onClick={() => setSelected(path)}
                 >
                   <span className="font-['Geist_Mono',monospace] text-xs leading-[1.33]">
                     {artifactFileName(path)}
                   </span>
                   <span className="font-['Geist_Mono',monospace] text-[11px] text-[#8b8f98]">
-                    {bytes != null ? formatByteSize(bytes) : "…"}
+                    {bytes === undefined ? "…" : bytes === null ? "—" : formatByteSize(bytes)}
                   </span>
                 </button>
               </li>
@@ -222,10 +215,6 @@ export function RunArtifactsPanel({
             path={selected}
             readOnly={readOnly}
           />
-        ) : missingClaim ? (
-          <p className="px-4 py-3 text-[13px] text-[var(--sf-text-3)]">
-            {artifactFileName(missingClaim)} is not on disk.
-          </p>
         ) : (
           <p className="px-4 py-3 text-[13px] text-[var(--sf-text-3)]">
             Select an artifact.
