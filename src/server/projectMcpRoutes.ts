@@ -9,6 +9,7 @@ import {
   isMcpHostFailure,
   MCP_HOST_FAILURE_STATUS,
   mcpEnvAllowNames,
+  normaliseSnippet,
   parsePastedMcpJson,
   readHostMcpServers,
   removeHostMcpServer,
@@ -18,7 +19,7 @@ import {
   setMcpSecret,
   type HostMcpError,
 } from "../config/mcpHostCatalog.js";
-import { hostOwnerOnlyMessage, hostOwnerOnlyReason } from "../config/mcpRemoteOnly.js";
+import { hostOwnerOnlyMessage, hostOwnerOnlyReason, hostOwnerOnlySaveReason, unsupportedAuthField } from "../config/mcpRemoteOnly.js";
 import { maskEntry } from "../config/mcpRedaction.js";
 import { listCachedMcpTools } from "../config/mcpToolCache.js";
 import {
@@ -128,6 +129,23 @@ async function handleRoutes(
     json(res, 403, { error: hostOwnerOnlyMessage(name, reason), code: "host_owner_only" });
     return true;
   };
+  /** Sends the refusal when another owner than the Host's saves something this Host would not run or keep for it. */
+  const refusedSave = (name: string, raw: unknown): boolean => {
+    if (!isConfinedOwner() || raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const entry = normaliseSnippet(raw as Record<string, unknown>);
+    const reason = hostOwnerOnlySaveReason(entry);
+    if (reason !== undefined) {
+      json(res, 403, { error: hostOwnerOnlyMessage(name, reason), code: "host_owner_only" });
+      return true;
+    }
+    const field = unsupportedAuthField(entry);
+    if (field === undefined) return false;
+    json(res, 400, {
+      error: `MCP server "${name}" uses "${field}", which this Host does not keep for your owner. Remove it and send the token in headers: {"Authorization": "Bearer <token>"}.`,
+      code: "unsupported_auth",
+    });
+    return true;
+  };
   const hostFailure = (err: unknown): boolean => {
     const code = (err as Partial<HostMcpError> | undefined)?.code;
     if (code === "invalid_server" || code === "invalid_secret" || code === "reserved_name") {
@@ -174,7 +192,7 @@ async function handleRoutes(
         json(res, 403, capabilityDisabledBody("local_tool_servers"));
         return true;
       }
-      if (Object.entries(entries).some(([name, entry]) => refusedEntry(name, entry))) return true;
+      if (Object.entries(entries).some(([name, entry]) => refusedSave(name, entry))) return true;
       const added: string[] = [];
       const secretsStored: string[] = [];
       const errors: Array<{ name: string; error: string }> = [];
@@ -205,7 +223,7 @@ async function handleRoutes(
       for (const v of requiredVars(entry)) usedBy.set(v, [...(usedBy.get(v) ?? []), server]);
     }
     const stored = new Set(await listedMcpSecretNames(home, secretSource));
-    const allowed = new Set(mcpEnvAllowNames());
+    const allowed = new Set(isConfinedOwner() ? [] : mcpEnvAllowNames());
     json(res, 200, {
       secrets: [...stored].map((name) => ({ name, usedBy: usedBy.get(name) ?? [] })),
       // Placeholders servers reference; `set` = a stored console secret, or an allow-listed
@@ -314,8 +332,8 @@ async function handleRoutes(
       json(res, 403, capabilityDisabledBody("local_tool_servers"));
       return true;
     }
-    if (refusedEntry(name, body.config)) return true;
     try {
+      if (refusedSave(name, body.config)) return true;
       json(res, 200, await saveHostMcpServer(name, body.config, home, secretSource));
     } catch (err) {
       if (!hostFailure(err)) throw err;

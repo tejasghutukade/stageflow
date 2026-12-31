@@ -40,6 +40,19 @@ export function hostOwnerOnlyReason(entry: Record<string, unknown>, filled = fal
   return undefined;
 }
 
+/** Fields, in every spelling, that name Host variables. A run drops them; a save refuses them. */
+const ENV_FIELDS = ["env", "bearerTokenEnv", "bearer_token_env_var", "env_http_headers"] as const;
+
+/** Why a save of `entry`, already normalised, is for the Host's owner only, or undefined. */
+export function hostOwnerOnlySaveReason(entry: Record<string, unknown>): string | undefined {
+  return hostOwnerOnlyReason(entry) ?? (ENV_FIELDS.some((field) => entry[field] !== undefined) ? "reads this Host's environment" : undefined);
+}
+
+/** A sign-in setting this Host keeps for no owner but its own, or undefined. `false` turns sign-in off, so it stands. */
+export function unsupportedAuthField(entry: Record<string, unknown>): string | undefined {
+  return ["bearerToken", "bearerTokenStore", "auth", "oauth"].find((field) => entry[field] !== undefined && entry[field] !== false);
+}
+
 export function hostOwnerOnlyMessage(name: string, reason: string): string {
   return `MCP server "${name}" ${reason}, which only the Host's owner may use. Use a URL server with its own headers.`;
 }

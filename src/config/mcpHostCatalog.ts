@@ -259,7 +259,7 @@ export function assertServerName(name: string): void {
  * Map those onto our shape: `url`, plus `httpTransport: "sse"` only when SSE is asked for
  * (streamable HTTP is the default and falls back to SSE by itself).
  */
-function normaliseSnippet(entry: Record<string, unknown>): Record<string, unknown> {
+export function normaliseSnippet(entry: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...entry };
   for (const alias of ["serverUrl", "httpUrl"]) {
     if (out.url === undefined && typeof out[alias] === "string") out.url = out[alias];

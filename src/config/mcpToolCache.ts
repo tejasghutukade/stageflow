@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { servingHostOwnerId } from "../owner/context.js";
 import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { ownerSecretsDirName } from "../secrets/fileSecretSource.js";
 import { requestOwnerOrLocal } from "./fileHostConfigStore.js";
@@ -26,10 +27,10 @@ export function grantNameForMcpTool(server: string, tool: string): string {
 
 /**
  * The name the MCP adapter knows `owner`'s server by. The adapter keeps its tool cache (and sign-ins) by name alone,
- * so every owner but the one of this machine's files gets a name of its own.
+ * so every owner but the local one and the serving Host's owner gets a name of its own.
  */
 export function mcpAdapterServerName(server: string, owner: OwnerScope): string {
-  return sameOwner(owner, LOCAL_OWNER) ? server : `${server}--${ownerSecretsDirName(owner).slice(0, 12)}`;
+  return sameOwner(owner, LOCAL_OWNER) || owner.id === servingHostOwnerId() ? server : `${server}--${ownerSecretsDirName(owner).slice(0, 12)}`;
 }
 
 /**

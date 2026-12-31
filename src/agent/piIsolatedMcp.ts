@@ -16,6 +16,7 @@ import {
   type ResolvedMcpServers,
 } from "../config/resolveStageMcpServers.js";
 import { underOwnNames } from "./mcpAdapterNames.js";
+import { splitToolRules, type McpToolRules } from "./mcpToolRules.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { TOOL_OUTPUT_HARD_CEILING_BYTES } from "./toolOutputBudget.js";
 
@@ -390,8 +391,14 @@ export async function attachIsolatedMcp(
   const owner = options?.owner ?? requestOwnerOrLocal();
   const signsIn = ownerHasStoredSignIns(owner);
   const names = new Map(Object.keys(snapshot).map((name) => [name, mcpAdapterServerName(name, owner)]));
+  const rules = new Map<string, McpToolRules>();
   const servers: ResolvedMcpServers = Object.fromEntries(
-    Object.entries(snapshot).map(([name, entry]) => [names.get(name)!, signsIn ? entry : withoutStoredSignIn(entry)]),
+    Object.entries(snapshot).map(([name, declared]) => {
+      const own = names.get(name)!;
+      const split = own === name ? { entry: declared, rules: undefined } : splitToolRules(declared);
+      if (split.rules) rules.set(name, split.rules);
+      return [own, signsIn ? split.entry : withoutStoredSignIn(split.entry)];
+    }),
   );
   let oauth = false;
   if (signsIn && Object.values(snapshot).some((entry) => typeof entry.url === "string")) {
@@ -408,7 +415,7 @@ export async function attachIsolatedMcp(
   const extensionFactories: InlineExtension[] = [
     {
       name: STAGEFLOW_PI_MCP_EXTENSION_NAME,
-      factory: underOwnNames(adapter, names),
+      factory: underOwnNames(adapter, names, rules),
     },
   ];
   const eventBus = createEventBus();

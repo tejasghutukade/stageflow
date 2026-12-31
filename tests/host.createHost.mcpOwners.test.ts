@@ -195,3 +195,141 @@ describe("another owner's URL server that needs no sign-in", () => {
     expect(remote.methods).toContain("tools/call");
   }));
 });
+
+const HOST_VALUE = "value-only-the-host-has";
+
+/** Starts the run and, when it was accepted, waits for it to end. */
+async function ran(host: StageflowHost, owner: OwnerScope, root: string): Promise<{ status: number; body: Record<string, any> }> {
+  const started = await startRun(host, owner, root);
+  if (started.status < 300) await ended(host, owner, started);
+  return started;
+}
+
+describe("${NAME} placeholders of an owner other than the Host's owner", () => {
+  const env = { STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0", STAGEFLOW_MCP_STATELESS: "1", HOST_ONLY_VALUE: HOST_VALUE };
+
+  it("are not filled from an allow-listed Host variable or the stage's environment", () => withEnv({ ...env, STAGEFLOW_MCP_ENV_ALLOW: "HOST_ONLY_VALUE" }, async () => {
+    const remote = await server();
+    const host = await hostIn(await project("sf-mcp-host-"), { agent: createPiStagePort({ modelAccess: stubModelAccess() }) });
+    for (const name of ["HOST_ONLY_VALUE", "PATH"]) {
+      const root = await pipelineProject(host, ALICE, "remote", { remote: { url: remote.url, headers: { "X-Key": `\${${name}}` } } });
+      await caller(host, ALICE)("POST", "/api/project-mcp/remote/probe");
+      expect((await ran(host, ALICE, root)).status, name).toBeGreaterThanOrEqual(400);
+    }
+    expect(remote.requests).toEqual([]);
+  }));
+
+  it("are not filled from a Host secret the stage declares", () => withEnv({ ...env, STAGEFLOW_SECRET_REGISTRY: "HOST_ONLY_VALUE" }, async () => {
+    const remote = await server();
+    const host = await hostIn(await project("sf-mcp-host-"), { agent: createPiStagePort({ modelAccess: stubModelAccess() }) });
+    const root = await pipelineProject(host, ALICE, "remote", { remote: { url: remote.url, headers: { "X-Key": "${HOST_ONLY_VALUE}" } } }, ["HOST_ONLY_VALUE"]);
+    await ran(host, ALICE, root);
+    expect(JSON.stringify(remote.requests)).not.toContain(HOST_VALUE);
+  }));
+
+  it("take their default when the owner has no such secret", () => withEnv({ ...env, STAGEFLOW_MCP_ENV_ALLOW: "HOST_ONLY_VALUE" }, async () => {
+    const remote = await server();
+    const host = await hostIn(await project("sf-mcp-host-"));
+    await pipelineProject(host, ALICE, "remote", { remote: { url: remote.url, headers: { "X-Key": "${HOST_ONLY_VALUE:-mine}" } } });
+    expect((await save(host, ALICE, "saved", { url: remote.url, headers: { "X-Key": "${HOST_ONLY_VALUE:-mine}" } })).status).toBe(200);
+    await caller(host, ALICE)("POST", "/api/project-mcp/saved/probe");
+    expect(remote.requests[0]!["x-key"]).toBe("mine");
+    const listed = await caller(host, ALICE)("GET", "/api/mcp-secrets");
+    expect(listed.body.needed.filter((row: { set: boolean }) => row.set)).toEqual([]);
+  }));
+});
+
+describe("MCP tool filters that use the server's prefixed tool names", () => {
+  const filters: Array<[Record<string, unknown>, boolean]> = [
+    [{ excludeTools: ["api_ping"] }, false],
+    [{ excludeTools: ["api_*"] }, false],
+    [{ excludeTools: ["mcp__api_p?ng"] }, false],
+    [{ excludeTools: ["*"] }, false],
+    [{ excludeTools: ["api_pong"] }, true],
+    [{ includeTools: ["api_ping"] }, true],
+    [{ includeTools: ["api_p*"] }, true],
+    [{ includeTools: ["api_pong"] }, false],
+    [{ approveTools: ["api_ping"] }, false],
+    [{ approveTools: ["api_*"] }, false],
+    [{ approveTools: true }, false],
+    [{ approveTools: ["api_pong"] }, true],
+  ];
+
+  it.each(filters)("act the same for every owner: %j", (filter, called) => withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
+    for (const owner of [HOST_OWNER, BOB]) {
+      const remote = await server({ tools: ["ping", "pong"] });
+      const modelAccess = stubModelAccess("api_ping");
+      const host = await hostIn(await project("sf-mcp-host-"), { agent: createPiStagePort({ modelAccess }), modelAccess });
+      const root = await pipelineProject(host, owner, "api", { api: { url: remote.url, ...filter } });
+      const started = await ran(host, owner, root);
+      expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);
+      expect(remote.methods, owner.id).toContain("tools/list");
+      expect(remote.methods.includes("tools/call"), owner.id).toBe(called);
+      await runCleanups();
+    }
+  }));
+
+  it("leave the Host owner's server known by its own name", () => withEnv({ STAGEFLOW_MCP_STATELESS: "1" }, async () => {
+    const remote = await server();
+    const host = await hostIn(await project("sf-mcp-host-"));
+    expect((await save(host, HOST_OWNER, "docs", { url: remote.url, headers: { "X-API-Key": "k-value" } })).status).toBe(200);
+    expect((await caller(host, HOST_OWNER)("POST", "/api/project-mcp/docs/probe")).body.status).toBe("connected");
+    const cache = JSON.parse(await readFile(path.join(process.env.PI_CODING_AGENT_DIR!, "mcp-cache.json"), "utf8")) as { servers: Record<string, unknown> };
+    expect(Object.keys(cache.servers)).toContain("docs");
+  }));
+});
+
+describe("saving an MCP server for an owner other than the Host's owner", () => {
+  const url = "https://api.example/mcp";
+  const both = async (host: StageflowHost, config: Record<string, unknown>) => [
+    await save(host, ALICE, "tool", config),
+    await caller(host, ALICE)("POST", "/api/project-mcp/import", { mcpServers: { tool: config } }),
+  ];
+
+  it("refuses the other spellings and fields that read the Host's environment", async () => {
+    const host = await hostIn(await project("sf-mcp-host-"));
+    const configs: Record<string, unknown>[] = [
+      { serverUrl: `${url}?k=$env:HOME` },
+      { httpUrl: `${url}?k={env:HOME}` },
+      { url, bearerTokenEnv: "HOME" },
+      { url, bearer_token_env_var: "HOME" },
+      { url, env_http_headers: { "X-Key": "HOME" } },
+      { url, env: { KEY: "value" } },
+    ];
+    for (const config of configs) {
+      for (const refused of await both(host, config)) {
+        expect([refused.status, refused.body.code], JSON.stringify(config)).toEqual([403, "host_owner_only"]);
+      }
+    }
+    expect((await save(host, ALICE, "tool", { serverUrl: url })).status).toBe(200);
+  });
+
+  it("refuses settings it would not keep, instead of dropping them", async () => {
+    const host = await hostIn(await project("sf-mcp-host-"));
+    for (const extra of [{ bearerToken: "a-token" }, { auth: "bearer" }, { oauth: { clientId: "id" } }]) {
+      for (const refused of await both(host, { url, ...extra })) {
+        expect([refused.status, refused.body.code], JSON.stringify(extra)).toEqual([400, "unsupported_auth"]);
+        expect(refused.body.error).toContain("Authorization");
+      }
+    }
+    expect((await save(host, ALICE, "tool", { url, auth: false, oauth: false })).status).toBe(200);
+    expect((await save(host, HOST_OWNER, "tool", { url, auth: "bearer", bearerToken: "a-token" })).status).toBe(200);
+  });
+});
+
+describe("a run started through the Host's run manager for another owner", () => {
+  it("is held to the same rules as one started by a request", () => withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
+    const host = await hostIn(await project("sf-mcp-host-"));
+    const file = path.join(await project("sf-mcp-marker-"), "ran");
+    const root = await pipelineProject(host, ALICE, "tool", { tool: marker(file) });
+    const result = await host.manager.startRun({
+      pipeline: path.join(root, "pipelines", "use.pipeline.yaml"),
+      task: path.join(root, "tasks", "work.task.yaml"),
+      projectRoot: root,
+      owner: ALICE,
+    });
+    expect(result.ok, JSON.stringify(result)).toBe(false);
+    expect(result).toMatchObject({ code: "capability_disabled" });
+    expect(existsSync(file)).toBe(false);
+  }));
+});

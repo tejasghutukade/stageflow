@@ -503,6 +503,12 @@ function assertResolvedUrlSafe(name: string, resolved: ResolvedMcpServerConfig):
 
 const VALIDATE_PLACEHOLDER = "<redacted>";
 
+/** What the Host itself puts in a stage's environment for a catalog entry to name. */
+function stagePaths(stageEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const artifacts = stageEnv[STAGEFLOW_STAGE_ARTIFACTS_DIR_ENV];
+  return artifacts === undefined ? {} : { [STAGEFLOW_STAGE_ARTIFACTS_DIR_ENV]: artifacts };
+}
+
 /** The values `${NAME}` may be filled from, by scope. Console secrets win over Host env. */
 async function envForScope(
   scope: McpResolveScope,
@@ -510,10 +516,12 @@ async function envForScope(
   hostEnv: NodeJS.ProcessEnv,
 ): Promise<NodeJS.ProcessEnv> {
   const secrets = await hostSecretsOrThrow();
+  // An owner other than the Host's owner reads nothing of this Host: its own console secrets fill its placeholders.
+  const confined = scope.kind !== "validate" && isConfinedOwner();
   if (scope.kind === "stage") {
     const declared = new Set(scope.secrets);
     const own = Object.fromEntries(Object.entries(secrets).filter(([n]) => declared.has(n)));
-    return { ...stageEnv, ...own };
+    return confined ? { ...stagePaths(stageEnv), ...own } : { ...stageEnv, ...own };
   }
   const allowed: NodeJS.ProcessEnv = {};
   for (const n of mcpEnvAllowNames(hostEnv)) {
@@ -523,6 +531,7 @@ async function envForScope(
     const names = new Set([...Object.keys(secrets), ...Object.keys(allowed), ...Object.keys(stageEnv)]);
     return Object.fromEntries([...names].map((n) => [n, VALIDATE_PLACEHOLDER]));
   }
+  if (confined) return secrets;
   // agent and probe: one rule, so the same config resolves the same way in both.
   return { ...allowed, ...secrets };
 }
@@ -665,7 +674,9 @@ export async function resolveStageMcpServersDetailed(
   assertMcpAllowlistKnown(catalog.servers, allowlist);
   const env: NodeJS.ProcessEnv = scope
     ? await envForScope(scope, options.env, options.hostEnv ?? process.env)
-    : options.env;
+    : isConfinedOwner()
+      ? stagePaths(options.env)
+      : options.env;
   const servers: ResolvedMcpServers = {};
   const origins: Record<string, McpServerOrigin> = {};
   const setups: Record<string, McpSetup> = {};

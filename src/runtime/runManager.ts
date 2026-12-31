@@ -2,7 +2,7 @@ import { isPathWithin, realpathOfNearest } from "../agents/projectRoot.js";
 import type { OwnerRoots } from "../agents/ownerRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
 import { catalogPolicy, checkoutPermit } from "../config/catalogPolicy.js";
-import { getRequestOwner, runWithOwner } from "../owner/context.js";
+import { getRequestOwner, runInHost, runWithOwner } from "../owner/context.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { randomUUID } from "node:crypto";
 import { hostWorkRefusal } from "./hostWorkGate.js";
@@ -1278,7 +1278,7 @@ export class RunManager {
         await this.options.store.updateStageExecution(owner, runId, stageId, attempt, {
           auto_resume_count: execution.auto_resume_count + 1,
         });
-        const result = await runWithOwner(owner, () =>
+        const result = await this.asRunOwner(owner, () =>
           this.resumeTimedOutStage(runId, stageId, {
             source: "auto",
           }),
@@ -1942,7 +1942,13 @@ export class RunManager {
     submission?: RunSubmission,
   ): Promise<StartRunResult> {
     // Starting a run is the run owner's work wherever it comes from (request, trigger, A2A, email).
-    return runWithOwner(input.owner, () => this.startRunAsOwner(input, submission));
+    return this.asRunOwner(input.owner, () => this.startRunAsOwner(input, submission));
+  }
+
+  /** Runs `fn` as work of the run's owner on the Host that serves the store, so another owner is held to its limits. */
+  private asRunOwner<T>(owner: OwnerScope, fn: () => T): T {
+    const hostOwner = catalogPolicy(this.options.store)?.hostOwner;
+    return hostOwner === undefined ? runWithOwner(owner, fn) : runInHost(hostOwner, () => runWithOwner(owner, fn));
   }
 
   private async startRunAsOwner(
@@ -3244,7 +3250,7 @@ export class RunManager {
     opaqueAnswer: OpaqueAnswer,
   ): Promise<{ ok: boolean; reason?: string }> {
     try {
-      return await runWithOwner(owner, () => resumeReconstructAndContinue({
+      return await this.asRunOwner(owner, () => resumeReconstructAndContinue({
         owner,
         runId,
         stageId,
@@ -4260,7 +4266,7 @@ export class RunManager {
 
   /** Cancels a run as its owner, for Host work (the admission drain) that holds the owner but runs outside its context. */
   private cancelRunAs(owner: OwnerScope, runId: string, reason: string): Promise<CancelRunResult> {
-    return runWithOwner(owner, () => this.cancelRun(runId, reason));
+    return this.asRunOwner(owner, () => this.cancelRun(runId, reason));
   }
 
   private clearReservation(provisionalId: string): void {
