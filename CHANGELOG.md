@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - With the Host capability `local_tool_servers` off, URL MCP entries that run a command or read the Host's environment are refused for every owner, the Host owner included, on save, import, Check, in stages and in agents, and environment-reading fields are dropped at run time. `${NAME}` placeholders keep working; in `bearerToken`, `oauth` and `caFile` they are now filled by the same scope rules as `headers`, so a name outside those rules fails as unresolved. Nothing changes with the capability on. See [Host capabilities](docs/host-capabilities.md#mcp-entries-with-local_tool_servers-off).
 - Stage workers now receive `STAGEFLOW_DISABLED_CAPABILITIES`, so a switched-off capability also holds inside them.
+- With `local_tool_servers` off, listing and resolving skills loads no Pi extension, so an MCP adapter named in Pi settings no longer starts command servers there. Skills, those of Pi packages included, are still listed.
 
 ## [0.73.77] - 2026-12-31
 
