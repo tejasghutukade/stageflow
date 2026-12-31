@@ -11,6 +11,7 @@ import {
   type StageEvalsModel,
 } from "./stageEvalsModel";
 import type { StageRowFromPipelines } from "./stagesFromPipelines";
+import { useMay } from "../../access";
 
 const MONO = "[font-family:'Geist_Mono',_monospace]";
 const LABEL =
@@ -66,6 +67,7 @@ export function StageEvalsSection({
   row: StageRowFromPipelines;
   state: StageEvalsState;
 }) {
+  const mayDrive = useMay("drive");
   const newHref = state.status === "ok" ? state.model.newEvalHref : newEvalHref(row, undefined);
   return (
     <div className="flex flex-col gap-1.5" data-testid="stage-evals">
@@ -75,14 +77,16 @@ export function StageEvalsSection({
           <span className={`${MONO} text-[11px] leading-normal text-[#a7aab2]`}>{state.model.total}</span>
         ) : null}
         <span className="block flex-1" />
-        <button
-          type="button"
-          onClick={() => navigate(newHref)}
-          className="flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[#a7aab2] hover:bg-[#1a1c21] hover:text-[#ecedee]"
-        >
-          <LuPlus className="size-3" aria-hidden />
-          <span className="font-sans text-xs font-medium leading-normal">New eval</span>
-        </button>
+        {mayDrive ? (
+          <button
+            type="button"
+            onClick={() => navigate(newHref)}
+            className="flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[#a7aab2] hover:bg-[#1a1c21] hover:text-[#ecedee]"
+          >
+            <LuPlus className="size-3" aria-hidden />
+            <span className="font-sans text-xs font-medium leading-normal">New eval</span>
+          </button>
+        ) : null}
       </div>
       {state.status === "loading" ? (
         <span className="font-sans text-xs text-[#8b8f98]">Loading evals…</span>

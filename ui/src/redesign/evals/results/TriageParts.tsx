@@ -11,6 +11,7 @@ import {
 } from "./triageModel";
 import { Bar, MONO_CLASS } from "./ResultsParts";
 import type { Triage } from "./useTriage";
+import { useMay } from "../../../access";
 
 const CHIP_TONE = {
   ok: "bg-[var(--sf-ok-bg)] text-[var(--sf-ok)]",
@@ -36,6 +37,7 @@ const BUTTON =
   "flex h-7 items-center gap-1.5 rounded-lg border border-[var(--sf-hairline-strong)] px-2.5 text-xs font-medium text-[var(--sf-text-1)] disabled:cursor-not-allowed disabled:opacity-50";
 
 export function SortFailuresButton({ triage, runActive, failed }: { triage: Triage; runActive: boolean; failed: number }) {
+  const mayDrive = useMay("drive");
   const view = sortButtonView(triage.status, runActive);
   const sorting = triage.sort.phase === "sorting";
   return (
@@ -44,7 +46,7 @@ export function SortFailuresButton({ triage, runActive, failed }: { triage: Tria
       <button
         type="button"
         className={BUTTON}
-        disabled={!view.enabled || sorting || failed === 0}
+        disabled={!mayDrive || !view.enabled || sorting || failed === 0}
         title={view.reason ?? (failed === 0 ? "No failed results to sort." : undefined)}
         aria-describedby={view.reason ? "sort-failures-reason" : undefined}
         onClick={() => void triage.runSort("auto")}
@@ -74,6 +76,7 @@ export function SuggestedSection({
   onFilterType: (type: string) => void;
   onReview: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const [acceptNote, setAcceptNote] = useState<string | null>(null);
   const sortView = sortButtonView(triage.status, runActive);
   const { sort, suggestions } = triage;
@@ -99,9 +102,11 @@ export function SuggestedSection({
           <p className="font-medium text-[var(--sf-text-1)]">No classifier is set up</p>
           <p className="mt-1 text-[var(--sf-text-2)]">{unavailable.text}</p>
           {unavailable.judgeFallback ? (
-            <button type="button" className={`${BUTTON} mt-2`} onClick={() => void triage.runSort("judge")}>
-              Sort with the judge model
-            </button>
+            mayDrive ? (
+              <button type="button" className={`${BUTTON} mt-2`} onClick={() => void triage.runSort("judge")}>
+                Sort with the judge model
+              </button>
+            ) : null
           ) : null}
         </div>
       ) : null}
@@ -166,7 +171,7 @@ export function SuggestedSection({
             <button
               type="button"
               className={BUTTON}
-              disabled={!view.acceptAllEnabled || triage.busy}
+              disabled={!mayDrive || !view.acceptAllEnabled || triage.busy}
               onClick={async () => {
                 const r = await triage.accept({ min_confidence: 0.7 });
                 setAcceptNote(r ? acceptDoneText(r) : null);

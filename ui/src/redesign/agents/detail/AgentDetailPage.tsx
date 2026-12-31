@@ -21,6 +21,7 @@ import { sessionStatusView } from "../model/sessionStatus";
 import { consumeAgentCreated } from "../useAgent";
 import { ConfirmDialog } from "../editor/Dialogs";
 import { AgentEvalsSection, agentEvaluateTarget, useAgentEvals } from "./AgentEvalsSection";
+import { useMay } from "../../../access";
 import { Button, KeyValue, PageFooter, SelectField, Tabs } from "../ui"
 import { PageHeader } from "../../shell/PageHeader";;
 
@@ -315,6 +316,7 @@ function SessionsList({ agentId, stats: initialStats }: { agentId: string; stats
 }
 
 export function AgentDetailPage({ agentId }: { agentId: string }) {
+  const mayDrive = useMay("drive");
   useHostInfo();
   const { detail, loading, error, missing, setDetail } = useAgentDetail(agentId);
   const [tab, setTab] = useState<DetailTab>("sessions");
@@ -357,22 +359,32 @@ export function AgentDetailPage({ agentId }: { agentId: string }) {
             <AvailabilityStatus enabled={agent.enabled} />
             {agent.enabled ? (
               <>
-                <Button disabled={busy} onClick={() => setConfirmDisable(true)}>
-                  Disable agent
-                </Button>
+                {mayDrive ? (
+                  <Button disabled={busy} onClick={() => setConfirmDisable(true)}>
+                    Disable agent
+                  </Button>
+                ) : null}
                 <Button onClick={() => navigate(evalsHref)}>Evaluate</Button>
-                <Button onClick={() => navigate(agentPath(agent.id, "edit"))}>Edit agent</Button>
-                <Button variant="primary" onClick={() => navigate(agentSessionPath(agent.id, "new"))}>
-                  New session
-                </Button>
+                {mayDrive ? (
+                  <Button onClick={() => navigate(agentPath(agent.id, "edit"))}>Edit agent</Button>
+                ) : null}
+                {mayDrive ? (
+                  <Button variant="primary" onClick={() => navigate(agentSessionPath(agent.id, "new"))}>
+                    New session
+                  </Button>
+                ) : null}
               </>
             ) : (
               <>
                 <Button onClick={() => navigate(evalsHref)}>Evaluate</Button>
-                <Button onClick={() => navigate(agentPath(agent.id, "edit"))}>Edit agent</Button>
-                <Button variant="primary" disabled={busy || agent.issues.length > 0} onClick={() => void onToggle()}>
-                  Enable agent
-                </Button>
+                {mayDrive ? (
+                  <Button onClick={() => navigate(agentPath(agent.id, "edit"))}>Edit agent</Button>
+                ) : null}
+                {mayDrive ? (
+                  <Button variant="primary" disabled={busy || agent.issues.length > 0} onClick={() => void onToggle()}>
+                    Enable agent
+                  </Button>
+                ) : null}
               </>
             )}
           </>

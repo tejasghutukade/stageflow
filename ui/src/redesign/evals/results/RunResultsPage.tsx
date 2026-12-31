@@ -37,6 +37,7 @@ import {
 } from "./headerModel";
 import { downloadRunExport } from "./resultsApi";
 import { useAllRows, useFailureTypes, useRunNumbers } from "./useResultsData";
+import { useMay } from "../../../access";
 
 export function RunResultsPage({
   run: polledRun,
@@ -51,6 +52,7 @@ export function RunResultsPage({
   repeat?: number;
   drawerTab?: "transcript";
 }) {
+  const mayDrive = useMay("drive");
   const [fresh, setFresh] = useState<EvalRunDetail | null>(null);
   const run = fresh && fresh.eval_run_id === polledRun.eval_run_id ? fresh : polledRun;
   const evalId = run.eval_id;
@@ -123,10 +125,12 @@ export function RunResultsPage({
         }
         actions={
           <>
-            <ButtonLike onClick={() => navigate(evalEditPath(evalId))}>
-              <LuPencil className="size-3.5" aria-hidden />
-              Edit eval
-            </ButtonLike>
+            {mayDrive ? (
+              <ButtonLike onClick={() => navigate(evalEditPath(evalId))}>
+                <LuPencil className="size-3.5" aria-hidden />
+                Edit eval
+              </ButtonLike>
+            ) : null}
             {previous !== null ? (
               <ButtonLike onClick={() => navigate(evalComparePath(evalId, { a: previous, b: runNumber }))}>
                 <LuGitCompareArrows className="size-3.5" aria-hidden />
@@ -142,10 +146,12 @@ export function RunResultsPage({
               <LuDownload className="size-3.5" aria-hidden />
               Export
             </ButtonLike>
-            <ButtonLike primary onClick={() => openRunDialog(evalId)}>
-              <LuPlay className="size-3.5" aria-hidden />
-              Run again
-            </ButtonLike>
+            {mayDrive ? (
+              <ButtonLike primary onClick={() => openRunDialog(evalId)}>
+                <LuPlay className="size-3.5" aria-hidden />
+                Run again
+              </ButtonLike>
+            ) : null}
           </>
         }
       />

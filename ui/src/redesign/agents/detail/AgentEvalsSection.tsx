@@ -9,6 +9,7 @@ import {
   buildAgentEvalsModel,
   type AgentEvalsModel,
 } from "./agentEvalsModel";
+import { useMay } from "../../../access";
 
 export type AgentEvalsState = { status: "loading" } | { status: "error" } | { status: "ok"; model: AgentEvalsModel };
 
@@ -38,6 +39,7 @@ export function agentEvaluateTarget(agentId: string, state: AgentEvalsState): st
 }
 
 export function AgentEvalsSection({ agentId, state }: { agentId: string; state: AgentEvalsState }) {
+  const mayDrive = useMay("drive");
   const newHref = state.status === "ok" ? state.model.newEvalHref : evalNewPath({ agent: agentId });
   return (
     <section className="flex flex-col gap-3" aria-label="Evals" data-testid="agent-evals">
@@ -47,14 +49,16 @@ export function AgentEvalsSection({ agentId, state }: { agentId: string; state: 
           <span className={`${MONO} text-[11px] leading-normal text-[var(--sf-text-2)]`}>{state.model.total}</span>
         ) : null}
         <span className="block flex-1" />
-        <button
-          type="button"
-          onClick={() => navigate(newHref)}
-          className="flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[var(--sf-text-2)] hover:bg-[var(--sf-raised)] hover:text-[var(--sf-text-1)]"
-        >
-          <LuPlus className="size-3" aria-hidden />
-          <span className="text-xs font-medium leading-normal">New eval</span>
-        </button>
+        {mayDrive ? (
+          <button
+            type="button"
+            onClick={() => navigate(newHref)}
+            className="flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[var(--sf-text-2)] hover:bg-[var(--sf-raised)] hover:text-[var(--sf-text-1)]"
+          >
+            <LuPlus className="size-3" aria-hidden />
+            <span className="text-xs font-medium leading-normal">New eval</span>
+          </button>
+        ) : null}
       </div>
       {state.status === "loading" ? (
         <span className="text-xs text-[var(--sf-text-3)]">Loading evals…</span>

@@ -57,6 +57,7 @@ import {
   type TaskFilterTab,
   type TaskRowView,
 } from "./taskViews";
+import { useMay } from "../../access";
 
 const MONO = "[font-family:'Geist_Mono',_monospace]";
 const NOWRAP = "[white-space-collapse:collapse] [text-wrap-mode:nowrap]";
@@ -151,6 +152,7 @@ function TaskInspector({
   onStartRun: () => void;
   onDuplicate: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const { task, runs, pipeline } = row;
   const goal = detail?.goal ?? task.goal;
   const context = detail?.context?.trim();
@@ -173,17 +175,19 @@ function TaskInspector({
       <div className="flex w-full flex-col border-b px-4 py-2.5 gap-1 border-b-[#ffffff12]">
         <div className="flex items-center gap-1.5">
           <div className={`flex-1 ${EYEBROW}`}>Task</div>
-          <button
-            type="button"
-            onClick={onEdit}
-            className="flex h-[26px] items-center rounded-md px-2 py-0 gap-1.5 hover:bg-[#1a1c21]"
-          >
-            <LuPencil className="size-3 block text-[#a7aab2]" aria-hidden />
-            <span className={`text-[#a7aab2] font-sans text-xs font-medium leading-normal ${NOWRAP}`}>
-              Edit YAML
-            </span>
-            <span className={KEYCAP_DARK}>E</span>
-          </button>
+          {mayDrive ? (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="flex h-[26px] items-center rounded-md px-2 py-0 gap-1.5 hover:bg-[#1a1c21]"
+            >
+              <LuPencil className="size-3 block text-[#a7aab2]" aria-hidden />
+              <span className={`text-[#a7aab2] font-sans text-xs font-medium leading-normal ${NOWRAP}`}>
+                Edit YAML
+              </span>
+              <span className={KEYCAP_DARK}>E</span>
+            </button>
+          ) : null}
         </div>
         <div className={`truncate text-[#ecedee] ${MONO} text-[15px] font-semibold leading-normal`}>
           {task.id}
@@ -383,17 +387,19 @@ function TaskInspector({
           </button>
         ) : null}
         <div className="flex w-full items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onStartRun}
-            className="flex h-8 justify-center items-center bg-[#ecedee] flex-1 rounded-lg px-2.5 py-0 gap-1.5"
-          >
-            <LuPlay className="size-3.5 block text-[#0c0d0f]" aria-hidden />
-            <span className={`text-[#0c0d0f] font-sans text-[13px] font-medium leading-normal ${NOWRAP}`}>
-              Start a run
-            </span>
-            <span className={KEYCAP_LIGHT}>S</span>
-          </button>
+          {mayDrive ? (
+            <button
+              type="button"
+              onClick={onStartRun}
+              className="flex h-8 justify-center items-center bg-[#ecedee] flex-1 rounded-lg px-2.5 py-0 gap-1.5"
+            >
+              <LuPlay className="size-3.5 block text-[#0c0d0f]" aria-hidden />
+              <span className={`text-[#0c0d0f] font-sans text-[13px] font-medium leading-normal ${NOWRAP}`}>
+                Start a run
+              </span>
+              <span className={KEYCAP_LIGHT}>S</span>
+            </button>
+          ) : null}
           {workshopHref ? (
             <a href={workshopHref} className={`${SECONDARY_BTN} px-2.5 gap-1.5`}>
               <LuHammer className="size-3.5 block text-[#a7aab2]" aria-hidden />
@@ -402,12 +408,14 @@ function TaskInspector({
               </span>
             </a>
           ) : null}
-          <button type="button" onClick={onDuplicate} className={`${SECONDARY_BTN} px-2.5 gap-1.5`}>
-            <LuCopy className="size-3.5 block text-[#a7aab2]" aria-hidden />
-            <span className={`text-[#ecedee] font-sans text-[13px] font-medium leading-normal ${NOWRAP}`}>
-              Duplicate
-            </span>
-          </button>
+          {mayDrive ? (
+            <button type="button" onClick={onDuplicate} className={`${SECONDARY_BTN} px-2.5 gap-1.5`}>
+              <LuCopy className="size-3.5 block text-[#a7aab2]" aria-hidden />
+              <span className={`text-[#ecedee] font-sans text-[13px] font-medium leading-normal ${NOWRAP}`}>
+                Duplicate
+              </span>
+            </button>
+          ) : null}
         </div>
       </div>
     </div>
@@ -421,6 +429,7 @@ export function TasksRedesign({
   taskId?: string;
   onNew: (path: string) => void;
 }) {
+  const mayDrive = useMay("drive");
   const { snapshot, error: catalogError, loading: catalogLoading } = useRunCatalog();
   const [tasks, setTasks] = useState<TaskListing[]>([]);
   const [pipelines, setPipelines] = useState<PipelineListing[]>([]);
@@ -674,7 +683,7 @@ export function TasksRedesign({
       {
         key: "s",
         scope: "tasks",
-        when: () => !dialogOpen && Boolean(selected),
+        when: () => mayDrive && !dialogOpen && Boolean(selected),
         handler: (e) => {
           e.preventDefault();
           startRun();
@@ -683,7 +692,7 @@ export function TasksRedesign({
       {
         key: "n",
         scope: "tasks",
-        when: () => !dialogOpen,
+        when: () => mayDrive && !dialogOpen,
         handler: (e) => {
           e.preventDefault();
           openCreate();
@@ -692,7 +701,7 @@ export function TasksRedesign({
       {
         key: "e",
         scope: "tasks",
-        when: () => !dialogOpen && Boolean(selected),
+        when: () => mayDrive && !dialogOpen && Boolean(selected),
         handler: (e) => {
           e.preventDefault();
           openEdit();
@@ -731,23 +740,27 @@ export function TasksRedesign({
         }
         actions={
           <>
-            <button type="button" onClick={openImport} className={`${SECONDARY_BTN} px-3 gap-2`}>
-              <LuGithub className="size-3.5 block text-[#a7aab2]" aria-hidden />
-              <span className={`text-[#ecedee] font-sans text-[13px] font-medium leading-normal ${NOWRAP}`}>
-                Import from issue
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={openCreate}
-              className="flex h-8 shrink-0 items-center bg-[#ecedee] rounded-lg px-3 py-0 gap-2"
-            >
-              <LuPlus className="size-3.5 block text-[#0c0d0f]" aria-hidden />
-              <span className={`text-[#0c0d0f] font-sans text-[13px] font-medium leading-normal ${NOWRAP}`}>
-                New task
-              </span>
-              <span className={KEYCAP_LIGHT}>N</span>
-            </button>
+            {mayDrive ? (
+              <button type="button" onClick={openImport} className={`${SECONDARY_BTN} px-3 gap-2`}>
+                <LuGithub className="size-3.5 block text-[#a7aab2]" aria-hidden />
+                <span className={`text-[#ecedee] font-sans text-[13px] font-medium leading-normal ${NOWRAP}`}>
+                  Import from issue
+                </span>
+              </button>
+            ) : null}
+            {mayDrive ? (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="flex h-8 shrink-0 items-center bg-[#ecedee] rounded-lg px-3 py-0 gap-2"
+              >
+                <LuPlus className="size-3.5 block text-[#0c0d0f]" aria-hidden />
+                <span className={`text-[#0c0d0f] font-sans text-[13px] font-medium leading-normal ${NOWRAP}`}>
+                  New task
+                </span>
+                <span className={KEYCAP_LIGHT}>N</span>
+              </button>
+            ) : null}
           </>
         }
       >

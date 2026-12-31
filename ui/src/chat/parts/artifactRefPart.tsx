@@ -5,6 +5,7 @@ import { parseUiPartArtifactRef } from "../../../../src/artifacts/uiPartArtifact
 import { ArtifactView } from "../../redesign/artifacts/ArtifactView";
 import { lookupUiPart, registerUiPart, type UiPartRendererProps } from "./registry";
 import { VisitorArtifact } from "./visitorArtifact";
+import { useMay } from "../../access";
 
 function projectFromFallback(url: string): string | undefined {
   try {
@@ -15,6 +16,7 @@ function projectFromFallback(url: string): string | undefined {
 }
 
 function PromoteSessionArtifact({ artifactKey, projectRoot }: { artifactKey: string; projectRoot?: string }) {
+  const mayDrive = useMay("drive");
   const [scope, setScope] = useState<"session" | "project" | "unknown">("unknown");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -35,7 +37,7 @@ function PromoteSessionArtifact({ artifactKey, projectRoot }: { artifactKey: str
       cancelled = true;
     };
   }, [artifactKey, projectRoot]);
-  if (scope !== "session") return null;
+  if (scope !== "session" || !mayDrive) return null;
   return (
     <button
       type="button"

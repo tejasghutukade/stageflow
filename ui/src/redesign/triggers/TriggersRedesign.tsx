@@ -43,6 +43,7 @@ import { TriggersInspector, TriggersInspectorEmpty } from "./TriggersInspector";
 import { NewTriggerModal } from "./NewTriggerModal";
 import { TriggerListRow } from "./TriggerListRow";
 import { ScopeGate } from "../../ScopeGate";
+import { useMay } from "../../access";
 
 const MONO = "font-['Geist_Mono',monospace]";
 const HEAD_LABEL = "text-[11px] font-medium uppercase tracking-[0.88px] text-[#8b8f98]";
@@ -121,6 +122,7 @@ export function TriggersRedesign({
   triggerId?: string;
   projectRoot?: string;
 }) {
+  const mayDrive = useMay("drive");
   const { snapshot } = useRunCatalog();
   const [triggers, setTriggers] = useState<TriggerListItem[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -280,7 +282,7 @@ export function TriggersRedesign({
         scope: "triggers",
         handler: (e) => {
           e.preventDefault();
-          setModal({ mode: "create", initial: null });
+          if (mayDrive) setModal({ mode: "create", initial: null });
         },
       },
       {
@@ -318,7 +320,7 @@ export function TriggersRedesign({
         handler: (e) => {
           if (!selected || !triggerFireState(selected).enabled) return;
           e.preventDefault();
-          void fireOne(selected);
+          if (mayDrive) void fireOne(selected);
         },
       },
       {
@@ -327,7 +329,7 @@ export function TriggersRedesign({
         handler: (e) => {
           if (!selected) return;
           e.preventDefault();
-          void toggleTrigger(selected);
+          if (mayDrive) void toggleTrigger(selected);
         },
       },
     ],
@@ -365,19 +367,21 @@ export function TriggersRedesign({
           </>
         }
         actions={
-          <button
-            type="button"
-            onClick={() => setModal({ mode: "create", initial: null })}
-            className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-[#ecedee] px-3 text-[#0c0d0f]"
-          >
-            <LuPlus className="size-3.5" aria-hidden />
-            <span className="whitespace-nowrap text-[13px] font-medium">New trigger</span>
-            <span
-              className={`rounded-sm border border-[#0c0d0f2e] px-[5px] ${MONO} text-[11px] text-[#5a5d66]`}
+          mayDrive ? (
+            <button
+              type="button"
+              onClick={() => setModal({ mode: "create", initial: null })}
+              className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-[#ecedee] px-3 text-[#0c0d0f]"
             >
-              N
-            </span>
-          </button>
+              <LuPlus className="size-3.5" aria-hidden />
+              <span className="whitespace-nowrap text-[13px] font-medium">New trigger</span>
+              <span
+                className={`rounded-sm border border-[#0c0d0f2e] px-[5px] ${MONO} text-[11px] text-[#5a5d66]`}
+              >
+                N
+              </span>
+            </button>
+          ) : null
         }
       >
         <label className="flex h-8 w-[260px] items-center gap-2 rounded-lg border border-[#ffffff1a] bg-[#1a1c21] px-2.5">
@@ -471,14 +475,16 @@ export function TriggersRedesign({
           {showEmpty ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-5 py-12">
               <p className="text-[13px] text-[#a7aab2]">No triggers in this catalog yet.</p>
-              <button
-                type="button"
-                onClick={() => setModal({ mode: "create", initial: null })}
-                className="flex h-8 items-center gap-2 rounded-lg bg-[#ecedee] px-3 text-[13px] font-medium text-[#0c0d0f]"
-              >
-                <LuPlus className="size-3.5" aria-hidden />
-                New trigger
-              </button>
+              {mayDrive ? (
+                <button
+                  type="button"
+                  onClick={() => setModal({ mode: "create", initial: null })}
+                  className="flex h-8 items-center gap-2 rounded-lg bg-[#ecedee] px-3 text-[13px] font-medium text-[#0c0d0f]"
+                >
+                  <LuPlus className="size-3.5" aria-hidden />
+                  New trigger
+                </button>
+              ) : null}
             </div>
           ) : null}
           {showFilterEmpty ? (

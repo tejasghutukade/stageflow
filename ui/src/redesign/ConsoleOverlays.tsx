@@ -171,7 +171,7 @@ export function ConsoleOverlays({
         initialPipelinePath={initialPipelinePath}
         initialProjectRoot={initialProjectRoot}
       />
-      <RunDialogRouteHost route={route} />
+      {mayDrive ? <RunDialogRouteHost route={route} /> : null}
     </>
   );
 }

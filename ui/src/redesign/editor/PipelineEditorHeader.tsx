@@ -10,6 +10,7 @@ import {
 import { catalogPath } from "../../routes";
 import { Keycap } from "../Keycap";
 import type { HeaderPills } from "./editorHeaderModel";
+import { useMay } from "../../access";
 
 export type PipelineEditorTabId = "editor" | "runs" | "history";
 
@@ -74,6 +75,7 @@ export function PipelineEditorHeader({
   saveLabel = "Save",
   mode = "pipeline",
 }: PipelineEditorHeaderProps) {
+  const mayDrive = useMay("drive");
   const stageMode = mode === "stage";
   return (
     <div className="flex h-fit w-full shrink-0 flex-col border-b border-b-[#ffffff12]">
@@ -195,28 +197,32 @@ export function PipelineEditorHeader({
                 />
                 Open in Workshop
               </a>
-              <button
-                type="button"
-                className={`${actionBtn} gap-1.5`}
-                onClick={onStartRun}
-              >
-                <LuPlay
-                  className="size-3.5 shrink-0 text-[#a7aab2]"
-                  aria-hidden
-                />
-                Start a run
-              </button>
+              {mayDrive ? (
+                <button
+                  type="button"
+                  className={`${actionBtn} gap-1.5`}
+                  onClick={onStartRun}
+                >
+                  <LuPlay
+                    className="size-3.5 shrink-0 text-[#a7aab2]"
+                    aria-hidden
+                  />
+                  Start a run
+                </button>
+              ) : null}
             </>
           ) : null}
-          <button
-            type="button"
-            className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-[#ecedee] px-3 font-sans text-[13px] font-medium text-[#0c0d0f] hover:bg-white disabled:cursor-default disabled:opacity-50"
-            disabled={saveDisabled}
-            onClick={onSave}
-          >
-            {saving ? "Saving…" : saveLabel}
-            <Keycap className="border-[#0c0d0f2e] text-[#4a4d55]">⌘S</Keycap>
-          </button>
+          {mayDrive ? (
+            <button
+              type="button"
+              className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-[#ecedee] px-3 font-sans text-[13px] font-medium text-[#0c0d0f] hover:bg-white disabled:cursor-default disabled:opacity-50"
+              disabled={saveDisabled}
+              onClick={onSave}
+            >
+              {saving ? "Saving…" : saveLabel}
+              <Keycap className="border-[#0c0d0f2e] text-[#4a4d55]">⌘S</Keycap>
+            </button>
+          ) : null}
         </div>
       </div>
       <div className="flex h-[38px] w-full items-end gap-5 px-5 py-0" role="tablist">

@@ -279,11 +279,13 @@ export function AppRail({
           ) : null}
         </div>
 
-        <UpdateRailItem
-          status={update.status}
-          onStatus={update.setStatus}
-          onReload={update.reload}
-        />
+        {mayManage ? (
+          <UpdateRailItem
+            status={update.status}
+            onStatus={update.setStatus}
+            onReload={update.reload}
+          />
+        ) : null}
 
         <div className="flex items-center">
         <a

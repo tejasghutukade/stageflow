@@ -40,6 +40,7 @@ import {
 import { LabelQueue } from "./LabelQueue";
 import { Chip, MONO_CLASS, TONE_TEXT } from "./ResultsParts";
 import { useAgentSession, useCaseResults, useStageRunExists } from "./useResultsData";
+import { useMay } from "../../../access";
 
 const LABEL = "text-[11px] font-medium uppercase tracking-wide text-[var(--sf-text-3)]";
 
@@ -52,6 +53,7 @@ function HumanLabel({
   onLabel: (graderId: string, label: "pass" | "fail" | null) => void;
   onQueue?: (graderId: string) => void;
 }) {
+  const mayDrive = useMay("drive");
   const pick = (label: "pass" | "fail") => onLabel(row.id, row.humanLabel === label ? null : label);
   return (
     <div className="flex items-center gap-2 pl-5 text-xs text-[var(--sf-text-3)]">
@@ -60,6 +62,7 @@ function HumanLabel({
         <button
           key={label}
           type="button"
+          disabled={!mayDrive}
           aria-pressed={row.humanLabel === label}
           onClick={() => pick(label)}
           className={`rounded border px-2 py-0.5 ${
@@ -74,7 +77,7 @@ function HumanLabel({
       {row.humanLabel !== null && row.ok !== null && (row.humanLabel === "pass") !== row.ok ? (
         <span className="text-[var(--sf-needs)]">Differs from the judge</span>
       ) : null}
-      {onQueue ? (
+      {onQueue && mayDrive ? (
         <button type="button" onClick={() => onQueue(row.id)} className="ml-auto underline hover:text-[var(--sf-text-1)]">
           Label more like this
         </button>
@@ -129,6 +132,7 @@ function SuggestionLine({
   suggestion: EvalSuggestion;
   onChanged: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const view = suggestionLine(suggestion);
@@ -161,7 +165,7 @@ function SuggestionLine({
           {view.lowText ? <span className="text-xs italic text-[var(--sf-text-2)]">{view.lowText}</span> : null}
           {view.acceptedNote ? <span className="text-xs text-[var(--sf-text-2)]">{view.acceptedNote}</span> : null}
         </div>
-        {view.pending ? (
+        {view.pending && mayDrive ? (
           <div className="flex gap-2">
             <button
               type="button"
@@ -202,6 +206,7 @@ function ReviewCard({
   vocabulary: string[];
   onSaved: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const [state, setState] = useState<ReviewState>(() => initReview(result));
   const [newTag, setNewTag] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -334,7 +339,7 @@ function ReviewCard({
           </span>
           <button
             type="button"
-            disabled={!canSave(state) || busy}
+            disabled={!mayDrive || !canSave(state) || busy}
             onClick={() => void save()}
             className="h-8 rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] font-medium text-[var(--sf-ground)] disabled:opacity-40"
           >
@@ -378,6 +383,7 @@ export function CaseDrawer({
   onReviewSaved: () => void;
   onSuggestionChanged?: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const { data, error, loading, reload } = useCaseResults(run.eval_run_id, caseId);
   const result = data ? selectRepeat(data.repeats, repeat) : null;
   const agentRun = isAgentRun(run);
@@ -688,16 +694,18 @@ export function CaseDrawer({
               Open stage run
             </button>
           ) : null}
-          <button
-            type="button"
-            disabled={rerun.busy || realTools}
-            title={realTools ? "This eval uses real tools. Run it from the Run dialog to confirm." : undefined}
-            onClick={() => void runAgain()}
-            className="flex h-8 items-center gap-2 rounded-lg border border-[var(--sf-hairline-strong)] px-3 text-[13px] font-medium text-[var(--sf-text-1)] disabled:opacity-50"
-          >
-            <LuRefreshCw className={`size-3.5 ${rerun.busy ? "animate-spin" : ""}`} aria-hidden />
-            {rerun.busy ? "Re-running…" : "Re-run this case"}
-          </button>
+          {mayDrive ? (
+            <button
+              type="button"
+              disabled={rerun.busy || realTools}
+              title={realTools ? "This eval uses real tools. Run it from the Run dialog to confirm." : undefined}
+              onClick={() => void runAgain()}
+              className="flex h-8 items-center gap-2 rounded-lg border border-[var(--sf-hairline-strong)] px-3 text-[13px] font-medium text-[var(--sf-text-1)] disabled:opacity-50"
+            >
+              <LuRefreshCw className={`size-3.5 ${rerun.busy ? "animate-spin" : ""}`} aria-hidden />
+              {rerun.busy ? "Re-running…" : "Re-run this case"}
+            </button>
+          ) : null}
           <span className="flex-1" />
           {datasetFile ? (
             <button

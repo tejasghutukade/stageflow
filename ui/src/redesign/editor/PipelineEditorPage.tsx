@@ -93,6 +93,7 @@ import { buildStageDraftPackage } from "./stageDraftPackage";
 import { useEditorStageStats } from "./useEditorStageStats";
 import { isPipelineYamlPath, type YamlParseError } from "./yamlEditorModel";
 import { YamlPanel } from "./YamlPanel";
+import { useMay } from "../../access";
 
 function editorPipelineKey(pipeline: {
   id: string;
@@ -165,6 +166,7 @@ export function PipelineEditorPage({
   stagePath: stagePathProp,
   projectRoot: projectRootProp,
 }: PipelineEditorPageProps) {
+  const mayDrive = useMay("drive");
   const stageMode = mode === "stage";
   const stageFilePath = stagePathProp
     ? normalizeYamlPath(stagePathProp)
@@ -918,7 +920,7 @@ export function PipelineEditorPage({
         allowInInput: true,
         handler: (event) => {
           event.preventDefault();
-          if (saveDisabled) return;
+          if (!mayDrive || saveDisabled) return;
           void onSave();
         },
       },
@@ -926,7 +928,7 @@ export function PipelineEditorPage({
         key: "a",
         scope: "pipelines",
         when: () =>
-          !stageMode && editorTab === "editor" && !!draft && !loading,
+          mayDrive && !stageMode && editorTab === "editor" && !!draft && !loading,
         handler: (event) => {
           event.preventDefault();
           onAddStage();

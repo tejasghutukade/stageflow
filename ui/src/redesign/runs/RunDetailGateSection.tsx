@@ -15,6 +15,7 @@ import { GateAnswerPanel, type GateAnswerActions } from "../gate/GateAnswerPanel
 import { GateDecisionBar } from "../inbox/GateDecisionBar";
 import { useHotkeys } from "../keys";
 import { ScopeGate } from "../../ScopeGate";
+import { useMay } from "../../access";
 
 function gatePromptAge(stage: StageSnapshot): string | undefined {
   for (let i = stage.events.length - 1; i >= 0; i -= 1) {
@@ -39,6 +40,7 @@ export function RunDetailGateSection({
   onAnswered?: () => void;
   onOpenArtifact?: (path: string) => void;
 }) {
+  const mayDrive = useMay("drive");
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState("");
   const [panelActions, setPanelActions] = useState<GateAnswerActions | null>(null);
@@ -72,7 +74,7 @@ export function RunDetailGateSection({
       {
         key: "1",
         scope: "run-detail-gate",
-        when: () => Boolean(showGate && panelActions && !panelActions.locked),
+        when: () => Boolean(mayDrive && showGate && panelActions && !panelActions.locked),
         handler: (e) => {
           e.preventDefault();
           void panelActions?.accept();
@@ -106,7 +108,7 @@ export function RunDetailGateSection({
         key: "mod+enter",
         scope: "run-detail-gate",
         allowInInput: true,
-        when: () => Boolean(showGate && panelActions && !panelActions.locked),
+        when: () => Boolean(mayDrive && showGate && panelActions && !panelActions.locked),
         handler: (e) => {
           e.preventDefault();
           void panelActions?.accept();

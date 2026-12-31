@@ -36,6 +36,7 @@ import { nextGateIndex } from "../redesign/inbox/inboxViews";
 import { useHotkeys } from "../redesign/keys";
 import { useStageRetry } from "../stageAction";
 import { ScopeGate } from "../ScopeGate";
+import { useMay } from "../access";
 
 const START_FRESH_CONFIRM =
   "Start a new run from the beginning? The failed run stays in history.";
@@ -55,6 +56,7 @@ export function InboxPage({
   onAgentApprovalDecided?: () => void;
   onOpenAgentSession?: (agentId: string, sessionId: string) => void;
 }) {
+  const mayDrive = useMay("drive");
   const catalog = useRunCatalogHandle();
   const { snapshot, error, loading } = useRunCatalog();
   const [tab, setTab] = useState<InboxTab>(() => parseInboxTabFromHash());
@@ -223,6 +225,7 @@ export function InboxPage({
         key: "r",
         scope: "inbox",
         when: () =>
+          mayDrive &&
           tab === "failed" &&
           Boolean(selectedRun?.failed_stage_id) &&
           !retryingStageIds.has(selectedRun!.failed_stage_id!),
@@ -250,7 +253,7 @@ export function InboxPage({
       {
         key: "1",
         scope: "inbox-gate",
-        when: () => Boolean(gateHotkeys && !gateHotkeys.locked),
+        when: () => Boolean(mayDrive && gateHotkeys && !gateHotkeys.locked),
         handler: (e) => {
           e.preventDefault();
           gateHotkeys?.accept();
@@ -260,7 +263,7 @@ export function InboxPage({
         key: "3",
         scope: "inbox-gate",
         when: () =>
-          Boolean(gateHotkeys && !gateHotkeys.locked && gateHotkeys.canReject),
+          Boolean(mayDrive && gateHotkeys && !gateHotkeys.locked && gateHotkeys.canReject),
         handler: (e) => {
           e.preventDefault();
           gateHotkeys?.reject();

@@ -19,6 +19,7 @@ import { CalibrationChip } from "./CalibrationChip";
 import { Card, Chip, ButtonLike, MONO_CLASS } from "./ResultsParts";
 import { isAgentRun } from "../agentRun";
 import { copyText, downloadRunExport } from "./resultsApi";
+import { useMay } from "../../../access";
 
 function Rows({ rows }: { rows: ConfigRow[] }) {
   return (
@@ -55,6 +56,7 @@ export function ConfigTab({
   rerunBusy: boolean;
   rerunError: string | null;
 }) {
+  const mayDrive = useMay("drive");
   const [copied, setCopied] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const dataset = datasetCard(run);
@@ -162,10 +164,12 @@ export function ConfigTab({
               <LuDownload className="size-3.5" aria-hidden />
               Export JSON
             </ButtonLike>
-            <ButtonLike primary disabled={rerunBusy} onClick={onRerun}>
-              <LuRefreshCw className="size-3.5" aria-hidden />
-              Re-run with these settings
-            </ButtonLike>
+            {mayDrive ? (
+              <ButtonLike primary disabled={rerunBusy} onClick={onRerun}>
+                <LuRefreshCw className="size-3.5" aria-hidden />
+                Re-run with these settings
+              </ButtonLike>
+            ) : null}
           </div>
         </div>
         {note ? <p className="text-xs text-[var(--sf-needs)]">{note}</p> : null}

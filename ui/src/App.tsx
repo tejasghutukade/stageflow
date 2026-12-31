@@ -72,6 +72,7 @@ import {
   type NotifyPreference,
 } from "./useWaitingNotifications";
 import { ScopeGate } from "./ScopeGate";
+import { useMay } from "./access";
 
 function ConsoleRoot() {
   const redesignOn = useRedesign();
@@ -115,6 +116,10 @@ function ConsoleRoot() {
     };
   }, []);
 
+  // Connecting a provider changes the Host, so a caller below manage is not sent to do it.
+  const mayManage = useMay("manage");
+  const needsConnect = authBoot === "needs_connect" && mayManage;
+
   const { approvals: agentApprovals, refresh: refreshAgentApprovals } = useAgentApprovals();
   const waitingCount = waitingView(snapshot).length + agentApprovals.length;
   const inFlightCount = bucketViews(snapshot).inFlight.length;
@@ -152,10 +157,10 @@ function ConsoleRoot() {
   const homeAfterConnect = "/inbox";
 
   useEffect(() => {
-    if (authBoot !== "needs_connect") return;
+    if (!needsConnect) return;
     if (route.name === "settings" || route.name === "connect") return;
     go("/connect");
-  }, [authBoot, route.name, go]);
+  }, [needsConnect, route.name, go]);
 
   let content;
   if (route.name === "overview") {
@@ -363,14 +368,21 @@ function ConsoleRoot() {
     content = <ScopeGate need="manage" hide>{content}</ScopeGate>;
   } else if (route.name === "identity" || route.name === "a2a") {
     content = <ScopeGate need="manage">{content}</ScopeGate>;
-  } else if (route.name === "workshop" || route.name === "evalNew" || route.name === "evalEdit") {
+  } else if (route.name === "connect") {
+    content = <ScopeGate need="manage">{content}</ScopeGate>;
+  } else if (route.name === "workshop" || route.name === "evalNew" || route.name === "evalEdit" || route.name === "agentCreate") {
     content = <ScopeGate need="drive" hide>{content}</ScopeGate>;
-  } else if (route.name === "stage" || route.name === "guide") {
+  } else if (
+    route.name === "stage" ||
+    route.name === "guide" ||
+    (route.name === "agent" && route.screen === "edit") ||
+    (route.name === "functions" && (route.functionId !== undefined || route.creating === true))
+  ) {
     content = <ScopeGate need="drive">{content}</ScopeGate>;
   }
 
   if (
-    authBoot === "needs_connect" &&
+    needsConnect &&
     route.name !== "settings" &&
     route.name !== "connect"
   ) {
