@@ -66,8 +66,9 @@ function warningPillLabel(count: number): string {
   return count === 1 ? "1 warning" : `${count} warnings`;
 }
 
-export function editorReadOnlyNotice(readOnly: boolean): string | null {
-  return readOnly ? "Examples are read-only — Save copy to Workspace" : null;
+/** `onePlace`: the Host has one project or picks the files, so the copy's destination is not named. */
+export function editorReadOnlyNotice(readOnly: boolean, onePlace = false): string | null {
+  return readOnly ? `Examples are read-only — ${editorSaveLabel(true, true, onePlace)}` : null;
 }
 
 export function editorIncludeNotice(hasInclude: boolean): string | null {
@@ -77,18 +78,19 @@ export function editorIncludeNotice(hasInclude: boolean): string | null {
 }
 
 export function editorHeaderNotice(input: {
+  onePlace?: boolean;
   readOnly: boolean;
   hasInclude: boolean;
 }): string | null {
   const parts = [
-    editorReadOnlyNotice(input.readOnly),
+    editorReadOnlyNotice(input.readOnly, input.onePlace),
     editorIncludeNotice(input.hasInclude),
   ].filter((value): value is string => Boolean(value));
   return parts.length > 0 ? parts.join(" ") : null;
 }
 
-export function editorSaveLabel(readOnly: boolean, dirty: boolean): string {
-  if (readOnly && dirty) return "Save copy to Workspace";
+export function editorSaveLabel(readOnly: boolean, dirty: boolean, onePlace = false): string {
+  if (readOnly && dirty) return onePlace ? "Save a copy" : "Save copy to Workspace";
   return "Save";
 }
 

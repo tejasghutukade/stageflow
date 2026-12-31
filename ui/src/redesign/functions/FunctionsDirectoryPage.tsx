@@ -16,6 +16,7 @@ import { filterFunctions, kindCounts, searchFunctions, type FunctionDirectoryKin
 import { FUNCTION_KINDS, KIND_META, KindPill, relativeTime } from "./functionKinds";
 import { deleteUnreferenced } from "./functionsPageModel";
 import { useMay } from "../../access";
+import { itemName, useFileChoice } from "../../hostPlaces";
 
 const GRID = "grid grid-cols-[minmax(0,1fr)_150px_90px_110px_28px_14px] items-center gap-4 px-4 min-w-[720px]";
 
@@ -171,6 +172,7 @@ function DeleteDialog({
   onClose: () => void;
 }) {
   const blocked = usages !== null && usages.length > 0;
+  const fileChoice = useFileChoice();
   return (
     <Dialog
       title={`Delete ${displayName(row)}?`}
@@ -197,7 +199,7 @@ function DeleteDialog({
             <ListGroup>
               {usages.map((usage) => (
                 <div key={`${usage.kind}:${usage.path}`} className="flex items-center justify-between gap-3 px-3 py-2">
-                  <span className={`${MONO} min-w-0 truncate text-xs text-[var(--sf-text-1)]`}>{usage.path}</span>
+                  <span className={`${MONO} min-w-0 truncate text-xs text-[var(--sf-text-1)]`}>{fileChoice ? usage.path : itemName(usage.path)}</span>
                   <span className="shrink-0 text-[11px] text-[var(--sf-text-3)]">{usage.kind}</span>
                 </div>
               ))}
@@ -205,7 +207,7 @@ function DeleteDialog({
           </>
         ) : (
           <p className="text-[13px] leading-normal text-[var(--sf-text-2)]">
-            This removes the function and its definition file. It can only be deleted when no stage, pipeline or agent references it.
+            This removes the function{fileChoice ? " and its definition file" : ""}. It can only be deleted when no stage, pipeline or agent references it.
           </p>
         )}
         {error && !blocked ? (

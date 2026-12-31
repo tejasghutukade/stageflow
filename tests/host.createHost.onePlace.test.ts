@@ -72,6 +72,28 @@ describe("createHost({ fileChoice })", () => {
     expect(tasks.body.tasks.map((t: { id: string }) => t.id)).toEqual(["demo"]);
   });
 
+  it.each([
+    ["sf init", "  pipelines: [pipelines, workshop]\n  tasks: [tasks, workshop]\n"],
+    ["pipelines-only", "  pipelines: [pipelines]\n  tasks: [tasks]\n"],
+  ])("lists the pipeline it just saved in a project with a %s manifest", async (_name, catalog) => {
+    const { call, own } = await onePlace();
+    await writeFile(path.join(own, "stageflow.yaml"), `version: 1\ncatalog:\n${catalog}`);
+    expect((await call("POST", "/api/stages", { id: "review", system_prompt: "Look.", model })).status).toBe(201);
+    const made = await call("POST", "/api/pipelines", { id: "rev", stages: [{ id: "review" }] });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const listed = await call("GET", "/api/pipelines");
+    expect(listed.body.pipelines.map((p: { id: string }) => p.id)).toContain("rev");
+  });
+
+  it("refuses a pipeline name that a saved pipeline in another folder has", async () => {
+    const { call, own } = await onePlace();
+    await call("POST", "/api/tasks", { id: "seed", goal: "Registers the root" });
+    expect((await call("POST", "/api/drafts/create", { draft: draft("flow") })).status).toBe(201);
+    await call("POST", "/api/stages", { id: "review", system_prompt: "Look.", model });
+    expectNameInUse(await call("POST", "/api/pipelines", { id: "flow", stages: [{ id: "review" }] }), "Pipeline", "flow");
+    await expect(read(own, "flow.pipeline.yaml")).rejects.toThrow();
+  });
+
   it("never writes a stage over a file that holds something else", async () => {
     const { call, own } = await onePlace();
     await call("GET", "/api/tasks");

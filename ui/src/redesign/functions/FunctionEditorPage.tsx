@@ -1,4 +1,4 @@
-import { useFileChoice } from "../../hostPlaces";
+import { itemName, useFileChoice } from "../../hostPlaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LuCheck, LuCopy, LuTrash2, LuTriangleAlert } from "react-icons/lu";
 import {
@@ -552,8 +552,8 @@ export function FunctionEditorPage({
                       <span className="text-xs leading-[1.33333] text-[var(--sf-text-1)]">Still used by {usages.length === 1 ? "1 place" : `${usages.length} places`}. Detach it first:</span>
                       <ul className="flex flex-col gap-0.5">
                         {usages.slice(0, 4).map((usage) => (
-                          <li key={`${usage.kind}:${usage.path}`} className={`${MONO} truncate text-[11px] text-[var(--sf-text-2)]`} title={usage.path}>
-                            {usage.path}
+                          <li key={`${usage.kind}:${usage.path}`} className={`${MONO} truncate text-[11px] text-[var(--sf-text-2)]`} title={fileChoice ? usage.path : undefined}>
+                            {fileChoice ? usage.path : itemName(usage.path)}
                           </li>
                         ))}
                         {usages.length > 4 ? <li className="text-[11px] text-[var(--sf-text-3)]">+{usages.length - 4} more</li> : null}
@@ -564,7 +564,7 @@ export function FunctionEditorPage({
                     </>
                   ) : (
                     <>
-                      <span className="text-xs leading-[1.33333] text-[var(--sf-text-1)]">Remove {diskPath}? History stays readable.</span>
+                      <span className="text-xs leading-[1.33333] text-[var(--sf-text-1)]">Remove {fileChoice ? diskPath : draft.name || draft.id}? History stays readable.</span>
                       <div className="flex gap-2">
                         <button type="button" onClick={() => void remove()} className="text-xs font-medium text-[var(--sf-fail)]">
                           Delete
@@ -855,20 +855,22 @@ export function FunctionEditorPage({
 
       <PageFooter
         left={
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate">
-              {isNew ? `${diskPath} · not saved yet` : `${diskPath} · revision ${revision} saved`}
+          fileChoice ? (
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate">
+                {isNew ? `${diskPath} · not saved yet` : `${diskPath} · revision ${revision} saved`}
+              </span>
+              <button
+                type="button"
+                onClick={copyDiskPath}
+                className="shrink-0 text-[var(--sf-text-3)] hover:text-[var(--sf-text-1)]"
+                aria-label="Copy path"
+                title="Copy path"
+              >
+                <LuCopy aria-hidden className="size-3" />
+              </button>
             </span>
-            <button
-              type="button"
-              onClick={copyDiskPath}
-              className="shrink-0 text-[var(--sf-text-3)] hover:text-[var(--sf-text-1)]"
-              aria-label="Copy path"
-              title="Copy path"
-            >
-              <LuCopy aria-hidden className="size-3" />
-            </button>
-          </span>
+          ) : isNew ? "Not saved yet" : `Revision ${revision} saved`
         }
         right="⌘S to save"
       />

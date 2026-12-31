@@ -1,5 +1,7 @@
 import type {
   CatalogRootKind,
+  CreateDraftPackageInput,
+  CreateDraftPackageResult,
   DraftFileHashes,
   DraftPackagePayload,
   DraftValidationResult,
@@ -10,6 +12,7 @@ import { parseHash, pipelinePath } from "../../routes";
 import { locateFindingField } from "../workshop/inspector/stageFields";
 import {
   catalogSaveBindingFromRelativePath,
+  defaultPackageDirectory,
   draftOriginFromResponse,
   type DraftOrigin,
 } from "../workshop/workshopPageModel";
@@ -339,6 +342,39 @@ export function isDraftFileChangedError(
 
 export function isDraftIdCollisionError(result: DraftPackageSaveError): boolean {
   return result.status === 409 && result.code !== "FILE_CHANGED";
+}
+
+/** Saves a read-only pipeline as a new package in the default project, asking once for another name if it is taken. */
+export async function createReadOnlyCopy(input: {
+  draft: DraftPackagePayload;
+  fileChoice: boolean;
+  oneProject: boolean;
+  pipelineFilename?: string;
+  create: (request: CreateDraftPackageInput) => Promise<CreateDraftPackageResult>;
+  prompt: (message: string, suggestion: string) => string | null;
+}): Promise<{ draft: DraftPackagePayload; result: CreateDraftPackageResult }> {
+  const { fileChoice, create } = input;
+  // A Host that picks the files is sent no folder or file name.
+  const directory = (id: string) => (fileChoice ? defaultPackageDirectory("workspace", id) : "");
+  let draft = input.draft;
+  let result = await create({
+    directory: directory(draft.pipeline.id),
+    pipelineFilename: fileChoice ? input.pipelineFilename : undefined,
+    draft,
+  });
+  if (!result.ok && isDraftIdCollisionError(result)) {
+    const word = fileChoice ? "id" : "name";
+    const where = fileChoice && !input.oneProject ? " in Workspace" : "";
+    const id = input.prompt(
+      `A pipeline with this ${word} already exists${where}. Enter a new pipeline ${word}:`,
+      `${draft.pipeline.id}-copy`,
+    )?.trim();
+    if (id) {
+      draft = { ...draft, pipeline: { ...draft.pipeline, id } };
+      result = await create({ directory: directory(id), draft });
+    }
+  }
+  return { draft, result };
 }
 
 export function draftPackageClipboardText(

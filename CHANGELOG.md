@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.73.81] - 2026-12-31
 
 ### Added
-- `createHost({ fileChoice: false })`: the Host picks the folder and file names of what a user creates, from the item's id, without writing over anything. It is reported as the `file_choice` capability. The console then asks for no folder or file name and shows no file paths when pipelines, stages, tasks, agents, functions, triggers, evals and datasets are created, edited and run. Over the API and MCP, `directory`, `pipeline_directory`, `filename` and `pipelineFilename` may be left out. The default (`true`) is unchanged. ([#374](https://github.com/tejasghutukade/stageflow/issues/374))
+- `createHost({ fileChoice: false })`: the Host picks the folder and file names of what a user creates, from the item's id, without writing over anything. It is reported as the `file_choice` capability. A run is saved as a pipeline and task without paths. The console then asks for no folder or file name and shows no file paths when pipelines, stages, tasks, agents, functions, triggers, evals and datasets are created, edited and run. Over the API and MCP, `directory`, `pipeline_directory`, `filename` and `pipelineFilename` may be left out. The default (`true`) is unchanged. ([#374](https://github.com/tejasghutukade/stageflow/issues/374))
 
 ### Changed
 - On a Host with one project the console shows no project list, name or column, and the save dialog hides a project list with one entry.

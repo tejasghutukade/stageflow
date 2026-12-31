@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { OwnerRoots } from "../src/agents/ownerRoots.js";
 import { loadPipeline, loadPipelineFromObject } from "../src/config/loadPipeline.js";
 import { scanCatalogPaths } from "../src/config/scanCatalogPaths.js";
 import { loadStageflowManifestOutcome } from "../src/config/loadStageflowManifest.js";
@@ -105,6 +106,22 @@ describe("save an inline run to the catalog", () => {
       expect(result).toMatchObject({ ok: true, pipeline_path: "mine/x.pipeline.yaml" });
       expect(await exists(path.join(project, "mine/x.pipeline.yaml"))).toBe(true);
       expect(await exists(path.join(project, "_inline.pipeline.yaml"))).toBe(false);
+    }));
+
+  it("picks the folders itself and reports a taken name as a name when the Host picks files", () =>
+    withIsolatedHome(async () => {
+      const { project, store, save } = await setup();
+      new OwnerRoots({ hostOwner: LOCAL_OWNER, cwd: project, store, hostPlacesFiles: true });
+      expect(await save()).toMatchObject({
+        ok: true,
+        pipeline_path: "existing/inline-demo.pipeline.yaml",
+        task_path: "existing/demo-task.task.yaml",
+      });
+      expect(await save()).toMatchObject({ ok: false, status: 409, error: 'Pipeline name "inline-demo" is already in use' });
+
+      await rm(path.join(project, "existing/inline-demo.pipeline.yaml"));
+      expect(await save()).toMatchObject({ ok: false, status: 409, error: 'Task name "demo-task" is already in use' });
+      expect(await exists(path.join(project, "existing/inline-demo.pipeline.yaml"))).toBe(false);
     }));
 
   it("never overwrites, and leaves nothing behind when the task cannot be written", () =>

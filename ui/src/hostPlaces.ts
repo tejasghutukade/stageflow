@@ -45,6 +45,11 @@ export function useFileChoice(): boolean {
   return capabilityAvailable(useHostInfo(), "file_choice");
 }
 
+/** What a file holds, by name, for a console that shows no file paths. */
+export function itemName(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/(\.(pipeline|task|agent|function|trigger|eval|dataset))?\.(ya?ml|jsonl|js)$/, "");
+}
+
 export function setOneProjectForTests(value: boolean | null): void {
   pinned = value !== null;
   publish(value ?? false);

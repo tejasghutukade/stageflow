@@ -1,4 +1,4 @@
-import { useFileChoice } from "../../hostPlaces";
+import { itemName, useFileChoice } from "../../hostPlaces";
 import { useEffect, useState } from "react";
 import { LuFileText, LuSave } from "react-icons/lu";
 import {
@@ -58,7 +58,7 @@ export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onC
     setSaving(true);
     setError(null);
     try {
-      setSaved(await saveRunCatalog(run.run_id, { pipeline_path: pipelinePath, task_path: taskPath }));
+      setSaved(await saveRunCatalog(run.run_id, fileChoice ? { pipeline_path: pipelinePath, task_path: taskPath } : {}));
       setSnapshot(await fetchRunCatalogSnapshot(run.run_id));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -92,7 +92,7 @@ export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onC
                     }`}
                     onClick={() => setSelectedPath(file.path)}
                   >
-                    <span className={`${MONO} break-all text-[12px] text-[var(--sf-text-1)]`}>{fileChoice ? file.path : file.path.split("/").pop()?.replace(/(\.\w+)?\.ya?ml$/, "")}</span>
+                    <span className={`${MONO} break-all text-[12px] text-[var(--sf-text-1)]`}>{fileChoice ? file.path : itemName(file.path)}</span>
                     <span className={`text-[11px] ${toneClass(runCatalogDiskStatusTone(file.disk_status))}`}>
                       {runCatalogDiskStatusLabel(file.disk_status)}
                     </span>
@@ -131,14 +131,18 @@ export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onC
                 void onSave();
               }}
             >
-              <label className="flex flex-col gap-1">
-                <span className={LABEL}>Pipeline file</span>
-                <input className={`${INPUT} ${MONO}`} value={pipelinePath} onChange={(e) => setPipelinePath(e.target.value)} />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className={LABEL}>Task file</span>
-                <input className={`${INPUT} ${MONO}`} value={taskPath} onChange={(e) => setTaskPath(e.target.value)} />
-              </label>
+              {fileChoice ? (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className={LABEL}>Pipeline file</span>
+                    <input className={`${INPUT} ${MONO}`} value={pipelinePath} onChange={(e) => setPipelinePath(e.target.value)} />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className={LABEL}>Task file</span>
+                    <input className={`${INPUT} ${MONO}`} value={taskPath} onChange={(e) => setTaskPath(e.target.value)} />
+                  </label>
+                </>
+              ) : null}
               {mayDrive ? (
                 <button type="submit" disabled={saving} className={`${BTN_PRIMARY} self-end`}>
                   <LuSave className="size-3.5" aria-hidden />

@@ -7,6 +7,9 @@ import {
   resolveCatalogRelativePath,
   resolveWritableCatalogRoot,
 } from "../config/catalogRelativePath.js";
+import { hostPlacesFiles, kindDirectory, scanPaths } from "../config/hostPlacement.js";
+import { nameInUse } from "../config/nameInUse.js";
+import { findCatalogPathById } from "../runtime/triggerCatalog.js";
 import { ensureCatalogScanRoot } from "../config/ensureCatalogScanRoot.js";
 import type { ValidationFinding } from "../config/validateCatalog.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
@@ -83,8 +86,8 @@ export async function saveRunCatalog(
   }
 
   const defaults = defaultSavePaths(meta);
-  const pipelinePath = body.pipeline_path?.trim() || defaults.pipeline_path;
-  const taskPath = body.task_path?.trim() || defaults.task_path;
+  let pipelinePath = body.pipeline_path?.trim() || defaults.pipeline_path;
+  let taskPath = body.task_path?.trim() || defaults.task_path;
   const badPath = checkPath(pipelinePath, "pipeline") ?? checkPath(taskPath, "task");
   if (badPath) return badPath;
 
@@ -113,11 +116,33 @@ export async function saveRunCatalog(
     }
     const projectRoot = wireRoot.project_root;
 
+    // A Host that picks file names picks the folders too, and a taken name is reported as a name.
+    const picks = hostPlacesFiles(store);
+    const names = [
+      { kind: "Pipeline", id: meta.pipeline_id, given: body.pipeline_path },
+      { kind: "Task", id: meta.task_id ?? meta.pipeline_id, given: body.task_path },
+    ] as const;
+    if (picks) {
+      if (!body.pipeline_path?.trim()) {
+        pipelinePath = `${await kindDirectory(wireRoot.path, "pipelines", "pipelines")}/${names[0].id}.pipeline.yaml`;
+      }
+      if (!body.task_path?.trim()) taskPath = `${await kindDirectory(wireRoot.path, "tasks", "tasks")}/${names[1].id}.task.yaml`;
+    }
+
     const write = async (): Promise<SaveRunCatalogResult> => {
       const files = [
         { inputPath: pipelinePath, content: inlinePipelineYaml(meta.inline_pipeline!) },
         { inputPath: taskPath, content: taskYaml.endsWith("\n") ? taskYaml : `${taskYaml}\n` },
       ];
+      if (picks) {
+        const scanned = await scanPaths(wireRoot.path);
+        for (const [index, listed] of [scanned?.pipelinePaths, scanned?.taskPaths].entries()) {
+          const name = names[index]!;
+          if (!name.given?.trim() && listed && (await findCatalogPathById(listed, name.id))) {
+            return { ok: false, status: 409, error: nameInUse(name.kind, name.id), code: "catalog_file_exists" };
+          }
+        }
+      }
       for (const file of files) resolveCatalogRelativePath({ inputPath: file.inputPath, projectRoot, roots });
 
       const written: string[] = [];
@@ -131,6 +156,10 @@ export async function saveRunCatalog(
         });
         if (!result.ok) {
           await rollback();
+          const name = names[written.length]!;
+          if (picks && !name.given?.trim() && result.code === "catalog_file_exists") {
+            return { ok: false, status: 409, error: nameInUse(name.kind, name.id), code: result.code };
+          }
           return {
             ok: false,
             status: catalogFileErrorStatus(result.code),
