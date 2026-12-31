@@ -17,6 +17,7 @@ import { withDeadline } from "../effect/time.js";
 import type { ModelAccess, ModelAttribution, ModelPurpose } from "../models/modelAccess.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { withExecEnv } from "../toolExecutor/execEnv.js";
+import { STAGE_BUILTIN_TOOL_NAMES } from "../tools/stageToolNames.js";
 import type { ToolExecutor } from "../toolExecutor/types.js";
 import type { IndependenceLevel } from "../types/stage.js";
 import { addModelUsage, emptyStageUsage, type StageUsage } from "../types/usage.js";
@@ -28,11 +29,11 @@ import {
 import { attachIsolatedMcp, type IsolatedMcpAttach, type IsolatedMcpAttachOptions } from "./piIsolatedMcp.js";
 import { assemblePiSessionLoader, createPiSessionContext } from "./piSessionAssembly.js";
 import { createPiAgentSession } from "./piSessionFactory.js";
-import { createStageFileTools } from "./stageFileTools.js";
+import { createStageFileTools, type MissingFileHint } from "./stageFileTools.js";
 import type { WorkingTreeWorkspaceLabel } from "./sandboxPiTools.js";
 
 /** The built-in file and shell tool names a session step binds to its executor. */
-export const SESSION_BUILTIN_TOOL_NAMES = ["read", "bash", "write", "edit", "grep", "find", "ls"] as const;
+export const SESSION_BUILTIN_TOOL_NAMES = STAGE_BUILTIN_TOOL_NAMES;
 
 /**
  * Built-in `read`, `write`, `edit`, `bash`, `grep`, `find` and `ls`, all bound to one executor. With `env`, every
@@ -44,6 +45,8 @@ export type SessionBuiltinTools = {
   readonlyDir?: string;
   missingFileGuidance?: string;
   workspaceLabel?: WorkingTreeWorkspaceLabel;
+  /** Replaces a `read` or `edit` "file not found" error for a path the caller knows better. */
+  missingFileHint?: MissingFileHint;
 };
 
 export type SessionToolSpec = {
@@ -278,13 +281,14 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       return fail({ kind: "tools_rejected", message: spec });
     }
     // Pi keeps each built-in's allowlist slot but runs the last custom tool with the same name; caller customs must follow builtins.
-    const { executor, env, readonlyDir, missingFileGuidance, workspaceLabel } = spec.builtins;
+    const { executor, env, readonlyDir, missingFileGuidance, workspaceLabel, missingFileHint } = spec.builtins;
     const customTools: ToolDefinition[] = [
       ...createStageFileTools({
         executor: env !== undefined ? withExecEnv(executor, env) : executor,
         ...(readonlyDir !== undefined ? { readonlyDir } : {}),
         ...(missingFileGuidance !== undefined ? { missingFileGuidance } : {}),
         ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
+        ...(missingFileHint !== undefined ? { missingFileHint } : {}),
       }),
       ...spec.custom,
     ];

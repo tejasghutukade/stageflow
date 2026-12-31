@@ -3,6 +3,7 @@ import type { RunStageOutcome } from "./stageRunner.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import type { DerivedBindingKind } from "./stageRoots.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 
 export const SF_STAGE_WORKER = "SF_STAGE_WORKER";
 /** The Host owner id of the Host that started the worker. */
@@ -43,6 +44,8 @@ export type StageWorkerInput = {
   skipGates?: boolean;
   env?: Record<string, string>;
   bindingKind?: DerivedBindingKind;
+  /** The launching Host's limit on built-in stage tools. */
+  builtinTools?: readonly StageBuiltinToolName[];
 };
 
 export type StageWorkerResult =

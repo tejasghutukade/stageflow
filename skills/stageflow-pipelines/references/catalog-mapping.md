@@ -95,7 +95,7 @@ A stage asks a person with the `ask_operator` tool, which exists only when the s
 - **Advisory gate:** `gate_kinds` only. The agent may ask, but nothing forces it.
 - **Load-bearing gate:** `gate_kinds` plus `verify: [{ id: <id>, type: gate, kind: <kind> }]`. A success emit without an accepted or answered exchange is rejected. The `kind` must appear in `gate_kinds`.
 
-`ask_operator` never completes a stage; only `emit_stage_envelope` does. The prompt sequence is: write the artifact, ask, revise and ask again on reject in the same attempt, and emit only after accept. `artifact_backed` paths are the run-relative paths that `write_stage_artifact` returns, never checkout paths.
+To revise after a reject, the stage changes the file with `edit_stage_artifact`. `ask_operator` never completes a stage; only `emit_stage_envelope` does. The prompt sequence is: write the artifact, ask, revise and ask again on reject in the same attempt, and emit only after accept. `artifact_backed` paths are the run-relative paths that `write_stage_artifact` returns, never checkout paths.
 
 ## Review, then fix, then approve
 

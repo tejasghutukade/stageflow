@@ -3,6 +3,7 @@ import { ownerScope } from "../owner/ownerScope.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { resolveStagePort } from "../agent/resolveStagePort.js";
+import { withStageBuiltinTools } from "../agent/port.js";
 import { asAgentBackendId } from "../agent/agentBackend.js";
 import { loadStageflowManifestOutcome } from "../config/loadStageflowManifest.js";
 import { loadNamedSecretsFromAttemptDir } from "../logging/namedSecrets.js";
@@ -95,13 +96,16 @@ async function runStageWorkerForRun(
   const dag = meta.pipeline_dag ?? loaded.dag;
 
   const manifestOutcome = await stageWorkerAttempt(() => loadStageflowManifestOutcome(input.rootDir));
-  const agent = resolveStagePort({
-    global: manifestOutcome.ok
-      ? asAgentBackendId(manifestOutcome.value.manifest.agent)
-      : undefined,
-    pipeline: asAgentBackendId(loaded.pipeline.agent),
-    stage: asAgentBackendId(stage.agent),
-  });
+  const agent = withStageBuiltinTools(
+    resolveStagePort({
+      global: manifestOutcome.ok
+        ? asAgentBackendId(manifestOutcome.value.manifest.agent)
+        : undefined,
+      pipeline: asAgentBackendId(loaded.pipeline.agent),
+      stage: asAgentBackendId(stage.agent),
+    }),
+    input.builtinTools,
+  );
   const workspaceDir = store.getWorkspaceDir(input.runId);
   const checkoutRoot = meta.checkout_root;
   const binding =

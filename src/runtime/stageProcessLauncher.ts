@@ -38,6 +38,7 @@ import {
   type StageWorkerResult,
 } from "./stageWorkerProtocol.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
+import type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { createEmailHost, emailWorkerEnvironment, stageEmail, validateStageEmailAccounts, type EmailHost } from "../email/host.js";
 import { ChannelError } from "../channels/errors.js";
@@ -125,6 +126,8 @@ type TrackedChild = ActiveStageProcess & {
 };
 
 export type StageProcessLauncherOptions = {
+  /** The Host's limit on built-in stage tools, passed to each worker. */
+  builtinTools?: readonly StageBuiltinToolName[];
   maxActiveStageProcesses?: number;
   env?: Record<string, string | undefined>;
   cliEntry?: string;
@@ -426,6 +429,7 @@ export class StageProcessLauncher {
   private readonly createEmailHostFn: (cwd: string, owner: OwnerScope) => EmailHost;
   private readonly emailHosts = new Map<string, EmailHost>();
   private readonly memoryStore: MemoryStorePort | undefined;
+  private readonly builtinTools: readonly StageBuiltinToolName[] | undefined;
   private readonly channelHostSource: ((owner: OwnerScope) => ChannelHost | undefined) | undefined;
   private readonly channelHosts = new Map<string, ChannelHost>();
 
@@ -457,6 +461,7 @@ export class StageProcessLauncher {
 
   constructor(options: StageProcessLauncherOptions = {}) {
     this.env = options.env ?? process.env;
+    this.builtinTools = options.builtinTools;
     this.explicitChildExtras =
       options.env !== undefined && options.env !== process.env
         ? Object.fromEntries(
@@ -819,6 +824,9 @@ export class StageProcessLauncher {
     }
     if (input.skipGates) {
       args.push("--skip-gates");
+    }
+    if (this.builtinTools !== undefined) {
+      args.push("--builtin-tools", this.builtinTools.join(","));
     }
 
     if (this.cancelledRuns.has(input.runId)) {

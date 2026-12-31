@@ -270,7 +270,7 @@ describe("stage skill invoke prefix", () => {
     );
   });
 
-  it("unbound prompt prefers write_stage_artifact under attempt artifacts", () => {
+  it("unbound prompt names write_stage_artifact under attempt artifacts", () => {
     const prompt = composeStageUserPrompt(
       {
         owner: LOCAL_OWNER,
@@ -290,7 +290,7 @@ describe("stage skill invoke prefix", () => {
 
     expect(prompt).toContain("stages/hamilton-weather/attempts/1/artifacts/");
     expect(prompt).toContain("write_stage_artifact");
-    expect(prompt).toContain("prefer write_stage_artifact");
+    expect(prompt).toContain("Change artifacts only with the artifact tools: write_stage_artifact");
     expect(prompt).not.toContain("/workspace/grants");
     expect(prompt).not.toContain("Project checkout (agent cwd):");
     expect(prompt).not.toContain(

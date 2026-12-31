@@ -212,6 +212,8 @@ A stage body `verify` item with `type: checklist` (default `when: [after]` — s
 
 ## Artifacts
 
+Use **`edit_stage_artifact`** to change part of a file this attempt already wrote. It takes the same `path` as `write_stage_artifact` and the same `edits` as `edit` (`[{ "oldText", "newText" }]`, each `oldText` unique in the file), and leaves the rest of the file as it is. It cannot reach another stage, another attempt or a path outside the artifacts folder. The built-in `read`, `write`, `edit` and `bash` tools work in the stage's working folder, so a bare artifact name is a different file there; `read` or `edit` on one says so.
+
 Use **`write_stage_artifact`** to create files under the stage attempt directory. The tool `path` is relative to `stages/<stageId>/attempts/<n>/artifacts/` (the same run-relative path for this attempt is also accepted):
 
 ```

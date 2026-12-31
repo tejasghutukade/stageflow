@@ -111,6 +111,7 @@ describe("ask_operator wiring (U3)", () => {
       "ls",
       "emit_stage_envelope",
       "write_stage_artifact",
+      "edit_stage_artifact",
     ]);
   });
 
@@ -140,6 +141,7 @@ describe("ask_operator wiring (U3)", () => {
       "ls",
       "emit_stage_envelope",
       "write_stage_artifact",
+      "edit_stage_artifact",
     ]);
     expect(
       resolveStageToolNames(
@@ -167,6 +169,7 @@ describe("ask_operator wiring (U3)", () => {
       "emit_stage_envelope",
       "ask_operator",
       "write_stage_artifact",
+      "edit_stage_artifact",
     ]);
   });
 

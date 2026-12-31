@@ -277,6 +277,8 @@ export type StageflowHostOptions = {
   maxConcurrent?: number;
   providerAuthContext?: ProviderAuthContext;
   /** Test seam: inject fake model access. Production builds the local implementation. */
+  /** `createHost({ builtinTools })`, handed to the stage worker. */
+  builtinTools?: readonly import("../tools/stageToolNames.js").StageBuiltinToolName[];
   modelAccess?: ModelAccess;
   mcpStateless?: boolean;
   runChangeBus?: RunChangeBus;
@@ -930,6 +932,7 @@ async function bootstrapAsHost(
           stageProcessLauncher: (launcherSlot.current = new StageProcessLauncher({
             emailHost,
             artifacts,
+            ...(options.builtinTools !== undefined ? { builtinTools: options.builtinTools } : {}),
             ...(options.memoryStore ? { memories: options.memoryStore } : {}),
             ...(functionInvoker ? { functionInvoker } : {}),
             channelHost: (owner) => channels.hostFor(owner),
