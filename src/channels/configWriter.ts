@@ -1,7 +1,4 @@
-import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
-import path from "node:path";
 import { isSeq, parseDocument, type Document, type YAMLMap, type YAMLSeq } from "yaml";
-import { CONNECTIONS_FILE_LIMIT_BYTES } from "./config.js";
 import { ChannelError } from "./errors.js";
 import type { ConnectionEntry, CredentialEntry } from "./types.js";
 
@@ -107,38 +104,6 @@ export function removeConnectionYaml(text: string, id: string): { text: string; 
     }
   }
   return { text: document.toString(), ...(removedCredential ? { removedCredential } : {}) };
-}
-
-export function readConnectionsText(file: string): string {
-  if (!existsSync(file)) return "";
-  const text = readFileSync(file, "utf8");
-  if (Buffer.byteLength(text) > CONNECTIONS_FILE_LIMIT_BYTES) throw new ChannelError("CHANNEL_RESOURCE_LIMIT");
-  return text;
-}
-
-/**
- * Replaces the file atomically. A bind-mounted file cannot be renamed over, so that case falls
- * back to writing in place.
- */
-export function writeConnectionsText(file: string, text: string): void {
-  if (Buffer.byteLength(text) > CONNECTIONS_FILE_LIMIT_BYTES) throw new ChannelError("CHANNEL_RESOURCE_LIMIT");
-  try {
-    mkdirSync(path.dirname(file), { recursive: true });
-    const temporary = `${file}.${process.pid}.tmp`;
-    try {
-      writeFileSync(temporary, text, { mode: 0o644 });
-      renameSync(temporary, file);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      try { unlinkSync(temporary); } catch { /* nothing to clean */ }
-      if (code !== "EBUSY" && code !== "EXDEV" && code !== "EPERM") throw error;
-      const descriptor = openSync(file, constants.O_WRONLY | constants.O_TRUNC);
-      try { writeSync(descriptor, text); fsyncSync(descriptor); } finally { closeSync(descriptor); }
-    }
-  } catch (error) {
-    if (error instanceof ChannelError) throw error;
-    throw new ChannelError("CHANNEL_STORAGE_FAILED");
-  }
 }
 
 export type { CredentialEntry };

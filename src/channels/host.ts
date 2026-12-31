@@ -3,6 +3,7 @@ import path from "node:path";
 import { Effect } from "effect";
 import { z } from "zod";
 import { runEffect } from "../effect/runEffect.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { StageChannel, StageConfig } from "../types/stage.js";
 import { ChannelRegistry, type ChannelRegistryOptions } from "./registry.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
@@ -40,21 +41,50 @@ export type ChannelHostOptions = Omit<ChannelRegistryOptions, "cwd"> & {
 };
 
 export class ChannelHost {
-  registry: ChannelRegistry;
   readonly sends: ChannelSends;
   readonly cwd: string;
+  readonly owner: OwnerScope;
   readonly ownerWide: boolean;
+  private loaded: ChannelRegistry | undefined;
+  private opening: Promise<void> | undefined;
+  /** Reads started, and the newest one `loaded` came from: a read that finishes late never replaces a newer one. */
+  private reads = 0;
+  private applied = 0;
   private releasing: Promise<void> | undefined;
   constructor(cwd: string, private readonly options: ChannelHostOptions) {
     this.cwd = path.resolve(cwd);
+    this.owner = options.owner;
     this.ownerWide = options.ownerWide === true;
-    this.registry = new ChannelRegistry({ cwd: this.cwd, ...registryOptions(options) });
-    this.sends = new ChannelSends(this.registry.scope);
+    this.sends = new ChannelSends(options.scope ?? this.cwd);
   }
 
-  /** Re-reads connections.yaml after an edit. A file that no longer loads keeps the old registry. */
-  reload(): void {
-    this.registry = new ChannelRegistry({ cwd: this.cwd, ...registryOptions(this.options) });
+  /** The connections read by `open`. */
+  get registry(): ChannelRegistry {
+    if (!this.loaded) throw new ChannelError("CHANNEL_STORAGE_FAILED");
+    return this.loaded;
+  }
+
+  get isOpen(): boolean {
+    return this.loaded !== undefined;
+  }
+
+  /** Reads the connections once. A read that fails is tried again by the next call. */
+  async open(): Promise<this> {
+    if (!this.loaded) {
+      this.opening ??= this.reload().finally(() => { this.opening = undefined; });
+      await this.opening;
+    }
+    return this;
+  }
+
+  /** Re-reads the connections after an edit. A configuration that no longer loads keeps the old registry. */
+  async reload(): Promise<void> {
+    const read = ++this.reads;
+    const registry = await ChannelRegistry.open({ cwd: this.cwd, ...registryOptions(this.options) });
+    if (read > this.applied) {
+      this.applied = read;
+      this.loaded = registry;
+    }
   }
 
   /** Stops accepting sends and waits for the ones already in flight. */
@@ -72,7 +102,7 @@ function registryOptions(options: ChannelHostOptions): Omit<ChannelRegistryOptio
   return rest;
 }
 
-/** A new host for `cwd`. Callers that must share a ledger pass the same instance. */
+/** A new host for `cwd`; `open` it before reading its registry. Callers that must share a ledger pass the same instance. */
 export function createChannelHost(
   cwd: string,
   options: ChannelHostOptions,
@@ -186,7 +216,8 @@ export function stageChannels(host: ChannelHost, stage: StageConfig, runId: stri
   const stageId = stage.id;
   const tooMany = declared.length > stageChannelLimit();
   return {
-    send(raw) {
+    async send(raw) {
+      await host.open();
       return runEffect(stageChannelSendEffect(host, declared, tooMany, stageId, runId, raw));
     },
   };

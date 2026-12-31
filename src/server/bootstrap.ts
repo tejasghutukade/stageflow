@@ -34,7 +34,8 @@ import { MemoryArtifactStore } from "../artifacts/memoryStore.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { RunTerminalHook } from "../runstore/port.js";
 import { noteRunTerminal } from "../telemetry/productEvents.js";
-import { a2aWriteTargetPath, resolveA2aConfigPath } from "../a2a/configDiscovery.js";
+import { a2aConfigDocument } from "../a2a/configDocument.js";
+import { resolveA2aConfigPath } from "../a2a/configDiscovery.js";
 import { ensureProjectRootsFromEnv } from "../project/ensureProjectRootsFromEnv.js";
 import { ensureGlobalHome, globalStageflowHome } from "../project/globalHome.js";
 import { hostSecretSource } from "../secrets/hostSecretSource.js";
@@ -534,7 +535,8 @@ async function bootstrapAsHost(
   const rootDir = options.rootDir ?? ctx.projectRoot;
   // Validate project account configuration before starting host resources.
   const oauthSessions = createOAuthLoginSessionManager();
-  const emailHost = createEmailHost(rootDir);
+  const emailHost = createEmailHost(rootDir, hostOwner);
+  await emailHost.accounts.open();
   const sessionArtifacts = createSessionArtifactScope();
   const consoleLogin = createConsoleLogin();
   const workspaceCatalogState = createWorkspaceCatalogState();
@@ -1345,6 +1347,12 @@ async function bootstrapAsHost(
     { mcpStateless },
   );
   const a2aSecrets = new ChannelSecretStore(secretSource, hostOwner);
+  const a2aConfig = a2aConfigDocument({
+    owner: hostOwner,
+    hostOwner,
+    rootDir,
+    file: () => resolveA2aConfigPath(rootDir),
+  });
   const a2a = await hostBootCall(() =>
     createA2aHost(
       {
@@ -1354,7 +1362,7 @@ async function bootstrapAsHost(
         a2aStore,
         ownerResolver,
       },
-      resolveA2aConfigPath(rootDir),
+      a2aConfig,
       process.env,
       a2aSecrets,
     ),
@@ -1365,13 +1373,14 @@ async function bootstrapAsHost(
     store,
     owner: hostOwner,
     env: process.env,
-    configPath: () => a2aWriteTargetPath(rootDir),
+    config: a2aConfig,
   });
   // Every other owner serves its own A2A endpoint, at /a2a-owners/<key>/, from its own configuration and secrets.
   const a2aEndpoints = new OwnerA2aEndpoints({
     hostOwner,
     hostEndpoint: { host: a2a, management: a2aManagement },
     homeDir: ctx.globalHome,
+    rootDir,
     runtime: { manager, runStore: store, rootDir: storeRootDir, ...(a2aStore ? { a2aStore } : {}) },
     store,
     secretSource,

@@ -42,6 +42,7 @@ export async function handleEmailRoutes(
   triggers?: EmailTriggers,
 ): Promise<void> {
   try {
+    await accounts.open();
     const method = req.method ?? "GET";
     if (triggers) {
       if (["/api/email/replay/preview", "/api/email/replay/execute"].includes(pathname) && method === "POST") {
@@ -84,7 +85,7 @@ export async function handleEmailRoutes(
       return;
     }
     if (pathname === "/api/email/accounts" && method === "POST") {
-      json(res, 201, accounts.create(await body(req)));
+      json(res, 201, await accounts.create(await body(req)));
       return;
     }
     if (match) {
@@ -94,11 +95,11 @@ export async function handleEmailRoutes(
         return;
       }
       if (!match[2] && method === "PATCH") {
-        json(res, 200, accounts.update(accountId, await body(req)));
+        json(res, 200, await accounts.update(accountId, await body(req)));
         return;
       }
       if (!match[2] && method === "DELETE") {
-        accounts.remove(accountId);
+        await accounts.remove(accountId);
         json(res, 200, { removed: true });
         return;
       }

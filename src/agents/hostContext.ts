@@ -65,7 +65,7 @@ export function createAgentEnvironment(options: {
   agentDir: string;
   cwd: string;
   channels?: Pick<ChannelService, "list">;
-  channelHost?: () => ChannelHost | undefined;
+  channelHost?: () => ChannelHost | undefined | Promise<ChannelHost | undefined>;
   modelCatalog?: Pick<ModelCatalog, "snapshot" | "defaultModel">;
 }): AgentEnvironment {
   const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd: options.cwd, owner: options.owner });
@@ -86,7 +86,7 @@ export function createAgentEnvironment(options: {
     },
     async connectionIdentity(connectionId) {
       try {
-        const host = options.channelHost?.();
+        const host = await (await options.channelHost?.())?.open();
         const connection = await host?.registry.resolve(connectionId, false);
         if (!connection) return undefined;
         return channelIdentity({ id: connection.id, provider: connection.provider, config: connection.config, credential: connection.credential ? { secrets: connection.credential.secrets } : undefined });
@@ -96,7 +96,7 @@ export function createAgentEnvironment(options: {
     },
     async connectionIds() {
       if (!options.channels) return undefined;
-      return options.channels.list().connections.map((connection) => connection.id);
+      return (await options.channels.list()).connections.map((connection) => connection.id);
     },
   };
 }
@@ -133,8 +133,8 @@ export async function createAgentHostContext(options: {
   /** The Host's function invoker and service. */
   functions: FunctionInvoker;
   /** The request owner's channel service (connection ids and identities for the editor). */
-  channels?: Pick<ChannelService, "list" | "host">;
-  /** The loaded channel host of an owner's connections, for its agents' webhooks, listeners and replies. Default: `channels.host()`. */
+  channels?: Pick<ChannelService, "list" | "lazyHost">;
+  /** The channel host of an owner's connections, for its agents' webhooks, listeners and replies. Default: `channels.lazyHost()`. */
   channelHostFor?: (owner: OwnerScope) => import("../channels/host.js").ChannelHost | undefined;
   /** The Host's revision store, for agent channels. Default: the SQLite one on `connection`. */
   revisions?: Pick<import("../catalog/revisionStore.js").RevisionStore, "getChannel">;
@@ -221,7 +221,7 @@ export async function createAgentHostContext(options: {
         owner: options.hostOwner,
         agentDir: options.agentDir,
         cwd: options.cwd,
-        ...(options.channels ? { channels: options.channels, channelHost: () => options.channels?.host() } : {}),
+        ...(options.channels ? { channels: options.channels, channelHost: () => options.channels?.lazyHost() } : {}),
         ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
       }),
     getConsumerPublication: () => {
@@ -320,7 +320,7 @@ export async function createAgentHostContext(options: {
     chat,
     store: agentStore,
     channels: (owner) =>
-      options.channelHostFor ? options.channelHostFor(owner) : sameOwner(owner, options.hostOwner) ? options.channels?.host() : undefined,
+      options.channelHostFor ? options.channelHostFor(owner) : sameOwner(owner, options.hostOwner) ? options.channels?.lazyHost() : undefined,
     consumerAuthorization: consumerAuthorizationFor,
     listen: options.listenOnChannels === true,
     logError: (message) => console.error(message),

@@ -153,7 +153,7 @@ describe("channel service edits", () => {
     expect(yaml).not.toContain(SECRET);
     const stored = JSON.parse(await readFile(path.join(credentialRoot, "channel-secrets.json"), "utf8"));
     expect(stored["connection.box.token"]).toBe(SECRET);
-    const listing = service.list();
+    const listing = await service.list();
     expect(listing.connections[0]).toMatchObject({ id: "box", identity: "a@b.test", secrets: { token: "store" }, health: { state: "ok" } });
     expect(JSON.stringify(listing)).not.toContain(SECRET);
   });
@@ -162,7 +162,7 @@ describe("channel service edits", () => {
     provider.health = "failed";
     const result = await service.create(input({ id: "box" }));
     expect(result.health).toMatchObject({ state: "failed", error: { code: "CHANNEL_AUTH_FAILED" } });
-    expect(service.list().connections.map(c => c.id)).toEqual(["box"]);
+    expect((await service.list()).connections.map(c => c.id)).toEqual(["box"]);
   });
 
   it("picks a free id when none is given and refuses a duplicate", async () => {
@@ -181,7 +181,7 @@ describe("channel service edits", () => {
     [{ credential: "photon-main" }, "CHANNEL_INVALID_INPUT"],
   ])("rejects invalid input %j", async (extra, code) => {
     await expect(service.create(input(extra))).rejects.toMatchObject({ code });
-    expect(service.list().connections).toEqual([]);
+    expect((await service.list()).connections).toEqual([]);
     await expect(stat(file)).rejects.toThrow();
   });
 
@@ -196,7 +196,7 @@ describe("channel service edits", () => {
     expect(await service.test(input())).toMatchObject({ state: "ok" });
     provider.health = "failed";
     expect(await service.test(input())).toMatchObject({ state: "failed" });
-    expect(service.list().connections).toEqual([]);
+    expect((await service.list()).connections).toEqual([]);
     await expect(stat(file)).rejects.toThrow();
   });
 
@@ -206,11 +206,11 @@ describe("channel service edits", () => {
     const storeFile = path.join(credentialRoot, "channel-secrets.json");
     expect(JSON.parse(await readFile(storeFile, "utf8"))["connection.box.token"]).toBe("new-secret-value");
     expect(await service.update("box", { enabled: false })).toEqual({});
-    expect(service.list().connections[0]).toMatchObject({ enabled: false });
+    expect((await service.list()).connections[0]).toMatchObject({ enabled: false });
     await service.update("box", { enabled: true, displayName: "Renamed" });
-    expect(service.list().connections[0]).toMatchObject({ enabled: true, displayName: "Renamed" });
+    expect((await service.list()).connections[0]).toMatchObject({ enabled: true, displayName: "Renamed" });
     await service.remove("box");
-    expect(service.list().connections).toEqual([]);
+    expect((await service.list()).connections).toEqual([]);
     expect(JSON.parse(await readFile(storeFile, "utf8"))).toEqual({});
     await expect(service.remove("box")).rejects.toMatchObject({ code: "CHANNEL_NOT_FOUND" });
   });
@@ -227,13 +227,13 @@ describe("channel service edits", () => {
     await writeFile(file, "# mine\nversion: 1\nconnections:\n  - id: box\n    provider: fake\n    config: { inbox: a@b.test }\n    secrets: { token: env:BOX_TOKEN }\n");
     await service.stop();
     service = startChannelService(cwd, { owner: LOCAL_OWNER, intervalMs: 3600000 });
-    expect(service.list().connections[0]).toMatchObject({ secrets: { token: "env" } });
+    expect((await service.list()).connections[0]).toMatchObject({ secrets: { token: "env" } });
     await service.update("box", { secrets: { token: SECRET } });
     const yaml = await readFile(file, "utf8");
     expect(yaml).toContain("# mine");
     expect(yaml).toContain("store:connection.box.token");
     expect(yaml).not.toContain("BOX_TOKEN");
-    expect(service.list().connections[0]).toMatchObject({ secrets: { token: "store" } });
+    expect((await service.list()).connections[0]).toMatchObject({ secrets: { token: "store" } });
   });
 
   it("honors STAGEFLOW_CONNECTIONS_FILE", () => {
@@ -258,15 +258,15 @@ describe("channel service edits", () => {
   it("writes a first connection to the host-level file and every cached project host sees it", async () => {
     const other = await mkdtemp(path.join(tmpdir(), "sf-other-"));
     try {
-      const otherHost = createChannelHost(other, { owner: LOCAL_OWNER });
+      const otherHost = await createChannelHost(other, { owner: LOCAL_OWNER }).open();
       expect(otherHost.registry.list()).toEqual([]);
       await service.create(input({ id: "shared" }));
       expect(file).toBe(path.join(process.env.STAGEFLOW_HOME!, "connections.yaml"));
       expect(otherHost.registry.list()).toEqual([]);
-      otherHost.reload();
+      await otherHost.reload();
       expect(otherHost.registry.list().map(entry => entry.id)).toEqual(["shared"]);
       await service.remove("shared");
-      otherHost.reload();
+      await otherHost.reload();
       expect(otherHost.registry.list()).toEqual([]);
     } finally {
       await rm(other, { recursive: true, force: true });

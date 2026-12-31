@@ -5,6 +5,8 @@ import type { DerivedBindingKind } from "./stageRoots.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 
 export const SF_STAGE_WORKER = "SF_STAGE_WORKER";
+/** The Host owner id of the Host that started the worker. */
+export const SF_WORKER_HOST_OWNER = "SF_WORKER_HOST_OWNER";
 
 export const STAGE_WORKER_EXIT = {
   SUCCEEDED: 0,

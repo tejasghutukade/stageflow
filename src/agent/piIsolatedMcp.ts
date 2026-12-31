@@ -7,11 +7,16 @@ import {
   type InlineExtension,
   createEventBus,
 } from "@earendil-works/pi-coding-agent";
-import { useHostMcpGrantEnv } from "../config/mcpOAuth.js";
+import { requestOwnerOrLocal } from "../config/fileHostConfigStore.js";
+import { ownerHasStoredSignIns, useHostMcpGrantEnv } from "../config/mcpOAuth.js";
+import { mcpAdapterServerName } from "../config/mcpToolCache.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import {
   StageMcpError,
   type ResolvedMcpServers,
 } from "../config/resolveStageMcpServers.js";
+import { underOwnNames } from "./mcpAdapterNames.js";
+import { splitToolRules, type McpToolRules } from "./mcpToolRules.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { TOOL_OUTPUT_HARD_CEILING_BYTES } from "./toolOutputBudget.js";
 
@@ -87,6 +92,8 @@ type IsolatedMcpStatusEvents = {
 };
 
 export type IsolatedMcpAttachOptions = {
+  /** Whose servers these are. Default: the request's owner. */
+  owner?: OwnerScope;
   timeoutMs?: number;
   lifecycle?: IsolatedMcpServerEntry["lifecycle"];
 };
@@ -367,6 +374,12 @@ export function emitIsolatedMcpStatus(
   eventBus.emit(MCP_STATUS_EVENT, { servers });
 }
 
+/** An entry that connects with what it declares and no sign-in kept on this Host. */
+function withoutStoredSignIn(entry: Record<string, unknown>): Record<string, unknown> {
+  const { bearerTokenStore: _store, ...rest } = entry;
+  return { ...rest, oauth: false, ...(rest.auth === "bearer" ? {} : { auth: false }) };
+}
+
 export async function attachIsolatedMcp(
   snapshot?: ResolvedMcpServers,
   options?: IsolatedMcpAttachOptions,
@@ -375,8 +388,20 @@ export async function attachIsolatedMcp(
     return EMPTY_ATTACH;
   }
   const createMcpAdapter = await runEffect(loadCreateMcpAdapterEffect());
+  const owner = options?.owner ?? requestOwnerOrLocal();
+  const signsIn = ownerHasStoredSignIns(owner);
+  const names = new Map(Object.keys(snapshot).map((name) => [name, mcpAdapterServerName(name, owner)]));
+  const rules = new Map<string, McpToolRules>();
+  const servers: ResolvedMcpServers = Object.fromEntries(
+    Object.entries(snapshot).map(([name, declared]) => {
+      const own = names.get(name)!;
+      const split = own === name ? { entry: declared, rules: undefined } : splitToolRules(declared);
+      if (split.rules) rules.set(name, split.rules);
+      return [own, signsIn ? split.entry : withoutStoredSignIn(split.entry)];
+    }),
+  );
   let oauth = false;
-  if (Object.values(snapshot).some((entry) => typeof entry.url === "string")) {
+  if (signsIn && Object.values(snapshot).some((entry) => typeof entry.url === "string")) {
     try {
       useHostMcpGrantEnv();
       oauth = true;
@@ -384,12 +409,13 @@ export async function attachIsolatedMcp(
       // Sign-in is optional; a store that cannot be prepared must not stop servers that need none.
     }
   }
+  const adapter = createMcpAdapter({
+    config: toIsolatedMcpConfig(servers, options?.lifecycle ?? "lazy", oauth),
+  });
   const extensionFactories: InlineExtension[] = [
     {
       name: STAGEFLOW_PI_MCP_EXTENSION_NAME,
-      factory: createMcpAdapter({
-        config: toIsolatedMcpConfig(snapshot, options?.lifecycle ?? "lazy", oauth),
-      }),
+      factory: underOwnNames(adapter, names, rules),
     },
   ];
   const eventBus = createEventBus();

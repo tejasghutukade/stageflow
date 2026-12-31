@@ -1,4 +1,4 @@
-import { runWithOwner } from "../owner/context.js";
+import { runInHost, runWithOwner } from "../owner/context.js";
 import { ownerScope } from "../owner/ownerScope.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
@@ -42,6 +42,7 @@ import {
   STAGE_WORKER_EXIT,
   type StageWorkerInput,
   type StageWorkerResult,
+  SF_WORKER_HOST_OWNER,
 } from "./stageWorkerProtocol.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 
@@ -69,7 +70,9 @@ export async function runStageWorker(
     }),
   );
   // Everything the worker does is the run's work: deep readers that ask for the request owner get the run's.
-  return runWithOwner(input.owner, () => runStageWorkerForRun(input, store, input.owner, meta, task, loaded));
+  const work = () => runWithOwner(input.owner, () => runStageWorkerForRun(input, store, input.owner, meta, task, loaded));
+  const hostOwnerId = process.env[SF_WORKER_HOST_OWNER];
+  return hostOwnerId ? runInHost(ownerScope(hostOwnerId), work) : work();
 }
 
 async function runStageWorkerForRun(

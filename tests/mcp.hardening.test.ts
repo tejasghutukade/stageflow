@@ -173,7 +173,7 @@ describe("redaction", () => {
     expect(file).not.toContain("qtoken123456");
     expect(file).toContain("x=1");
     await saveHostMcpServer("cli", { command: "npx", args: ["srv", "--api-key=abcdef123456", "--password", "pw-value-99"] }, home);
-    const cli = readHostMcpServers(home).cli!;
+    const cli = (await readHostMcpServers(home)).cli!;
     expect(JSON.stringify(cli)).not.toContain("abcdef123456");
     expect(JSON.stringify(cli)).not.toContain("pw-value-99");
     expect(Object.values(await readMcpSecrets(home))).toEqual(expect.arrayContaining(["abcdef123456", "pw-value-99", "qtoken123456", "hunter2hunter2"]));
@@ -327,7 +327,7 @@ describe("host state files", () => {
   it("a corrupt catalog or secrets file throws and is never overwritten", async () => {
     await mkdir(path.dirname(hostMcpCatalogPath(home)), { recursive: true });
     await writeFile(hostMcpCatalogPath(home), "{ nope");
-    expect(() => readHostMcpServers(home)).toThrow(McpHostStateError);
+    await expect(readHostMcpServers(home)).rejects.toThrow(McpHostStateError);
     await expect(saveHostMcpServer("a", { command: "x" }, home)).rejects.toThrow(McpHostStateError);
     expect(await readFile(hostMcpCatalogPath(home), "utf8")).toBe("{ nope");
     await expect(loadMcpCatalog(root, { scope: { kind: "agent" } })).rejects.toMatchObject({ code: "host_state_corrupt" });
@@ -360,7 +360,7 @@ describe("host state files", () => {
       saveHostMcpServer("two", { command: "x", env: { MY_TOKEN: "tok-bbbbbbbbbbbb" } }, home),
       setMcpSecret("OTHER", "other-value", home),
     ]);
-    const servers = readHostMcpServers(home);
+    const servers = await readHostMcpServers(home);
     const secrets = await readMcpSecrets(home);
     const filled = (name: string) => secrets[String((servers[name]!.env as Record<string, string>).MY_TOKEN).slice(2, -1)];
     expect(filled("one")).toBe("tok-aaaaaaaaaaaa");
@@ -376,10 +376,10 @@ describe("host state files", () => {
       list: async () => [],
       set: async () => undefined,
       delete: async () => undefined,
-      setMany: async () => void removeHostMcpServer("old", home),
+      setMany: async () => void (await removeHostMcpServer("old", home)),
     } as SecretSource;
     await saveHostMcpServer("new", { command: "x", env: { MY_TOKEN: "tok-aaaaaaaaaaaa" } }, home, source);
-    expect(Object.keys(readHostMcpServers(home))).toEqual(["new"]);
+    expect(Object.keys(await readHostMcpServers(home))).toEqual(["new"]);
   });
 
   it("changes each owner's own secrets when several owners wait for the same lock", async () => {

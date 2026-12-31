@@ -41,7 +41,7 @@ import type { AnyChannelProvider } from "../channels/types.js";
 import { currentMemoryOwner, inspectMemory, memoryStoreOr } from "../memory/host.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { findingsForModelPlaceholders } from "./modelPlaceholder.js";
-import { getRequestOwner } from "../owner/context.js";
+import { getRequestOwner, runWithOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { asAgentBackendId } from "../agent/agentBackend.js";
 import { resolveStageBackend } from "../agent/resolveStagePort.js";
@@ -580,19 +580,19 @@ function collectMcpAllowlistNames(loaded: LoadedPipeline): string[] {
   return [...names];
 }
 
-function findingsForStageChannels(
+async function findingsForStageChannels(
   cwd: string,
   pipelinePath: string,
   loaded: LoadedPipeline,
   projectRoot: string,
   providers: readonly AnyChannelProvider[] | undefined,
   owner?: OwnerScope,
-): ValidationFinding[] {
+): Promise<ValidationFinding[]> {
   const users = loaded.stages.filter((stage) => (stage.channels?.length ?? 0) > 0);
   if (users.length === 0) return [];
   let registry: ChannelRegistry;
   try {
-    registry = new ChannelRegistry({ cwd: projectRoot, owner: owner ?? getRequestOwner(), providers });
+    registry = await ChannelRegistry.open({ cwd: projectRoot, owner: owner ?? getRequestOwner(), providers });
   } catch (error) {
     const code = error instanceof ChannelError ? error.code : "CHANNEL_INVALID_INPUT";
     const field = error instanceof ChannelError && error.detail?.connectionId
@@ -955,11 +955,13 @@ async function runPipelineValidation(
     findings.push(...findingsFromLoadIssues(cwd, pipelinePath, outcome.issues));
   }
 
-  findings.push(...(await findingsForStageMcpCatalog(cwd, outcome.value)));
-  findings.push(...(await findingsForHostCapabilities(cwd, pipelinePath, outcome.value, projectRoot)));
+  // MCP servers are listed per owner, so both reads answer for the owner being validated.
+  const asOwner = <T>(read: () => Promise<T>): Promise<T> => (options.owner ? runWithOwner(options.owner, read) : read());
+  findings.push(...(await asOwner(() => findingsForStageMcpCatalog(cwd, outcome.value))));
+  findings.push(...(await asOwner(() => findingsForHostCapabilities(cwd, pipelinePath, outcome.value, projectRoot))));
   findings.push(...(await findingsForStageSecrets(cwd, pipelinePath, outcome.value)));
   findings.push(
-    ...findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders, options.owner),
+    ...(await findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders, options.owner)),
   );
   findings.push(...(await findingsForMemories(cwd, pipelinePath, outcome.value, options.memories, options.owner)));
   findings.push(...findingsForStageflowHomeAbsolutePaths(cwd, outcome.value));

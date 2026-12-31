@@ -10,7 +10,7 @@ import {
 import { Type } from "typebox";
 import { createHostModelAccess } from "../../models/localModelAccess.js";
 import type { ModelAccess } from "../../models/modelAccess.js";
-import { requestOwnerOr } from "../../owner/context.js";
+import { requestOwnerOr, runWithOwner } from "../../owner/context.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
 import { collectMcpExtensionToolNames } from "../../agent/piAdapter.js";
 import { prepareProviderForSession } from "../../agent/piSessionAssembly.js";
@@ -237,7 +237,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
     const mcpServers = Object.keys(definition.tools.mcp);
     const resolvedMcp =
       mcpServers.length > 0
-        ? await resolveStageMcpServers({ projectRoot, allowlist: mcpServers, env: {}, scope: { kind: "agent" } })
+        ? await runWithOwner(owner, () => resolveStageMcpServers({ projectRoot, allowlist: mcpServers, env: {}, scope: { kind: "agent" } }))
         : undefined;
 
     const skillPaths: string[] = [];

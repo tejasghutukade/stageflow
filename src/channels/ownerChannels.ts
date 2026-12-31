@@ -13,8 +13,8 @@ export type OwnerChannelServicesOptions = {
   /** The local owner's project directory: its `connections.yaml` (or `$STAGEFLOW_HOME/connections.yaml`) as before. */
   cwd: string;
   secretSource: SecretSource;
-  /** Called after any owner's connections change, so private hosts that read the same file reload. */
-  onReload?: (owner: OwnerScope) => void;
+  /** Called after any owner's connections change, so private hosts that read the same configuration reload. */
+  onReload?: (owner: OwnerScope) => void | Promise<void>;
   /** Called once when the Host owner's service stops. */
   onStop?: () => Promise<void>;
 };
@@ -59,10 +59,10 @@ export class OwnerChannelServices implements ChannelService {
     return service;
   }
 
-  /** The loaded channel host of `owner`, when its connections file loaded. */
+  /** The channel host of `owner`; `open` it before reading its registry. */
   hostFor(owner: OwnerScope): ChannelHost | undefined {
     if (this.stopped) return undefined;
-    return this.forOwner(owner).host();
+    return this.forOwner(owner).lazyHost();
   }
 
   private get current(): ChannelService {
@@ -73,7 +73,7 @@ export class OwnerChannelServices implements ChannelService {
     return this.current.meta();
   }
 
-  list(): ChannelListing {
+  list(): Promise<ChannelListing> {
     return this.current.list();
   }
 
@@ -85,7 +85,7 @@ export class OwnerChannelServices implements ChannelService {
     return this.current.test(input);
   }
 
-  validateTarget(id: string, input: unknown): { ok: true } | { ok: false; issues: string[] } {
+  validateTarget(id: string, input: unknown): Promise<{ ok: true } | { ok: false; issues: string[] }> {
     return this.current.validateTarget(id, input);
   }
 
@@ -102,8 +102,12 @@ export class OwnerChannelServices implements ChannelService {
   }
 
   /** The current owner's loaded host. */
-  host(): ChannelHost | undefined {
+  host(): Promise<ChannelHost | undefined> {
     return this.current.host();
+  }
+
+  lazyHost(): ChannelHost {
+    return this.current.lazyHost();
   }
 
   async stop(): Promise<void> {

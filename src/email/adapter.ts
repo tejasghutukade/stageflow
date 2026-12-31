@@ -96,6 +96,7 @@ export abstract class AccountEmailAdapter implements EmailMailbox, EmailEventSou
   abstract testAccount(accountId: string, protocol?: "imap" | "smtp" | "both"): Promise<EmailAccountStatus>;
   getReceivedEvent(ref: EmailMessageRef): Promise<EmailReceivedEvent> {
     return emailAwait(async () => {
+      await this.accounts.open();
       const account = this.account(ref?.accountId);
       const message = summarize(await this.getMessage(ref));
       if (JSON.stringify(account) !== JSON.stringify(this.account(account.accountId))) throw new EmailError("EMAIL_OPERATION_CONFLICT");
@@ -113,6 +114,7 @@ export abstract class AccountEmailAdapter implements EmailMailbox, EmailEventSou
 
   send(input: SendEmailInput, context?: EmailArtifactContext): Promise<SendEmailResult> {
     return emailAwait(async () => {
+      await this.accounts.open();
       const account = this.account(input?.accountId);
       const validated = validateSend(input, account);
       return this.sendValidated(account, validated, context);
@@ -145,6 +147,7 @@ export abstract class AccountEmailAdapter implements EmailMailbox, EmailEventSou
   protected abstract appendSent(account: EmailAccount, mime: Buffer): Promise<void>;
   reply(input: ReplyToEmailInput, context?: EmailArtifactContext): Promise<SendEmailResult> {
     return emailAwait(async () => {
+      await this.accounts.open();
       const account = this.account(input?.ref?.accountId);
       const validated = validateReply(input);
       const original = await this.getMessage(validated.ref);
@@ -154,6 +157,7 @@ export abstract class AccountEmailAdapter implements EmailMailbox, EmailEventSou
   }
   downloadAttachment(input: DownloadEmailAttachmentInput, context?: EmailArtifactContext): Promise<DownloadEmailAttachmentResult> {
     return emailAwait(async () => {
+      await this.accounts.open();
       const account = this.account(input?.ref?.accountId);
       if (!context) throw new EmailError("EMAIL_UNAUTHORIZED");
       if (!input || Object.keys(input).some(key => !["ref", "attachmentId"].includes(key)) || typeof input.attachmentId !== "string" || !/^(0|[1-9]\d{0,2})$/.test(input.attachmentId)) throw new EmailError("EMAIL_INVALID_INPUT");
@@ -170,7 +174,7 @@ export abstract class AccountEmailAdapter implements EmailMailbox, EmailEventSou
   abstract search(input: SearchEmailsInput): Promise<SearchEmailsResult>;
   protected abstract openReceiver(account: EmailAccount, folder: string, signal: () => void): Promise<ReceiveMailbox>;
   start(emit: (event: EmailReceivedEvent) => Promise<void>): Promise<void> {
-    return emailAwait(async () => { this.stopped = false; this.submissions.setAccepting(true); await this.events.start(emit); });
+    return emailAwait(async () => { this.stopped = false; await this.accounts.open(); this.submissions.setAccepting(true); await this.events.start(emit); });
   }
   stop(): Promise<void> {
     return emailAwait(async () => { this.stopped = true; this.submissions.setAccepting(false); await this.events.stop(); await this.submissions.drain(); });
@@ -225,6 +229,7 @@ export class InMemoryEmailAdapter extends AccountEmailAdapter {
     };
   }
   async search(input: SearchEmailsInput): Promise<SearchEmailsResult> {
+    await this.accounts.open();
     const account = this.account(input?.accountId);
     const query = searchQuery(input);
     const { mailbox } = query;
@@ -252,6 +257,7 @@ export class InMemoryEmailAdapter extends AccountEmailAdapter {
     return { messages };
   }
   async getMessage(ref: EmailMessageRef): Promise<EmailMessage> {
+    await this.accounts.open();
     const account = this.account(ref?.accountId);
     const decoded = decodeRef(account, ref);
     const stored = this.mailboxes.get(`${account.accountId}:${decoded.mailbox}`);
@@ -284,11 +290,12 @@ export class InMemoryEmailAdapter extends AccountEmailAdapter {
   }
   async testAccount(accountId: string, protocol: "imap" | "smtp" | "both" = "both"): Promise<EmailAccountStatus> {
     if (!["imap", "smtp", "both"].includes(protocol)) throw new EmailError("EMAIL_INVALID_INPUT");
+    await this.accounts.open();
     this.account(accountId);
     const status = this.status(accountId);
     if (protocol !== "smtp") status.imap = { state: "ok" };
     if (protocol !== "imap") status.smtp = { state: "ok" };
-    this.accounts.recordHealth(status);
+    await this.accounts.recordHealth(status);
     return status;
   }
 }
@@ -400,6 +407,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
   }
   search(input: SearchEmailsInput): Promise<SearchEmailsResult> {
     return emailAwait(async () => {
+    await this.accounts.open();
     const account = this.account(input?.accountId);
     const query = searchQuery(input);
     const { mailbox } = query;
@@ -438,6 +446,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
   }
   getMessage(ref: EmailMessageRef): Promise<EmailMessage> {
     return emailAwait(async () => {
+    await this.accounts.open();
     const account = this.account(ref?.accountId);
     const decoded = decodeRef(account, ref);
     return this.readMailbox(account, decoded.mailbox, async (client, generation) => {
@@ -530,6 +539,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
   testAccount(accountId: string, protocol: "imap" | "smtp" | "both" = "both"): Promise<EmailAccountStatus> {
     return emailAwait(async () => {
     if (!["imap", "smtp", "both"].includes(protocol)) throw new EmailError("EMAIL_INVALID_INPUT");
+    await this.accounts.open();
     const account = this.account(accountId);
     const status = this.status(accountId);
     const tests: Promise<void>[] = [];
@@ -542,7 +552,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     if (JSON.stringify(this.account(accountId)) !== JSON.stringify(account)) {
       throw new EmailError("EMAIL_CONNECTION_FAILED", true);
     }
-    this.accounts.recordHealth(status);
+    await this.accounts.recordHealth(status, account);
     return status;
     });
   }

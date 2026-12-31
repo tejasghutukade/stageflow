@@ -1,14 +1,13 @@
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { inspect } from "node:util";
-import { loadConnectionsFile, type ConnectionsFile } from "./config.js";
+import { loadConnectionsFile, parseStoredConnections, type ConnectionsFile } from "./config.js";
 import { ChannelError } from "./errors.js";
 import { channelProviders } from "./providers.js";
 import { resolveSecrets } from "./secrets.js";
 import { ChannelSecretStore, type SecretReader } from "./secretStore.js";
-import { globalStageflowHome } from "../project/globalHome.js";
+import { CONNECTIONS_FILE_NAME, localConnectionsFile, ownerConnectionsFile } from "../config/fileHostConfigStore.js";
+import { hostConfigStore, hostConfigStoreInjected } from "../config/hostConfigSelection.js";
 import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
-import { ownerSecretsDirName } from "../secrets/fileSecretSource.js";
 import { hostSecretSource } from "../secrets/hostSecretSource.js";
 import type { SecretSource } from "../secrets/secretSource.js";
 import type {
@@ -16,12 +15,7 @@ import type {
   ResolvedConnection, ResolvedCredential,
 } from "./types.js";
 
-export const CONNECTIONS_FILE_NAME = "connections.yaml";
-
-function hostConnectionsFile(env: NodeJS.ProcessEnv): string | undefined {
-  const home = env.STAGEFLOW_HOME?.trim() || (env === process.env ? globalStageflowHome() : undefined);
-  return home ? path.join(path.resolve(home), CONNECTIONS_FILE_NAME) : undefined;
-}
+export { CONNECTIONS_FILE_NAME, ownerConnectionsFile };
 
 /** True when `owner` reads the Host's connections file and environment: the local owner. */
 export function readsHostConnections(owner: OwnerScope | undefined): boolean {
@@ -29,27 +23,13 @@ export function readsHostConnections(owner: OwnerScope | undefined): boolean {
 }
 
 /**
- * The connections file of an owner other than the local owner: `$STAGEFLOW_HOME/owners/<digest of the owner id>/`.
- * One file for all its projects; no project file or `STAGEFLOW_CONNECTIONS_FILE` stands in for it.
- */
-export function ownerConnectionsFile(owner: OwnerScope, env: NodeJS.ProcessEnv = process.env): string {
-  const home = env.STAGEFLOW_HOME?.trim() || globalStageflowHome();
-  return path.join(path.resolve(home), "owners", ownerSecretsDirName(owner), CONNECTIONS_FILE_NAME);
-}
-
-/**
- * Where connections live. Connections are host-level, like provider credentials, so the default is
- * `$STAGEFLOW_HOME/connections.yaml`. A `connections.yaml` in the project root takes precedence when
+ * Where connections live on a Host that keeps them in files. Connections are host-level, like provider credentials, so
+ * the default is `$STAGEFLOW_HOME/connections.yaml`. A `connections.yaml` in the project root takes precedence when
  * it exists (CI and checked-in setups), and `STAGEFLOW_CONNECTIONS_FILE` overrides both. That is the
  * local owner's file; any other `owner` of an embedded Host has its own (`ownerConnectionsFile`).
  */
 export function connectionsFilePath(cwd: string, env: NodeJS.ProcessEnv = process.env, owner?: OwnerScope): string {
-  if (!readsHostConnections(owner)) return ownerConnectionsFile(owner!, env);
-  const override = env.STAGEFLOW_CONNECTIONS_FILE?.trim();
-  if (override) return path.isAbsolute(override) ? path.resolve(override) : path.resolve(cwd, override);
-  const project = path.join(path.resolve(cwd), CONNECTIONS_FILE_NAME);
-  if (existsSync(project)) return project;
-  return hostConnectionsFile(env) ?? project;
+  return readsHostConnections(owner) ? localConnectionsFile(cwd, env) : ownerConnectionsFile(owner!, env);
 }
 
 export function defaultSecretStore(owner: OwnerScope): ChannelSecretStore {
@@ -68,6 +48,7 @@ export type ChannelRegistryOptions = {
   owner: OwnerScope;
   /** Workspace path. Locates the send ledger. Not the owner; see `owner`. */
   scope?: string;
+  /** A file to read in place of the Host's configuration. Not read when the Host has a config store. */
   file?: string;
   /** Already parsed content, used to validate an edit before it is written. */
   parsed?: ConnectionsFile;
@@ -78,7 +59,20 @@ export type ChannelRegistryOptions = {
 
 type LoadedConnection = ConnectionEntry & { config: unknown; displayName: string };
 
-/** Host-owned, read-only view of `connections.yaml`. Reads return copies. */
+/** The owner's connections as the Host keeps them now: `parsed`, else `file`, else the config store. */
+async function readConnections(options: ChannelRegistryOptions): Promise<ConnectionsFile> {
+  if (options.parsed) return options.parsed;
+  if (options.file !== undefined && !hostConfigStoreInjected()) return loadConnectionsFile(options.file);
+  let text: string | undefined;
+  try {
+    text = await hostConfigStore({ cwd: options.cwd, env: options.env ?? process.env }).get(options.owner, "connections");
+  } catch {
+    throw new ChannelError("CHANNEL_STORAGE_FAILED");
+  }
+  return text === undefined ? { credentials: [], connections: [] } : parseStoredConnections(text);
+}
+
+/** Host-owned, read-only view of `connections.yaml`. Reads return copies. Build one with `ChannelRegistry.open`. */
 export class ChannelRegistry {
   readonly owner: OwnerScope;
   readonly scope: string;
@@ -88,16 +82,19 @@ export class ChannelRegistry {
   private readonly credentials = new Map<string, CredentialEntry>();
   private readonly connections = new Map<string, LoadedConnection>();
 
-  constructor(options: ChannelRegistryOptions) {
+  static async open(options: ChannelRegistryOptions): Promise<ChannelRegistry> {
+    return new ChannelRegistry({ ...options, parsed: await readConnections(options) });
+  }
+
+  constructor(options: ChannelRegistryOptions & { parsed: ConnectionsFile }) {
     this.owner = options.owner;
     this.scope = options.scope ?? path.resolve(options.cwd);
     const hostEnv = options.env ?? process.env;
     this.env = readsHostConnections(this.owner) ? hostEnv : {};
     for (const provider of options.providers ?? channelProviders()) this.providers.set(provider.id, provider);
     this.secretStore = options.secretStore ?? new ChannelSecretStore(options.secretSource ?? hostSecretSource(), this.owner);
-    const file = options.parsed ?? loadConnectionsFile(options.file ?? connectionsFilePath(options.cwd, hostEnv, this.owner));
-    for (const credential of file.credentials) this.addCredential(credential);
-    for (const entry of file.connections) this.addConnection(entry);
+    for (const credential of options.parsed.credentials) this.addCredential(credential);
+    for (const entry of options.parsed.connections) this.addConnection(entry);
   }
 
   list(): ConnectionSummary[] {

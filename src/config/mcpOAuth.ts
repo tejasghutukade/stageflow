@@ -1,3 +1,6 @@
+import { getRequestOwner, runWithOwner } from "../owner/context.js";
+import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
+import { requestOwnerOrLocal } from "./fileHostConfigStore.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -35,7 +38,10 @@ export type McpOAuthErrorCode =
   | "invalid_input"
   | "blocked_url"
   | "host_state_corrupt"
-  | "secret_store_unavailable";
+  | "secret_store_unavailable"
+  | "config_store_unavailable"
+  | "config_conflict"
+  | "local_owner_only";
 
 /** HTTP status for each OAuth error code; the routes use this one table. */
 export const MCP_OAUTH_HTTP_STATUS: Record<McpOAuthErrorCode, number> = {
@@ -45,8 +51,25 @@ export const MCP_OAUTH_HTTP_STATUS: Record<McpOAuthErrorCode, number> = {
   invalid_input: 400,
   blocked_url: 400,
   store_unavailable: 500,
+  local_owner_only: 403,
   ...MCP_HOST_FAILURE_STATUS,
 };
+
+/**
+ * Sign-ins are kept by server name on this Host's disk, and each owner now names its own servers, so only the local
+ * owner signs in or uses a stored sign-in. Another owner gives its server a secret in a header.
+ */
+export function ownerHasStoredSignIns(owner: OwnerScope): boolean {
+  return sameOwner(owner, LOCAL_OWNER);
+}
+
+const ownsSignIns = (): boolean => ownerHasStoredSignIns(getRequestOwner());
+
+function assertOwnsSignIns(): void {
+  if (!ownsSignIns()) {
+    throw new McpOAuthError("Only the local owner can sign in to an MCP server on this Host. Send a token in a header instead.", "local_owner_only");
+  }
+}
 
 export class McpOAuthError extends Error {
   readonly code: McpOAuthErrorCode;
@@ -335,6 +358,7 @@ export function discardMcpGrantIfRevoked(name: string, epoch: string): void {
 }
 
 export async function readMcpGrantTokens(name: string, url: string): Promise<McpGrantTokens | undefined> {
+  if (!ownsSignIns()) return undefined;
   useHostMcpGrantEnv();
   const entry = (await loadBundle()).getAuthForUrl(name, url, STORAGE.authStorageOptions);
   return entry?.tokens;
@@ -355,6 +379,8 @@ export async function mcpGrantSecretValues(name: string, url: string): Promise<s
 }
 
 export async function mcpStoredGrantStatus(name: string): Promise<McpOAuthStatus | "unavailable"> {
+  // A status read also runs with no request (a library caller listing a catalog).
+  if (!ownerHasStoredSignIns(requestOwnerOrLocal())) return "not_authenticated";
   if ((process.env.PI_CODING_AGENT_DIR ?? "").trim() === "") {
     process.env.PI_CODING_AGENT_DIR = path.join(globalStageflowHome(), "agent");
   }
@@ -362,7 +388,7 @@ export async function mcpStoredGrantStatus(name: string): Promise<McpOAuthStatus
   if (!existsSync(grantCredentialsPath(name))) return "not_authenticated";
   useHostMcpGrantEnv();
   try {
-    return await mcpOAuthStatus(name);
+    return await runWithOwner(requestOwnerOrLocal(), () => mcpOAuthStatus(name));
   } catch (err) {
     if (err instanceof McpOAuthError && err.code === "store_unavailable") return "unavailable";
     throw err;
@@ -479,6 +505,7 @@ async function rememberMcpGrantSignIn(name: string, url: string): Promise<boolea
 
 /** Sign-out and connection removal. A write that lost the race is removed again. */
 export async function revokeMcpOAuthGrant(name: string): Promise<void> {
+  if (!ownsSignIns()) return;
   useHostMcpGrantEnv();
   let release = (): void => {};
   try {
@@ -601,6 +628,7 @@ export async function startMcpOAuth(
   projectRoot: string,
   name: string,
 ): Promise<{ authorizationUrl: string }> {
+  assertOwnsSignIns();
   prepare();
   const { url, definition, secrets } = await remoteServer(projectRoot, name);
   try {
@@ -632,6 +660,7 @@ export async function completeMcpOAuth(
   input: string,
   projectRoot?: string,
 ): Promise<McpOAuthStatus> {
+  assertOwnsSignIns();
   await checkKnown(name, projectRoot);
   assertOAuthInput(input);
   prepare();
@@ -653,6 +682,10 @@ export async function completeMcpOAuth(
 }
 
 export async function mcpOAuthStatus(name: string, projectRoot?: string): Promise<McpOAuthStatus> {
+  if (!ownsSignIns()) {
+    await checkKnown(name, projectRoot);
+    return "not_authenticated";
+  }
   await checkKnown(name, projectRoot);
   prepare();
   try {
@@ -664,6 +697,7 @@ export async function mcpOAuthStatus(name: string, projectRoot?: string): Promis
 }
 
 export async function removeMcpOAuth(name: string, projectRoot?: string): Promise<void> {
+  assertOwnsSignIns();
   await checkKnown(name, projectRoot);
   prepare();
   await revokeMcpOAuthGrant(name);

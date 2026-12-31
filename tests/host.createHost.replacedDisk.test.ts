@@ -1,11 +1,16 @@
 import { createHmac } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
 import { MemoryCatalogDefinitionStore } from "../src/catalog/memoryDefinitionStore.js";
-import type { CreateHostOptions, StageflowHost } from "../src/host/index.js";
-import type { OwnerScope } from "../src/owner/ownerScope.js";
+import { ownerA2aBasePath } from "../src/a2a/ownerEndpoints.js";
+import { channelProviders, registerChannelProvider } from "../src/channels/providers.js";
+import { createTelegramProvider } from "../src/channels/providers/telegram.js";
+import { MemoryHostConfigStore } from "../src/config/memoryHostConfigStore.js";
+import { type CreateHostOptions, type StageflowHost } from "../src/host/index.js";
+import { LOCAL_OWNER, type OwnerScope } from "../src/owner/ownerScope.js";
+import { globalStageflowHome } from "../src/project/globalHome.js";
 import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import {
@@ -25,7 +30,14 @@ import {
 } from "./helpers/multiOwnerHost.js";
 import { withEnv } from "./helpers/withEnv.js";
 
-afterEach(runCleanups);
+/** Telegram's API, answered here: no call leaves the machine. */
+const realTelegram = channelProviders().find((provider) => provider.id === "telegram")!;
+const fakeTelegram: typeof fetch = async () => Response.json({ ok: true, result: { id: 1, username: "test_bot" } });
+
+afterEach(async () => {
+  await runCleanups();
+  registerChannelProvider(realTelegram);
+});
 
 const ALL = {
   pipelineDefinitions: "store",
@@ -54,8 +66,9 @@ async function durable(options: Partial<CreateHostOptions> = ALL) {
   const timers = new MemoryTimerStore();
   const catalog = new MemoryCatalogDefinitionStore();
   const stores = { ...memoryStores(await scratch("sf-disk-ws-"), agents, timers), catalog };
-  const start = async (): Promise<StageflowHost> =>
-    startHost(await project("sf-disk-host-"), agents, timers, { resolveOwner, stores, ...options });
+  if (options.stores?.config) Object.assign(stores, { config: options.stores.config });
+  const start = async (root?: string): Promise<StageflowHost> =>
+    startHost(root ?? (await project("sf-disk-host-")), agents, timers, { resolveOwner, ...options, stores });
   return { start, catalog };
 }
 
@@ -166,6 +179,68 @@ describe("a Host started on the same stores with an empty disk", () => {
       expect((await deliver("another-secret")).status).toBe(401);
       expect((await deliver("kept-hook-secret")).status).toBe(201);
     });
+  });
+});
+
+describe("a Host with a config store, started again on an empty disk", () => {
+  it("has each owner's connection, A2A caller, MCP server and email account, and writes none of them to disk", async () => {
+    await withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
+      registerChannelProvider(createTelegramProvider({ fetch: fakeTelegram }));
+      const config = new MemoryHostConfigStore();
+      const { start } = await durable({ stores: { config }, secrets: new MemorySecretSource() });
+      // The same path across restarts, as a redeployed container has: email accounts are kept per project path.
+      const hostRoot = await project("sf-disk-config-host-");
+      const first = await start(hostRoot);
+      const root = await emptyProject(first, ALICE);
+      const alice = caller(first, ALICE);
+      await saved(alice("POST", "/api/connections", { provider: "telegram", id: "tg", secrets: { botToken: "1:alice-bot-token-value", inboundSecret: "alice-inbound-value" } }));
+      await saved(alice("POST", "/api/a2a/enable", { public_url: new URL(first.url).origin }));
+      const { token } = await saved(alice("POST", "/api/a2a/callers", { id: "acme" }));
+      await saved(alice("PUT", "/api/project-mcp/crm", { config: { url: "https://crm.example/mcp" } }));
+      const connection = { host: "mail.example.com", port: 993, username: "agent@example.com", auth: { type: "password", secretRef: "env:MAIL_PASSWORD" } };
+      const account = await saved(caller(first, HOST_OWNER)("POST", "/api/email/accounts", {
+        displayName: "Inbox", address: "agent@example.com", enabled: false, imap: connection, smtp: connection,
+      }));
+      await first.close();
+      await replaceDisk(root);
+      await replaceDisk(hostRoot);
+
+      const second = await start(hostRoot);
+      const again = caller(second, ALICE);
+      expect((await again("GET", "/api/connections")).body.connections.map((row: { id: string }) => row.id)).toEqual(["tg"]);
+      expect((await again("GET", "/api/a2a/callers")).body).toMatchObject({ callers: [{ id: "acme" }] });
+      const card = await fetch(`${second.url}${ownerA2aBasePath(ALICE)}/.well-known/agent-card.json`, { headers: { authorization: `Bearer ${token}` } });
+      expect(card.status).toBe(200);
+      expect((await again("GET", "/api/project-mcp/crm")).body.config.url).toBe("https://crm.example/mcp");
+      expect((await caller(second, HOST_OWNER)("GET", "/api/email/accounts")).body.accounts).toEqual([account]);
+      expect((await caller(second, BOB)("GET", "/api/connections")).body.connections).toEqual([]);
+
+      const written = await readdir(globalStageflowHome(), { recursive: true }).catch(() => [] as string[]);
+      expect(written.filter((file) => /(connections\.yaml|a2a\.yaml|\.mcp\.json|email-accounts\.json)$/.test(file))).toEqual([]);
+      await expect(readFile(path.join(hostRoot, ".stageflow", "email-accounts.json"), "utf8")).rejects.toThrow();
+    });
+  });
+
+  it("ignores project-root connections.yaml and a2a.yaml for every owner", async () => {
+    await withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
+      const { start } = await durable({ stores: { config: new MemoryHostConfigStore() }, secrets: new MemorySecretSource() });
+      const hostRoot = await project("sf-disk-ignored-");
+      await writeFile(path.join(hostRoot, "connections.yaml"), "version: 1\nconnections:\n  - id: stray\n    provider: telegram\n    secrets: { botToken: env:STRAY, inboundSecret: env:STRAY }\n");
+      await writeFile(path.join(hostRoot, "a2a.yaml"), "not: [valid");
+      const host = await start(hostRoot);
+      for (const owner of [HOST_OWNER, LOCAL_OWNER, ALICE]) {
+        expect((await caller(host, owner)("GET", "/api/connections")).body.connections).toEqual([]);
+      }
+      expect((await caller(host, HOST_OWNER)("GET", "/api/a2a/status")).body.state).toBe("disabled");
+    });
+  });
+
+  it("refuses a second Host on another config store while this one runs", async () => {
+    const first = await durable({ stores: { config: new MemoryHostConfigStore() }, blobs: undefined });
+    const host = await first.start();
+    await expect((await durable({ blobs: undefined })).start()).rejects.toThrow(/config store/);
+    await (await first.start()).close();
+    await host.close();
   });
 });
 

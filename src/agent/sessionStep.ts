@@ -227,6 +227,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
     await input.onModelRuntime?.(modelRuntime);
     const servers = input.mcp?.servers;
     attached = await attachIsolatedMcp(servers, {
+      owner: input.owner,
       ...(input.mcp?.lifecycle !== undefined ? { lifecycle: input.mcp.lifecycle } : {}),
     });
     const sessionContext = createPiSessionContext({
@@ -249,7 +250,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
         : {}),
       ...(input.skillPaths !== undefined ? { additionalSkillPaths: input.skillPaths } : {}),
       ...(attached.extensionFactories !== undefined && servers !== undefined
-        ? { warmMcp: { servers, cwd: input.cwd } }
+        ? { warmMcp: { servers, cwd: input.cwd, owner: input.owner } }
         : {}),
     });
     if (!assembled.ok) {

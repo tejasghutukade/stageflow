@@ -25,6 +25,11 @@ export function isConfinedOwner(): boolean {
   return owner !== undefined && hostOwnerId !== undefined && owner.id !== hostOwnerId;
 }
 
+/** The serving Host's owner id, to hand to a child process that runs its work. Undefined outside a Host. */
+export function servingHostOwnerId(): string | undefined {
+  return storage.getStore()?.hostOwnerId;
+}
+
 export function runWithWorkshopRoots<T>(workshop: WorkshopRoots, fn: () => T): T {
   return storage.run({ ...storage.getStore(), workshop }, fn);
 }

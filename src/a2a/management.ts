@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { parse, stringify } from "yaml";
 import { ZodError } from "zod";
 import type { SecretReader } from "../channels/secretStore.js";
-import { writeFileAtomic } from "../config/atomicWrite.js";
+import { isHostConfigConflict } from "../config/hostConfigStore.js";
+import type { A2aConfigDocument } from "./configDocument.js";
 import {
   CatalogPathError,
   isInsideProjectRoot,
@@ -55,8 +55,8 @@ export type A2aManagementOptions = {
   /** The Host's owner: publications resolve against its registered projects. */
   owner: OwnerScope;
   env: NodeJS.ProcessEnv;
-  /** The file the API writes; read again on every change so a project file that appears later is followed. */
-  configPath: () => string;
+  /** What the API reads and writes; read again on every change so a project file that appears later is followed. */
+  config: A2aConfigDocument;
 };
 
 /** A publication as the API shows and accepts it: `project_root` is a catalog wire id, paths are relative to that root. */
@@ -96,8 +96,17 @@ export class A2aManagement {
     return run;
   }
 
-  private get target(): string {
-    return this.options.configPath();
+  private get target(): A2aConfigDocument {
+    return this.options.config;
+  }
+
+  private async write(text: string, expected: string | undefined): Promise<void> {
+    try {
+      await this.target.write(text, expected);
+    } catch (error) {
+      if (!isHostConfigConflict(error)) throw error;
+      throw new A2aManagementError("a2a_config_conflict", "The A2A configuration changed while saving. Try again.", 409);
+    }
   }
 
   status(): A2aHost["status"] {
@@ -106,7 +115,7 @@ export class A2aManagement {
 
   reload(): Promise<A2aHost["status"]> {
     return this.serial(async () => {
-      if (await this.readText(this.target) === undefined) {
+      if (await this.target.read() === undefined) {
         throw new A2aManagementError("a2a_not_enabled", "A2A is not turned on", 409);
       }
       const result = await this.options.host.reload(this.target);
@@ -118,7 +127,7 @@ export class A2aManagement {
   enable(input: { public_url?: string }): Promise<A2aHost["status"]> {
     return this.serial(async () => {
       const target = this.target;
-      const existing = await this.readText(target);
+      const existing = await target.read();
       if (existing === undefined) {
         const config: RawConfig = { version: 1, callers: [], publications: [] };
         if (input.public_url !== undefined) {
@@ -130,21 +139,22 @@ export class A2aManagement {
         } else if (!this.options.env.STAGEFLOW_PUBLIC_URL) {
           throw invalid("public_url is required because STAGEFLOW_PUBLIC_URL is not set", "a2a_public_url_required");
         }
-        await writeFileAtomic(target, stringify(config));
+        await this.write(stringify(config), undefined);
         const result = await this.options.host.reload(target);
         if (!result.ok) {
-          await rm(target, { force: true });
+          await target.remove();
           throw invalid(result.error.message, "a2a_config_invalid");
         }
         return this.publicStatus();
       }
       this.mapping(existing);
-      const turnedOff = await this.turnedOff(target);
-      if (turnedOff) await writeFileAtomic(target, stringify(this.withoutEnabledFlag(existing)));
+      const turnedOff = this.turnedOff(existing);
+      const enabled = turnedOff ? stringify(this.withoutEnabledFlag(existing)) : existing;
+      if (turnedOff) await this.write(enabled, existing);
       const result = await this.options.host.reload(target);
       if (!result.ok) {
         if (turnedOff) {
-          await writeFileAtomic(target, existing);
+          await this.write(existing, enabled);
           await this.options.host.reload(target);
         }
         throw new A2aManagementError(result.error.code, result.error.message, 409);
@@ -156,10 +166,10 @@ export class A2aManagement {
   disable(): Promise<A2aHost["status"]> {
     return this.serial(async () => {
       const target = this.target;
-      const existing = await this.readText(target);
+      const existing = await target.read();
       if (existing === undefined) throw new A2aManagementError("a2a_not_enabled", "A2A is not turned on", 409);
-      if (!(await this.turnedOff(target))) {
-        await writeFileAtomic(target, stringify({ ...this.mapping(existing), enabled: false }));
+      if (!this.turnedOff(existing)) {
+        await this.write(stringify({ ...this.mapping(existing), enabled: false }), existing);
       }
       const result = await this.options.host.reload(target);
       if (!result.ok) throw new A2aManagementError(result.error.code, result.error.message, 409);
@@ -167,9 +177,9 @@ export class A2aManagement {
     });
   }
 
-  private async turnedOff(target: string): Promise<boolean> {
+  private turnedOff(text: string): boolean {
     try {
-      return await isA2aConfigTurnedOff(target);
+      return isA2aConfigTurnedOff(text);
     } catch {
       return false;
     }
@@ -209,7 +219,7 @@ export class A2aManagement {
     if (typeof allowRunStage !== "boolean") throw invalid("allow_run_stage must be a boolean");
     const allow_run_stage = allowRunStage === true;
     return this.serial(async () => {
-      const { config } = await this.readConfig();
+      const { config, text } = await this.readConfig();
       if (config.callers.some((caller) => caller.id === id)) {
         throw new A2aManagementError("a2a_caller_exists", `Caller ${id} already exists`, 409);
       }
@@ -226,7 +236,7 @@ export class A2aManagement {
       const entry: Record<string, unknown> = { id, token_store: name };
       if (allow_run_stage) entry.allow_run_stage = true;
       try {
-        await this.commit({ ...config, callers: [...config.callers, entry] });
+        await this.commit({ ...config, callers: [...config.callers, entry] }, text);
       } catch (error) {
         await this.options.secrets.delete(name);
         throw error;
@@ -238,7 +248,7 @@ export class A2aManagement {
   updateCaller(id: string, allowRunStage: boolean): Promise<{ id: string; token_source: "store" | "env"; allow_run_stage: boolean }> {
     if (typeof allowRunStage !== "boolean") throw invalid("allow_run_stage must be a boolean");
     return this.serial(async () => {
-      const { config } = await this.readConfig();
+      const { config, text } = await this.readConfig();
       const index = config.callers.findIndex((entry) => entry.id === id);
       if (index === -1) throw new A2aManagementError("a2a_caller_not_found", `Caller ${id} not found`, 404);
       const current = { ...config.callers[index]! };
@@ -246,7 +256,7 @@ export class A2aManagement {
       else delete current.allow_run_stage;
       const callers = config.callers.slice();
       callers[index] = current;
-      await this.commit({ ...config, callers });
+      await this.commit({ ...config, callers }, text);
       const listed = this.listCallers().find((row) => row.id === id);
       if (!listed) throw new A2aManagementError("a2a_config_invalid", `Caller ${id} was not loaded`, 409);
       return listed;
@@ -255,7 +265,7 @@ export class A2aManagement {
 
   revokeCaller(id: string): Promise<{ revoked: true; removed_from: string[] }> {
     return this.serial(async () => {
-      const { config } = await this.readConfig();
+      const { config, text } = await this.readConfig();
       const caller = config.callers.find((entry) => entry.id === id);
       if (!caller) throw new A2aManagementError("a2a_caller_not_found", `Caller ${id} not found`, 404);
       const removedFrom: string[] = [];
@@ -265,7 +275,7 @@ export class A2aManagement {
         removedFrom.push(String(publication.id));
         return { ...publication, allowed_callers: allowed.filter((entry) => entry !== id) };
       });
-      await this.commit({ ...config, callers: config.callers.filter((entry) => entry.id !== id), publications });
+      await this.commit({ ...config, callers: config.callers.filter((entry) => entry.id !== id), publications }, text);
       const store = caller.token_store;
       if (typeof store === "string" && store.startsWith(A2A_CALLER_STORE_PREFIX)) {
         try {
@@ -319,7 +329,7 @@ export class A2aManagement {
 
   createPublication(body: unknown): Promise<A2aPublicationView> {
     return this.serial(async () => {
-      const { config } = await this.readConfig();
+      const { config, text } = await this.readConfig();
       const roots = await this.catalogRoots();
       const entry = this.normalize(this.draft(body), roots);
       if (config.publications.some((publication) => publication.id === entry.id)) {
@@ -327,7 +337,7 @@ export class A2aManagement {
       }
       this.assertKnownCallers(entry, config);
       await this.validatePublication(entry);
-      await this.commit({ ...config, publications: [...config.publications, entry] });
+      await this.commit({ ...config, publications: [...config.publications, entry] }, text);
       return this.toView(entry, roots);
     });
   }
@@ -337,7 +347,7 @@ export class A2aManagement {
       if (!body || typeof body !== "object" || Array.isArray(body)) throw invalid("Request body must be an object");
       const patch = body as Record<string, unknown>;
       if ("id" in patch && patch.id !== id) throw invalid("Publication id cannot be changed");
-      const { config } = await this.readConfig();
+      const { config, text } = await this.readConfig();
       const index = config.publications.findIndex((publication) => publication.id === id);
       if (index === -1) throw new A2aManagementError("a2a_publication_not_found", `Publication ${id} not found`, 404);
       const roots = await this.catalogRoots();
@@ -365,33 +375,24 @@ export class A2aManagement {
       await this.validatePublication(entry);
       const publications = [...config.publications];
       publications[index] = entry;
-      await this.commit({ ...config, publications });
+      await this.commit({ ...config, publications }, text);
       return this.toView(entry, roots);
     });
   }
 
   removePublication(id: string): Promise<{ removed: true }> {
     return this.serial(async () => {
-      const { config } = await this.readConfig();
+      const { config, text } = await this.readConfig();
       if (!config.publications.some((publication) => publication.id === id)) {
         throw new A2aManagementError("a2a_publication_not_found", `Publication ${id} not found`, 404);
       }
-      await this.commit({ ...config, publications: config.publications.filter((publication) => publication.id !== id) });
+      await this.commit({ ...config, publications: config.publications.filter((publication) => publication.id !== id) }, text);
       return { removed: true as const };
     });
   }
 
-  private async readText(file: string): Promise<string | undefined> {
-    try {
-      return await readFile(file, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    }
-  }
-
   private async readConfig(): Promise<{ config: RawConfig; text: string }> {
-    const text = await this.readText(this.target);
+    const text = await this.target.read();
     if (text === undefined) throw new A2aManagementError("a2a_not_enabled", "A2A is not turned on", 409);
     let raw: unknown;
     try {
@@ -412,13 +413,14 @@ export class A2aManagement {
     return { config: { ...config, version: 1, callers, publications } as RawConfig, text };
   }
 
-  private async commit(next: RawConfig): Promise<void> {
+  /** `expected` is the text `next` was made from. */
+  private async commit(next: RawConfig, expected: string): Promise<void> {
     const target = this.target;
-    const previous = await this.readText(target);
-    await writeFileAtomic(target, stringify(next));
+    const text = stringify(next);
+    await this.write(text, expected);
     const result = await this.options.host.reload(target);
     if (result.ok) return;
-    if (previous !== undefined) await writeFileAtomic(target, previous);
+    await this.write(expected, text);
     await this.options.host.reload(target);
     throw invalid(result.error.message, "a2a_config_invalid");
   }
@@ -478,7 +480,7 @@ export class A2aManagement {
 
   private async validatePublication(entry: PublicationConfig): Promise<PublicationContract> {
     try {
-      return await previewPublication(entry, path.dirname(this.target));
+      return await previewPublication(entry, this.target.baseDir());
     } catch (error) {
       if (error instanceof ZodError) throw invalid(issueText(error));
       if (error instanceof PublicationInputSchemaError) throw invalid(error.message, error.code);
@@ -492,7 +494,7 @@ export class A2aManagement {
   }
 
   private scrub(message: string, roots: readonly { path: string }[]): string {
-    return scrubA2aPaths(message, [...roots.map((root) => root.path), path.dirname(this.target), this.options.env.STAGEFLOW_HOME]);
+    return scrubA2aPaths(message, [...roots.map((root) => root.path), this.target.baseDir(), this.options.env.STAGEFLOW_HOME]);
   }
 
   private live(id: string): ReturnType<PublicationRegistry["publicationConfigs"]>[number] | undefined {

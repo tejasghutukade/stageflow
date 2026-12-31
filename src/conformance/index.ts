@@ -20,6 +20,7 @@ export {
 export { defineEmailTriggerStoreConformance } from "./emailTriggerStoreConformance.js";
 export { defineEvalStoreConformance, type EvalStoreFixture } from "./evalStoreConformance.js";
 export { defineFunctionStoreConformance, type FunctionStoreFixture } from "./functionStoreConformance.js";
+export { defineHostConfigStoreConformance, type HostConfigStoreFixture } from "./hostConfigStoreConformance.js";
 export { defineIdentityStoreConformance } from "./identityStoreConformance.js";
 export { defineIdentitySettingsStoreConformance } from "./identitySettingsStoreConformance.js";
 export { defineInboundEventStoreConformance } from "./inboundEventStoreConformance.js";

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.73] - 2026-12-30
+
+### Added
+- `createHost({ stores: { config } })`: keep channel connections, A2A configuration, console MCP servers and email accounts in your own store, so a Host whose disk is replaced keeps them. `stageflow/kernel` exports `HostConfigStore`, `HostConfigKey`, `HostConfigStoreError` and `MemoryHostConfigStore`; `stageflow/conformance` has `defineHostConfigStoreConformance`. The values are the texts the files hold. With a store given, none of those files is read or written, project-root `connections.yaml` and `a2a.yaml` included. Without one, the files and their formats are unchanged. See [Embedding a Host: Host configuration](docs/embedding-a-host.md#host-configuration). ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
+### Changed
+- Console MCP servers are kept per owner, in the console, over MCP and in stages. **Breaking on an embedded Host with any owner other than the local owner, even a single one** (its old list is not copied): only the local owner keeps `$STAGEFLOW_HOME/mcp/.mcp.json`. Every other owner, a Host owner that is not the local owner included, starts with an empty list in `$STAGEFLOW_HOME/owners/<digest>/mcp/.mcp.json`, and saves and removes its own URL servers. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- **Breaking on such a Host:** only the Host owner may save, import, probe or run an MCP server that starts a command on the Host or reads its environment, whether the entry is saved from the console or in a project's `.mcp.json`. Every other owner uses URL servers with their own headers. A save or import of theirs that names Host variables (`env`, `bearerTokenEnv`) or a sign-in setting (`bearerToken`, `auth`, `oauth`) is refused (`403 host_owner_only`, `400 unsupported_auth`). This also applies to a run started with `host.manager.startRun` for such an owner. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- **Breaking on such a Host:** `${NAME}` in another owner's MCP server is filled from that owner's console secrets only, never from `STAGEFLOW_MCP_ENV_ALLOW`, the Host's environment or the stage's environment. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- **Breaking on an embedded Host with any owner other than the local owner:** MCP sign-ins (OAuth) are the local owner's. Another owner gets `403 local_owner_only` and `not_authenticated`, connects without a stored sign-in, and sends a token in a header instead. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- **Breaking on such a Host:** email accounts are the Host owner's. Every `/api/email` route answers another owner `403 host_owner_only`, and a stage of another owner that names an account fails with `EMAIL_UNAUTHORIZED`. A Host with one owner sees no change. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
+### Fixed
+- Another owner's URL MCP server that needs no sign-in runs in a stage. An owner the secret files keep no console MCP secrets for has none, instead of failing to resolve its MCP servers. Agent Author's connection list is the request owner's. Each owner's cached MCP tool list is its own, and `includeTools`, `excludeTools` and `approveTools` written with prefixed tool names or globs apply to every owner's server alike. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- A connections configuration that does not load fails a stage that runs in the stage worker, whether or not the stage uses a channel. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
 ## [0.73.72] - 2026-12-30
 
 ### Changed

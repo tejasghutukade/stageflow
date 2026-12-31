@@ -52,7 +52,7 @@ export async function handleChannelRoutes(
 
   try {
     if (isMeta && method === "GET") { json(res, 200, service.meta()); return true; }
-    if (isCollection && method === "GET") { json(res, 200, service.list()); return true; }
+    if (isCollection && method === "GET") { json(res, 200, await channelCall(() => service.list())); return true; }
     if (isCollection && method === "POST") {
       const body = await readBody(req);
       json(res, 201, await channelCall(() => service.create(body)));
@@ -76,7 +76,8 @@ export async function handleChannelRoutes(
         return true;
       }
       if (idMatch[2] === "validate-target" && method === "POST") {
-        json(res, 200, service.validateTarget(id, await readBody(req)));
+        const body = await readBody(req);
+        json(res, 200, await channelCall(() => service.validateTarget(id, body)));
         return true;
       }
       if (!idMatch[2] && method === "PATCH") {

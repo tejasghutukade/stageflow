@@ -234,8 +234,14 @@ export function fetchTriggers(): Promise<{ triggers: TriggerListItem[] }> {
   return api("/api/triggers");
 }
 
-export function fetchEmailTriggers(): Promise<{ triggers: EmailTriggerRule[] }> {
-  return api("/api/email/triggers");
+/** None for an owner other than the Host owner: email on a Host serving several owners is the Host owner's. */
+export async function fetchEmailTriggers(): Promise<{ triggers: EmailTriggerRule[] }> {
+  try {
+    return await api<{ triggers: EmailTriggerRule[] }>("/api/email/triggers");
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "host_owner_only") return { triggers: [] };
+    throw error;
+  }
 }
 
 export async function fetchConnections(): Promise<ConnectionListing[]> {

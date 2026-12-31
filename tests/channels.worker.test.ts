@@ -146,9 +146,9 @@ describe("Pi send_message registration", () => {
 describe("host construction", () => {
   it("is shared per workspace and rejects an invalid file as an error, not a crash", async () => {
     const root = await workspace();
-    const host = createChannelHost(root, { owner: LOCAL_OWNER });
+    const host = await createChannelHost(root, { owner: LOCAL_OWNER }).open();
     expect(createChannelHost(root, { owner: LOCAL_OWNER })).not.toBe(host);
     await writeFile(path.join(root, "connections.yaml"), "version: [");
-    expect(() => createChannelHost(root, { owner: LOCAL_OWNER })).toThrowError(expect.objectContaining({ code: "CHANNEL_INVALID_INPUT" }));
+    await expect(createChannelHost(root, { owner: LOCAL_OWNER }).open()).rejects.toMatchObject({ code: "CHANNEL_INVALID_INPUT" });
   });
 });

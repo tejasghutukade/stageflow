@@ -89,13 +89,16 @@ export function checkStageChannelsEffect(
     }
     if (targetsByConnection.size === 0) return [];
 
-    let registry: ChannelRegistry;
-    try {
-      registry = new ChannelRegistry({ cwd: options.projectRoot, owner: options.owner ?? getRequestOwner(), env: options.hostEnv, providers: options.providers });
-    } catch (error) {
-      const code = error instanceof ChannelError ? error.code : "CHANNEL_INVALID_INPUT";
-      return [...targetsByConnection.keys()].map((connection) => item(connection, failed(code, false)));
-    }
+    const owner = options.owner ?? getRequestOwner();
+    const opened = yield* Effect.promise(async () => {
+      try {
+        return { registry: await ChannelRegistry.open({ cwd: options.projectRoot, owner, env: options.hostEnv, providers: options.providers }) };
+      } catch (error) {
+        return { code: error instanceof ChannelError ? error.code : ("CHANNEL_INVALID_INPUT" as const) };
+      }
+    });
+    if (!opened.registry) return [...targetsByConnection.keys()].map((connection) => item(connection, failed(opened.code, false)));
+    const registry = opened.registry;
 
     const retry = {
       delays: options.retryDelaysMs ?? DEFAULT_CHANNEL_RETRY_DELAYS_MS,

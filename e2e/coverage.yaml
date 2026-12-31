@@ -36,4 +36,5 @@ consumer-identity: none
 github-and-repository-bound-runs: none
 run-catalog-snapshot: agent
 store-definitions: none
+host-config-store: none
 injected-secret-source: none
