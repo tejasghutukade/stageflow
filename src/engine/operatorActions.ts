@@ -1,4 +1,5 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { OperatorActor } from "../types/operatorActor.js";
 import {
   feedbackLoopId,
   foldRunState,
@@ -17,7 +18,12 @@ type ActionInput = {
   runId: string;
   stageInstanceId: string;
   at: string;
+  actor?: OperatorActor;
 };
+
+function by(actor: OperatorActor | undefined): { actor?: OperatorActor } {
+  return actor === undefined ? {} : { actor };
+}
 
 /**
  * Appends one operator action. Does not start the engine again.
@@ -69,9 +75,10 @@ function withReopen(
   finished: FoldedRun["finished"],
   reason: "retry" | "recover" | "resume",
   action: RunEvent,
+  actor: OperatorActor | undefined,
 ): RunEvent[] {
   if (finished !== "failed") return [action];
-  return [{ type: "RunReopened", reason }, action];
+  return [{ type: "RunReopened", reason, ...by(actor) }, action];
 }
 
 /** Fresh attempt of a failed stage. Downstream skipped because of that failure go back to pending. */
@@ -83,7 +90,8 @@ export async function retryStage(input: ActionInput): Promise<void> {
       type: "RetryRequested",
       stageInstanceId: input.stageInstanceId,
       requestedBy: "operator",
-    });
+      ...by(input.actor),
+    }, input.actor);
   });
 }
 
@@ -99,7 +107,8 @@ export async function resumeStage(input: ActionInput): Promise<void> {
       type: "ResumeRequested",
       stageInstanceId: input.stageInstanceId,
       attempt: inst.attempt,
-    });
+      ...by(input.actor),
+    }, input.actor);
   });
 }
 
@@ -110,7 +119,7 @@ export async function abandonStage(input: ActionInput): Promise<void> {
     if (inst?.state !== "running") {
       throw new EngineError("ENGINE_STAGE_NOT_ABANDONABLE", [input.stageInstanceId]);
     }
-    return [{ type: "StageAbandoned", stageInstanceId: input.stageInstanceId }];
+    return [{ type: "StageAbandoned", stageInstanceId: input.stageInstanceId, ...by(input.actor) }];
   });
 }
 
@@ -127,7 +136,8 @@ export async function decideRecovery(
       stageInstanceId: input.stageInstanceId,
       action: input.action,
       ...(input.guidance !== undefined ? { guidance: input.guidance } : {}),
-    });
+      ...by(input.actor),
+    }, input.actor);
   });
 }
 
@@ -149,6 +159,7 @@ export async function decideFeedbackLoop(input: {
   decision: "extend" | "continue" | "abandon";
   reason?: string;
   at: string;
+  actor?: OperatorActor;
 }): Promise<void> {
   const action: ActionInput = {
     store: input.store,
@@ -169,6 +180,7 @@ export async function decideFeedbackLoop(input: {
       loopId,
       decision: input.decision,
       ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      ...by(input.actor),
     };
     if (input.decision !== "continue") return [decided];
     return [

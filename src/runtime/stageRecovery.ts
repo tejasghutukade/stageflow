@@ -12,6 +12,7 @@ import {
   type StageAttemptContext,
 } from "./stageAttemptContext.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { OperatorActor } from "../types/operatorActor.js";
 
 export const OPERATOR_CANCEL_REASON =
   "process_interrupted: operator cancelled run";
@@ -24,6 +25,7 @@ export async function markStageInterrupted(options: {
   reason: string;
   status: "failed" | "interrupted";
   attemptCtx?: StageAttemptContext;
+  actor?: OperatorActor;
 }): Promise<void> {
   const { owner } = options;
   const { store, runId, stageId, reason, status, attemptCtx } = options;
@@ -45,10 +47,11 @@ export async function markStageInterrupted(options: {
     }
   }
 
+  const by = options.actor ? { actor: options.actor } : {};
   const event: StageLogEvent =
     status === "interrupted"
-      ? { event: "interrupted", reason }
-      : { event: "failed", reason };
+      ? { event: "interrupted", reason, ...by }
+      : { event: "failed", reason, ...by };
   await store.appendStageEvent(owner, runId, stageId, event, attemptOpt);
 
   try {

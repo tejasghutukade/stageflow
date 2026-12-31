@@ -1,3 +1,4 @@
+import type { OperatorActor } from "../types/operatorActor.js";
 import { SKIP_GATES_WAIT_REASON } from "../hitl/waitSupport.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { StageEnvelope } from "../types/envelope.js";
@@ -424,7 +425,8 @@ export async function runEngine(
         return { status: "cancelled" };
       }
       if (signal.aborted && !folded.cancelled) {
-        await appendAtTail([{ type: "RunCancelled" }]);
+        const by = (signal.reason as { cancelActor?: OperatorActor } | undefined)?.cancelActor;
+        await appendAtTail([{ type: "RunCancelled", ...(by ? { actor: by } : {}) }]);
         attempts.abort(RUN_CANCELLED_REASON);
         continue;
       }

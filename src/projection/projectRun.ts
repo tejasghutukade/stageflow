@@ -53,6 +53,7 @@ export type RunProjection = {
   waiting_questions?: RunSummary["waiting_questions"];
   failed_stage_id?: RunSummary["failed_stage_id"];
   failed_reason?: RunSummary["failed_reason"];
+  failed_by?: RunSummary["failed_by"];
   active_feedback_loop?: FeedbackLoopRecord;
   feedback_loops: FeedbackLoopHistory[];
   total_cost_usd?: number;
@@ -104,6 +105,7 @@ export function projectRun(detail: RunDetail): RunProjection {
     ...(detail.failed_reason !== undefined
       ? { failed_reason: detail.failed_reason }
       : {}),
+    ...(detail.failed_by !== undefined ? { failed_by: detail.failed_by } : {}),
     ...(detail.active_feedback_loop !== undefined
       ? { active_feedback_loop: detail.active_feedback_loop }
       : {}),

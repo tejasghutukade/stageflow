@@ -484,7 +484,7 @@ export async function httpDeleteRun(
   const forceQs = options?.force ? "?force=true" : "";
   const res = await fetch(`${base}/api/runs/${enc(runId)}${forceQs}`, {
     method: "DELETE",
-    headers: { ...clientAuthorizationHeaders("DELETE") },
+    headers: { ...cliClientHeaders(), ...clientAuthorizationHeaders("DELETE") },
   });
   const body = await parseJsonBody(res);
   if (res.status === 200) {

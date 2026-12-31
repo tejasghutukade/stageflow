@@ -41,7 +41,8 @@ import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import { isRunStageWaiting, runStage } from "./stageRunner.js";
 import { buildInprocessStageEnv, stageCapabilityFailure, workerFallbackReason } from "./inprocessStage.js";
 import { logger } from "../logging/logger.js";
-import type { SchedulingHalt } from "./workGate.js";
+import { stopActor, type SchedulingHalt } from "./workGate.js";
+import { markStageInterrupted } from "./stageRecovery.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 
 type SchedulerHalt = Partial<SchedulingHalt> & { halted: boolean };
@@ -325,17 +326,31 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
       return;
     }
     // An operator abandon kills the worker; record why, not the signal it died from.
-    const abandonedReason = optionsHalt?.abandoned?.get(stageId);
+    const abandonedReason = optionsHalt?.abandoned?.get(stageId)?.reason;
     const failureReason = abandonedReason ?? launchResult.reason;
     const recorded = await store.listStageEvents(owner, run.runId, stageId, attempt);
     if (!recorded.some((event) => event.event === "failed")) {
-      await store.appendStageEvent(
-        owner,
-        run.runId,
-        stageId,
-        { event: "failed", reason: failureReason },
-        { attempt },
-      );
+      const actor = stopActor(optionsHalt, stageId);
+      if (actor !== undefined) {
+        await markStageInterrupted({
+          owner,
+          store,
+          runId: run.runId,
+          stageId,
+          reason: failureReason,
+          status: "failed",
+          attemptCtx: attemptContext(attempt),
+          actor,
+        });
+      } else {
+        await store.appendStageEvent(
+          owner,
+          run.runId,
+          stageId,
+          { event: "failed", reason: failureReason },
+          { attempt },
+        );
+      }
     }
     if (abandonedReason === undefined) {
       const blocked = await input.noteBlockedBrowserStage(
@@ -397,6 +412,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
     },
     ...(loopEnv !== undefined ? { execEnv: loopEnv.env } : {}),
     ...(stageAbort !== undefined ? { abortSignal: stageAbort.signal } : {}),
+    stopActor: () => stopActor(optionsHalt, stageId),
     ...(sessionMode !== undefined ? { sessionMode } : {}),
     ...(feedbackLoopContext !== undefined ? { feedbackLoopContext } : {}),
     ...(resumeToken !== undefined ? { resumeToken } : {}),
@@ -434,7 +450,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
     }
     await input.onStageFailure(
       stageId,
-      optionsHalt?.abandoned?.get(stageId) ?? result.reason ?? "stage failed",
+      optionsHalt?.abandoned?.get(stageId)?.reason ?? result.reason ?? "stage failed",
       result.envelope,
     );
     return;

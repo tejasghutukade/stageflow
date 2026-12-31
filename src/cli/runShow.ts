@@ -1,3 +1,4 @@
+import { operatorActionText } from "../types/operatorActor.js";
 import { redactString } from "../logging/redact.js";
 import type { RunDetail, RunSummary } from "../runstore/port.js";
 import { hostBaseUrl } from "../server/ensureGlobalService.js";
@@ -154,7 +155,8 @@ function withFailureReason(detail: RunDetail, lines: ProgressLine[]): ProgressLi
   const reason = oneLine(detail.failed_reason ?? "");
   const stageId = detail.failed_stage_id;
   if (!reason || !stageId) return lines;
-  if (lines.some((line) => line.stageId === stageId && line.role === "detail")) return lines;
+  const shown = lines.some((line) => line.stageId === stageId && line.role === "detail");
+  if (shown && !detail.failed_by) return lines;
   const detailLine: ProgressLine = {
     stageId,
     tone: "failed",
@@ -164,9 +166,14 @@ function withFailureReason(detail: RunDetail, lines: ProgressLine[]): ProgressLi
     text: `${RAIL}${reason}`,
     stable: `${RAIL}${reason}`,
   };
+  const added: ProgressLine[] = shown ? [] : [detailLine];
+  if (detail.failed_by) {
+    const who = `${RAIL}${oneLine(operatorActionText(detail.failed_reason, detail.failed_by, detail.failed_by.at))}`;
+    added.push({ ...detailLine, lead: who, text: who, stable: who });
+  }
   const index = lines.findIndex((line) => line.stageId === stageId && line.role === "head");
-  if (index < 0) return [...lines, detailLine];
-  return [...lines.slice(0, index + 1), detailLine, ...lines.slice(index + 1)];
+  if (index < 0) return [...lines, ...added];
+  return [...lines.slice(0, index + 1), ...added, ...lines.slice(index + 1)];
 }
 
 function nextCommand(detail: RunDetail): string | undefined {

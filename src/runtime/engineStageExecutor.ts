@@ -1,3 +1,4 @@
+import type { OperatorActor } from "../types/operatorActor.js";
 import type { SchedulingHalt } from "./workGate.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { RUN_CANCELLED_REASON } from "../engine/engineLoop.js";
@@ -35,6 +36,9 @@ import { buildStageConfigById } from "./envelopeRouting.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type EngineStageExecutorDeps = {
+  /** Who abandoned a stage, or cancelled the run, for the failure the stopped session records. */
+  abandonActor?: (stageId: string) => OperatorActor | undefined;
+  cancelActor?: () => OperatorActor | undefined;
   agent: StagePort;
   store: RunStore;
   runId: string;
@@ -102,6 +106,13 @@ async function runCaptured(
   const stopSession = (): void => {
     if (signal.reason !== RUN_CANCELLED_REASON && signal.reason !== STAGE_ABANDONED_REASON) return;
     halt.halted = true;
+    if (signal.reason === STAGE_ABANDONED_REASON) {
+      const actor = deps.abandonActor?.(stageId);
+      halt.abandoned = new Map([[stageId, { reason: STAGE_ABANDONED_REASON, ...(actor ? { actor } : {}) }]]);
+    } else {
+      const actor = deps.cancelActor?.();
+      halt.cancelled = actor ? { actor } : {};
+    }
     for (const abort of halt.stageAborts?.values() ?? []) abort.abort(signal.reason);
     void deps.stageProcessLauncher?.cancelStage(deps.runId, stageId).catch(() => undefined);
   };

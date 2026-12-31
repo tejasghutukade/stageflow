@@ -194,3 +194,33 @@ describe("abandoning one stage of a scheduler-driven run", () => {
     await waitFor(() => manager.getActiveCount() === 0);
   });
 });
+
+describe("one writer for an abandoned stage's failure", () => {
+  it("records one failed event with the actor when a live scheduler owns the stage", async () => {
+    const store = createRunStore({ rootDir: path.join(root, "store") });
+    const { launcher, children } = fakeLauncher(store, () => "hang");
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent: scriptedFakeAgent([]),
+      store,
+      cwd: root,
+      executionMode: "process",
+      stageProcessLauncher: launcher,
+    });
+    const started = await manager.startRun({ owner: LOCAL_OWNER, task: SAMPLE_TASK, pipeline: pipelinePath("parallel-track-fanout") });
+    if (!started.ok) throw new Error(JSON.stringify(started));
+    const runId = started.runId;
+    await waitFor(() => children.size > 0);
+    const [stageId] = [...children.keys()];
+    await waitFor(async () => (await stageStatus(store, runId, stageId!)) === "running");
+
+    const child = children.get(stageId!)!.at(-1)!;
+    const actor = { caller_id: null, surface: "rest" as const, client: "cli" as const };
+    const abandoning = manager.abandonStage(runId, stageId!, actor);
+    await killWhenAsked(child, child.listenerCount("exit"));
+    expect((await abandoning).ok).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const failed = (await store.listStageEvents(LOCAL_OWNER, runId, stageId!)).filter((event) => event.event === "failed");
+    expect(failed).toEqual([expect.objectContaining({ reason: ABANDON_REASON, actor })]);
+  });
+});

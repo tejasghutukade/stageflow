@@ -1,6 +1,6 @@
 import { TELEMETRY_ORIGINS, type TelemetryOrigin } from "./registry.js";
 
-/** Sent by the CLI when it calls the Host. The console does not send it. */
+/** Sent by the CLI (`cli`) and the console (`console`) when they call the Host. Audit records keep it, unverified. */
 export const STAGEFLOW_CLIENT_HEADER = "x-stageflow-client";
 export const STAGEFLOW_CLI_CLIENT = "cli";
 

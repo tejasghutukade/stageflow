@@ -22,6 +22,7 @@ import {
   releaseHold,
   type ReplayScheduleHandle,
 } from "./replayLifecycle.js";
+import type { OperatorActor } from "../types/operatorActor.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type FeedbackLoopDecisionKind = "extend" | "continue" | "abandon";
@@ -77,6 +78,7 @@ async function appendFeedbackLoopDecided(
   loop: FeedbackLoopRecord,
   decision: FeedbackLoopDecisionKind,
   reason?: string,
+  actor?: OperatorActor,
 ): Promise<void> {
   const latest = await store.getLatestStageExecution(owner, runId, loop.source_stage_id);
   const attempt = latest?.attempt;
@@ -91,6 +93,7 @@ async function appendFeedbackLoopDecided(
       decision,
       loopId: loop.loop_id,
       ...(trimmed ? { reason: trimmed } : {}),
+      ...(actor ? { actor } : {}),
     },
     eventOptions,
   );
@@ -103,6 +106,7 @@ async function clearSourceWaiting(
   sourceStageId: string,
   nextStatus: Extract<StageSnapshot["status"], "succeeded" | "failed">,
   reason?: string,
+  actor?: OperatorActor,
 ): Promise<void> {
   const latest = await store.getLatestStageExecution(owner, runId, sourceStageId);
   const attempt = latest?.attempt;
@@ -115,6 +119,7 @@ async function clearSourceWaiting(
       {
         event: "failed",
         reason: reason ?? "feedback loop abandoned after max_replays",
+        ...(actor ? { actor } : {}),
       },
       eventOptions,
     );
@@ -180,6 +185,8 @@ export async function resolveFeedbackLoopDecision(options: {
   loopId?: string;
   reason?: string;
   schedule?: FeedbackLoopDecisionScheduleContext;
+  /** The operator who decided, recorded on the events the decision writes. */
+  actor?: OperatorActor;
 }): Promise<ResolveFeedbackLoopDecisionResult> {
   const { owner } = options;
   const { store, runId, decision, schedule } = options;
@@ -244,15 +251,8 @@ export async function resolveFeedbackLoopDecision(options: {
         reason: `${DECISION_CONFLICT} (loop=${loop.loop_id})`,
       };
     }
-    await appendFeedbackLoopDecided(
-      store,
-      owner,
-      runId,
-      loop,
-      "extend",
-      options.reason,
-    );
-    await clearSourceWaiting(store, owner, runId, loop.source_stage_id, "succeeded");
+    await appendFeedbackLoopDecided(store, owner, runId, loop, "extend", options.reason, options.actor);
+    await clearSourceWaiting(store, owner, runId, loop.source_stage_id, "succeeded", undefined, options.actor);
 
     if (schedule === undefined) {
       const applied = await applySendBack({
@@ -336,16 +336,9 @@ export async function resolveFeedbackLoopDecision(options: {
         reason: `${DECISION_CONFLICT} (loop=${loop.loop_id})`,
       };
     }
-    await appendFeedbackLoopDecided(
-      store,
-      owner,
-      runId,
-      loop,
-      "continue",
-      options.reason,
-    );
+    await appendFeedbackLoopDecided(store, owner, runId, loop, "continue", options.reason, options.actor);
     await terminalizeCurrentFeedbackReplay(store, owner, runId, loop, "completed");
-    await clearSourceWaiting(store, owner, runId, loop.source_stage_id, "succeeded");
+    await clearSourceWaiting(store, owner, runId, loop.source_stage_id, "succeeded", undefined, options.actor);
     await updateFeedbackReplaySourcePass({
       owner,
       store,
@@ -390,23 +383,9 @@ export async function resolveFeedbackLoopDecision(options: {
       reason: `${DECISION_CONFLICT} (loop=${loop.loop_id})`,
     };
   }
-  await appendFeedbackLoopDecided(
-    store,
-    owner,
-    runId,
-    loop,
-    "abandon",
-    abandonReason,
-  );
+  await appendFeedbackLoopDecided(store, owner, runId, loop, "abandon", abandonReason, options.actor);
   await terminalizeCurrentFeedbackReplay(store, owner, runId, loop, "failed");
-  await clearSourceWaiting(
-    store,
-    owner,
-    runId,
-    loop.source_stage_id,
-    "failed",
-    abandonReason,
-  );
+  await clearSourceWaiting(store, owner, runId, loop.source_stage_id, "failed", abandonReason, options.actor);
   await updateFeedbackReplaySourcePass({
     owner,
     store,

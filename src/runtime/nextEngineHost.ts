@@ -6,6 +6,7 @@ import type { ChannelHost } from "../channels/host.js";
 import { foldRunState } from "../engine/decide.js";
 import { NEXT_ENGINE_PROCESS_DROP, runEngine, type StageExecutorPort } from "../engine/engineLoop.js";
 import { answerGate } from "../engine/gates.js";
+import type { OperatorActor } from "../types/operatorActor.js";
 import {
   abandonStage,
   decideFeedbackLoop,
@@ -74,6 +75,9 @@ type Live = {
   executor?: StageExecutorPort;
   /** Loops waiting on running attempts, woken when an operator action is appended. */
   nudged: Set<() => void>;
+  /** Operators stopping this run or its stages, for the failures their stopped sessions record. */
+  abandonActors: Map<string, OperatorActor>;
+  cancelActor?: OperatorActor;
 };
 
 /**
@@ -131,11 +135,11 @@ export class NextEngineHost {
     return this.live.has(runId);
   }
 
-  async retry(owner: OwnerScope, runId: string, stageId: string, wait = true): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
+  async retry(owner: OwnerScope, runId: string, stageId: string, wait = true, actor?: OperatorActor): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
     const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     const failed = await this.append(live, (events) =>
-      retryStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now() }),
+      retryStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now(), ...by(actor) }),
     );
     if (failed) return failed;
     const latest = await live.ctx.store.getLatestStageExecution(owner, runId, stageId).catch(() => null);
@@ -143,11 +147,11 @@ export class NextEngineHost {
     return { ok: true, runId, stageId, attemptIndex: (latest?.attempt ?? 0) + 1 };
   }
 
-  async resume(owner: OwnerScope, runId: string, stageId: string): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
+  async resume(owner: OwnerScope, runId: string, stageId: string, actor?: OperatorActor): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
     const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     const failed = await this.append(live, (events) =>
-      resumeStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now() }),
+      resumeStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now(), ...by(actor) }),
     );
     if (failed) return failed;
     const latest = await live.ctx.store.getLatestStageExecution(owner, runId, stageId).catch(() => null);
@@ -155,11 +159,12 @@ export class NextEngineHost {
     return { ok: true, runId, stageId, attemptIndex: latest?.attempt ?? 1 };
   }
 
-  async abandon(owner: OwnerScope, runId: string, stageId: string): Promise<{ ok: true; runId: string; stageId: string } | EngineActionFailure> {
+  async abandon(owner: OwnerScope, runId: string, stageId: string, actor?: OperatorActor): Promise<{ ok: true; runId: string; stageId: string } | EngineActionFailure> {
     const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
+    if (actor) live.abandonActors.set(stageId, actor);
     const failed = await this.append(live, (events) =>
-      abandonStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now() }),
+      abandonStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now(), ...by(actor) }),
     );
     if (failed) return failed;
     // The loop running the stage reads the abandon now and stops the stage's session.
@@ -174,6 +179,7 @@ export class NextEngineHost {
     stageId: string,
     action: "retry" | "stop",
     guidance?: string,
+    actor?: OperatorActor,
   ): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
     const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
@@ -185,6 +191,7 @@ export class NextEngineHost {
         stageInstanceId: stageId,
         action,
         ...(guidance !== undefined ? { guidance } : {}),
+        ...by(actor),
         at: now(),
       }),
     );
@@ -199,11 +206,12 @@ export class NextEngineHost {
     runId: string,
     gateId: string,
     answer: unknown,
+    actor?: OperatorActor,
   ): Promise<{ ok: true } | EngineActionFailure> {
     const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     const failed = await this.append(live, (events) =>
-      answerGate({ store: events, owner: live.ctx.owner, runId, gateId, answer, at: now() }),
+      answerGate({ store: events, owner: live.ctx.owner, runId, gateId, answer, at: now(), ...by(actor) }),
     );
     if (failed) return failed;
     await this.follow(runId, false);
@@ -216,6 +224,7 @@ export class NextEngineHost {
     sourceStageId: string,
     decision: "extend" | "continue" | "abandon",
     reason?: string,
+    actor?: OperatorActor,
   ): Promise<{ ok: true; loopId: string } | EngineActionFailure> {
     const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
@@ -227,6 +236,7 @@ export class NextEngineHost {
         sourceStageId,
         decision,
         ...(reason !== undefined ? { reason } : {}),
+        ...by(actor),
         at: now(),
       }),
     );
@@ -235,12 +245,13 @@ export class NextEngineHost {
     return { ok: true, loopId: `loop:${sourceStageId}` };
   }
 
-  async cancel(owner: OwnerScope, runId: string, reason: string): Promise<{ ok: true; runId: string } | EngineActionFailure> {
+  async cancel(owner: OwnerScope, runId: string, reason: string, actor?: OperatorActor): Promise<{ ok: true; runId: string } | EngineActionFailure> {
     const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     await live.ctx.store.updateRunStatus(owner, runId, "cancelled");
     await live.ctx.store.setCancelReason(owner, runId, reason);
-    live.controller.abort();
+    live.cancelActor = actor;
+    live.controller.abort(actor ? { cancelActor: actor } : undefined);
     await this.follow(runId, false);
     return { ok: true, runId };
   }
@@ -257,6 +268,7 @@ export class NextEngineHost {
       events: this.openStore(ctx),
       tail: Promise.resolve(),
       nudged: new Set(),
+      abandonActors: new Map(),
     };
     this.live.set(ctx.runId, created);
     return created;
@@ -342,6 +354,8 @@ export class NextEngineHost {
       stageProcessLauncher: ctx.stageProcessLauncher,
       functionRouteInvoker: ctx.functionRouteInvoker,
       stageBinding: ctx.stageBinding,
+      abandonActor: (stageId) => live.abandonActors.get(stageId),
+      cancelActor: () => live.cancelActor,
     };
     let status: "succeeded" | "failed" | "cancelled" | "waiting" | "recovery_pending";
     try {
@@ -470,4 +484,8 @@ async function replayTerminalProjection(
     originalDag: dag,
     batch,
   });
+}
+
+function by(actor: OperatorActor | undefined): { actor?: OperatorActor } {
+  return actor === undefined ? {} : { actor };
 }
