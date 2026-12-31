@@ -41,6 +41,8 @@ type AssistantMessage = {
 const SECRET_HEADERS = ["authorization", "x-api-key", "api-key", "x-goog-api-key", "cookie", "proxy-authorization"];
 const REQUEST_ID_HEADERS = ["x-request-id", "request-id", "x-goog-request-id", "x-amzn-requestid", "cf-ray"];
 const ERROR_BODY_MAX_CHARS = 16_000;
+/** Pi's adapters for these refuse any `fetch` but the global one, so their failures are read from the text. */
+const APIS_WITHOUT_FETCH = new Set(["google-generative-ai", "google-vertex"]);
 
 function causeCodes(error: unknown): string[] {
   const codes = new Set<string>();
@@ -75,6 +77,17 @@ function requestSecrets(url: string, init: RequestInit | undefined): string[] {
     // not a URL: nothing to collect
   }
   return secrets.filter((s) => s.length >= 8);
+}
+
+/** The credentials a request will carry, for adapters whose requests cannot be watched. */
+async function configuredSecrets(session: AgentSession, model: unknown): Promise<string[]> {
+  try {
+    const resolved = await session.modelRuntime.getAuth(model as never);
+    const values = [resolved?.auth.apiKey, ...Object.values(resolved?.auth.headers ?? {})];
+    return values.filter((v): v is string => typeof v === "string" && v.length >= 8);
+  } catch {
+    return []; // The request itself reports an auth failure.
+  }
 }
 
 async function bodyErrorCode(response: Response, secrets: readonly string[]): Promise<string | undefined> {
@@ -145,6 +158,13 @@ export function attachProviderProbe(session: AgentSession): ProviderProbe {
   const streamFunction = agent.streamFunction;
   // A scripted session in a test has no stream function: there is no transport to watch.
   if (typeof streamFunction === "function") agent.streamFunction = (model, context, options) => {
+    transport = {};
+    if (APIS_WITHOUT_FETCH.has(model.api)) {
+      return configuredSecrets(session, model).then((known) => {
+        secrets = known;
+        return streamFunction(model, context, options);
+      });
+    }
     const base = (options as { fetch?: Fetch } | undefined)?.fetch;
     const probeFetch: Fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -181,7 +201,6 @@ export function attachProviderProbe(session: AgentSession): ProviderProbe {
         needsNewConnection = true;
       });
     };
-    transport = {};
     return streamFunction(model, context, { ...options, fetch: probeFetch } as typeof options);
   };
 

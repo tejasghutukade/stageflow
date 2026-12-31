@@ -66,16 +66,16 @@ const succeed: Handler = (_request, response) => {
   response.end("data: [DONE]\n\n");
 };
 
-async function run(origin: string) {
+async function run(origin: string, api = "openai-completions", key = KEY) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-provider-failure-"));
   dirs.push(root);
   const modelAccess: ModelAccess = {
     async openModelRuntime() {
       const runtime = await ModelRuntime.create({ refreshOnCreate: false });
       runtime.registerProvider(PROVIDER, {
-        api: "openai-completions",
+        api,
         baseUrl: `${origin}/v1`,
-        apiKey: KEY,
+        apiKey: key,
         models: [{ id: MODEL, name: MODEL, contextWindow: 100_000, maxTokens: 1000, input: ["text"], reasoning: false, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
       });
       return runtime;
@@ -202,5 +202,31 @@ describe("provider failures over HTTP", () => {
     expect(failure).toBeUndefined();
     // The first request reused a pooled connection and was reset; the retry did not reuse the other one.
     expect(chats).toEqual([1, 0]);
+  });
+
+  // Pi's Google adapters refuse an injected fetch, so these requests carry no probe.
+  describe.each(["google-generative-ai", "google-vertex"])("over %s", (api) => {
+    it("reaches the model", async () => {
+      const fixture = await serve((_request, response) => {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        const candidate = { content: { role: "model", parts: [{ text: "done" }] }, finishReason: "STOP" };
+        response.end(`data: ${JSON.stringify({ candidates: [candidate] })}\n\n`);
+      });
+      const { failure, messages } = await run(fixture.origin, api);
+      expect(failure).toBeUndefined();
+      expect(messages).toContain("done");
+    });
+
+    it("classifies from the error body and stores no echoed key", async () => {
+      const fixture = await serve(
+        fail(400, { error: { code: 400, message: `API key not valid: ${KEY}. timeout`, status: "INVALID_ARGUMENT" } }),
+      );
+      const { failure, messages, stored } = await run(fixture.origin, api);
+      expect(failure?.detail).toMatchObject({ class: "bad_request", retries_used: 0 });
+      expect(failure?.text).toContain("API key not valid");
+      expect(JSON.stringify(failure)).not.toContain(KEY);
+      expect(messages).not.toContain(KEY);
+      expect(stored).not.toContain(KEY);
+    });
   });
 });

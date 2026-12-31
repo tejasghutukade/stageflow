@@ -172,6 +172,8 @@ A stage whose model turn fails on the provider reports `provider error: <class>:
 | `retries_used` | Retries made before giving up |
 | `zero_usage` | The failed turn used no tokens |
 
+For `google` and `google-vertex` models the failure is classified from the provider's error text only, so `status`, `code`, `cause_codes` and `request_id` are absent, and a dropped connection is not moved to a new one.
+
 | Class | Cause | Retried |
 |-------|-------|---------|
 | `network_reset` | The connection was refused, reset or dropped before a response | yes |

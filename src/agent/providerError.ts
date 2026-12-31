@@ -42,8 +42,11 @@ export function classifyProviderError(signals: ProviderErrorSignals): ProviderEr
   if (QUOTA_TEXT.test(text)) return "quota_or_budget";
   const leading = /^\s*(?:Error:\s*)?([45]\d\d)\b/.exec(signals.message ?? "");
   if (leading) return classifyStatus(Number(leading[1]), text);
-  if (/rate.?limit|too many requests/i.test(text)) return "rate_limit";
-  if (/overloaded|server.?error|internal.?error|service.?unavailable|provider.?returned.?error|high demand/i.test(text)) {
+  // Google's SDK reports the error response as the text: JSON with the status in `error.code`.
+  const inBody = /^\s*(?:got status: \w+\.\s*)?\{[\s\S]*?"code"\s*:\s*([45]\d\d)\b/.exec(signals.message ?? "");
+  if (inBody) return classifyStatus(Number(inBody[1]), text);
+  if (/rate.?limit|too many requests|resource.?exhausted/i.test(text)) return "rate_limit";
+  if (/overloaded|server.?error|internal.?error|service.?unavailable|provider.?returned.?error|high demand|you can retry your request|try your request again|please retry your request/i.test(text)) {
     return "provider_5xx";
   }
   if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(text)) return "dns";
@@ -54,7 +57,7 @@ export function classifyProviderError(signals: ProviderErrorSignals): ProviderEr
     return "stream_interrupted";
   }
   if (/timed? ?out|timeout/i.test(text)) return "network_timeout";
-  if (/connection.?(error|refused|lost|reset)|fetch failed|socket hang up|other side closed|network.?error|ECONNRESET/i.test(text)) {
+  if (/connection.?(error|refused|lost|reset)|fetch failed|socket hang up|other side closed|network.?error|ECONNRESET|websocket.?(closed|error)|upstream.?connect|reset before headers|socket connection was closed|http2 request did not get a response/i.test(text)) {
     return "network_reset";
   }
   return "unknown";

@@ -23,6 +23,17 @@ describe("classifyProviderError", () => {
     [{ message: "Request timed out." }, "network_timeout"],
     [{ message: "Stream ended without finish_reason" }, "stream_interrupted"],
     [{ message: "Overloaded" }, "provider_5xx"],
+    [{ message: "WebSocket closed 1006" }, "network_reset"],
+    [{ message: "WebSocket error" }, "network_reset"],
+    [{ message: "upstream connect error or disconnect/reset before headers" }, "network_reset"],
+    [{ message: "reset before headers" }, "network_reset"],
+    [{ message: "The socket connection was closed unexpectedly" }, "network_reset"],
+    [{ message: "HTTP2 request did not get a response" }, "network_reset"],
+    [{ message: "ResourceExhausted: too many" }, "rate_limit"],
+    [{ message: "An error occurred while processing your request. You can retry your request." }, "provider_5xx"],
+    [{ message: "Please try your request again." }, "provider_5xx"],
+    [{ message: '{"error":{"code":503,"message":"busy","status":"UNAVAILABLE"}}' }, "provider_5xx"],
+    [{ message: 'got status: UNAVAILABLE. {"error":{"code":503,"message":"busy"}}' }, "provider_5xx"],
     [{ message: "Cursor SDK runs require a Cursor SDK API key." }, "unknown"],
   ])("classifies %j as %s", (signals, expected) => {
     expect(classifyProviderError(signals)).toBe(expected);
@@ -50,6 +61,11 @@ describe("shortProviderText", () => {
     expect(text).toContain("401 bad key");
     expect(text).not.toContain(key);
     expect(text).not.toContain("private");
+  });
+
+  it("redacts a Google API key that was not known to have been sent", () => {
+    const key = `AIza${"x1-_".repeat(9)}`.slice(0, 39);
+    expect(shortProviderText(`API key ${key} expired`, [])).not.toContain(key);
   });
 
   it("caps the text and names an empty error", () => {
