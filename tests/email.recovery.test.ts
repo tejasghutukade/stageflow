@@ -241,3 +241,51 @@ it("keeps progress in an injected mailbox store, writes no file, and takes up an
   f.arrive(9, 10); await vi.advanceTimersByTimeAsync(10000);
   expect(received).toEqual(["Message 8", "Message 10"]);
 });
+
+it("does not report a folder's progress saved when another folder's failed write is still being re-read", async () => {
+  const memory = new MemoryMailboxStore();
+  let failPut = false;
+  let holding = false;
+  let held: Promise<void> | undefined;
+  let release = () => {};
+  const reread = vi.fn();
+  cleanups.push(async () => unclaim());
+  const unclaim = claimSendStores({ mailboxes: {
+    async get(owner, scope) { if (holding) { reread(); await held; } return memory.get(owner, scope); },
+    async put(owner, scope, text, options) {
+      if (failPut) { failPut = false; holding = true; held = new Promise(resolve => { release = resolve; }); throw new Error("transient"); }
+      return memory.put(owner, scope, text, options);
+    },
+  } });
+  const f = await fixture();
+  vi.useRealTimers();
+  const account = await f.accounts.update(f.account.accountId, { folders: ["A", "B"], pollingIntervalMs: 60000 });
+  const boxes: Record<string, { generation: string; high: number; signal: () => void }> = {
+    A: { generation: "1", high: 1, signal: () => {} },
+    B: { generation: "1", high: 1, signal: () => {} },
+  };
+  const snapshots = vi.fn();
+  const events = new EmailEvents(f.accounts, async (_account, folder, signal) => {
+    const box = boxes[folder]!;
+    box.signal = signal;
+    return {
+      async snapshot() { snapshots(folder); return { generation: box.generation, high: box.high }; },
+      async next() { return undefined; },
+      async read() { return []; },
+      close() {},
+    };
+  }, { random: () => 0 });
+  cleanups.push(() => events.stop());
+  await events.start(async () => {});
+  const generation = async () => (JSON.parse((await memory.get(f.accounts.owner, f.accounts.scope))!) as { progress: Record<string, { generation: string }> })
+    .progress[JSON.stringify([account.accountId, "B"])]!.generation;
+  failPut = true;
+  boxes.A!.high = 2; boxes.A!.signal();
+  await expect.poll(() => reread.mock.calls.length).toBe(1);
+  snapshots.mockClear();
+  boxes.B!.generation = "2"; boxes.B!.signal();
+  await expect.poll(() => snapshots.mock.calls.length).toBe(1);
+  await new Promise(resolve => setImmediate(resolve));
+  holding = false; release();
+  await expect.poll(generation, { timeout: 4000 }).toBe("2");
+});

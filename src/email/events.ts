@@ -293,6 +293,8 @@ export class EmailEvents {
         this.failures++;
         // The write may have happened, or another writer's did: take what the store holds now.
         try { await this.reload(); } catch { this.saved = structuredClone(this.durable); }
+        // A write asked for during that read changed the state just replaced, so it fails too.
+        this.failures++;
         throw new EmailError("EMAIL_STORAGE_FAILED", true);
       }
       this.dependencies.afterPersist?.();

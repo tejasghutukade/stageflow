@@ -77,3 +77,27 @@ export interface SendLedgerStore {
   /** Removes the records `sendRecordPrunable(record, before)` allows. */
   prune(owner: OwnerScope, of: SendLedgerScope, before: string): Promise<void>;
 }
+
+/**
+ * `reserve`, asked once more after `prune` when the store is full: a store may count its expired records and leave
+ * removing them to `prune`. A full store has no record for this key, so the prune cannot let it be sent again.
+ */
+export async function reserveSend(
+  store: SendLedgerStore,
+  owner: OwnerScope,
+  key: SendKey,
+  reservation: SendReservation,
+): Promise<SendReservationResult> {
+  try {
+    return await store.reserve(owner, key, reservation);
+  } catch (error) {
+    if (!(error instanceof SendLedgerStoreError && error.code === "SEND_LEDGER_FULL")) throw error;
+    const cutoff = new Date(Date.parse(reservation.createdAt) - SEND_RETENTION_MS).toISOString();
+    try {
+      await store.prune(owner, { kind: key.kind, scope: key.scope }, cutoff);
+    } catch {
+      throw error;
+    }
+    return store.reserve(owner, key, reservation);
+  }
+}

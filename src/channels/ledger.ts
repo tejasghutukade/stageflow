@@ -8,6 +8,7 @@ import {
   type SendLedgerScope,
   type SendLedgerStore,
   type SendRecord,
+  reserveSend,
 } from "../sends/sendLedgerStore.js";
 import { sendLedgerStore } from "../sends/storeSelection.js";
 import { ChannelError, type ChannelErrorCode } from "./errors.js";
@@ -78,7 +79,7 @@ export class ChannelSends {
     const createdAt = new Date().toISOString();
     let reservation;
     try {
-      reservation = await this.store.reserve(this.owner, key, { operationId, hash: identity.hash, reservedBy: this.writer, createdAt });
+      reservation = await reserveSend(this.store, this.owner, key, { operationId, hash: identity.hash, reservedBy: this.writer, createdAt });
     } catch (error) {
       if (error instanceof SendLedgerStoreError && error.code === "SEND_LEDGER_FULL") throw failure("CHANNEL_RESOURCE_LIMIT");
       throw failure("CHANNEL_STORAGE_FAILED", true);

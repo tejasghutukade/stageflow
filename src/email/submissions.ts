@@ -11,6 +11,7 @@ import {
   type SendLedgerStore,
   type SendOutcome,
   type SendRecord,
+  reserveSend,
 } from "../sends/sendLedgerStore.js";
 import { sendLedgerStore } from "../sends/storeSelection.js";
 import type { EmailAccount } from "./accounts.js";
@@ -93,7 +94,7 @@ export class EmailSubmissions {
     const createdAt = new Date().toISOString();
     let reservation;
     try {
-      reservation = await this.store.reserve(this.owner, key, { operationId, hash, reservedBy: this.writer, createdAt });
+      reservation = await reserveSend(this.store, this.owner, key, { operationId, hash, reservedBy: this.writer, createdAt });
     } catch (error) {
       if (error instanceof SendLedgerStoreError && error.code === "SEND_LEDGER_FULL") throw new EmailError("EMAIL_RESOURCE_LIMIT");
       throw new EmailError("EMAIL_STORAGE_FAILED", true);

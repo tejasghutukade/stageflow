@@ -6,7 +6,7 @@ import { ChannelSends } from "../src/channels/ledger.js";
 import { EmailSubmissions } from "../src/email/submissions.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { MemorySendLedgerStore } from "../src/sends/memorySendLedgerStore.js";
-import type { SendLedgerStore } from "../src/sends/sendLedgerStore.js";
+import { MAX_SEND_RECORDS, type SendLedgerStore } from "../src/sends/sendLedgerStore.js";
 import { claimSendStores } from "../src/sends/storeSelection.js";
 
 const SCOPE_PREFIX = path.join(tmpdir(), "sf-injected-sends-");
@@ -87,6 +87,20 @@ describe("send ledgers on an injected store", () => {
     const [record] = await memory.list(LOCAL_OWNER, { kind: "channel", scope });
     expect(record).toMatchObject({ state: "submitted", reservedBy: expect.any(String), createdAt: expect.any(String) });
   });
+
+  it("send again after a store full of expired records refused a new key", async () => {
+    const memory = inject();
+    for (const kind of ["channel", "email"] as const) {
+      const of = { kind, scope };
+      for (let i = 0; i < MAX_SEND_RECORDS; i++) {
+        const key = { ...of, accountId: "old", operationKey: `${i}` };
+        await memory.reserve(LOCAL_OWNER, key, { operationId: `${i}`, hash: "h", reservedBy: "w", createdAt: "2020-01-01T00:00:00.000Z" });
+        await memory.settle(LOCAL_OWNER, key, `${i}`, { state: "submitted" });
+      }
+    }
+    await expect(new ChannelSends(scope).send(identity, async () => receipt)).resolves.toEqual(receipt);
+    await expect(new EmailSubmissions(scope).send(email, emailReceipt)).resolves.toMatchObject({ accepted: ["x@example.com"] });
+  }, 60000);
 
   it("read a sent copy another writer left pending as unknown", async () => {
     const memory = inject();
