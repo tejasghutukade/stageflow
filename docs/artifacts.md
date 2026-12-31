@@ -276,7 +276,7 @@ A crash after the rename and before the database commit leaves a `v<N>` director
 
 Bytes live in `$STAGEFLOW_HOME/artifacts/<keyHash>/v<N>/`, where `keyHash` is the first 32 hex characters of sha256 of the storage key. The directory holds the content file and `manifest.json`. The version row stores the sha256, the size, and `manifest_json` as `{"kind":"..."}` for that version.
 
-The Host keeps the latest `STAGEFLOW_ARTIFACT_VERSIONS_KEEP` versions (default 10, integer 1–1000) plus any version with `pinned = 1`. There is no API to set `pinned` yet. The current version is never pruned. A prune failure is logged and does not fail the publish.
+The Host keeps the latest `STAGEFLOW_ARTIFACT_VERSIONS_KEEP` versions (default 10, integer 1–1000) plus any version with `pinned = 1` and any version that holds [a run's published file](#run-files). There is no API to set `pinned` yet. The current version is never pruned. A prune failure is logged and does not fail the publish.
 
 `GET /api/artifacts/<ownerKey>/<id>/versions` lists versions newest first: `version`, `size_bytes`, `content_hash`, `created_at`, `pinned`, `current`, and `kind` (the kind stored for that version). The record and content routes accept `version`. A record read with `version` returns that version's `kind`. An unknown version is `404` `artifact.not_found`. Published bytes are served with the same content types, `nosniff`, and size cap as indexed content, using the viewed version's kind.
 
@@ -294,6 +294,12 @@ Validation errors are `{ "error", "code", "issues": [{ "path", "message" }] }`.
 | `artifact.not_found` | key or version does not exist |
 | `artifact.not_deletable` | delete was asked for an indexed artifact |
 | `artifact.ambiguous` | owner and id, or a missing `project_root`, match more than one project |
+
+### A run's published files {#run-files}
+
+When a stage publishes with `path`, the version records the run, stage, attempt and that file. If the run folder no longer holds the file (for example the Host's disk was replaced and the stores are kept elsewhere), `GET /api/runs/<runId>/artifact` returns the published copy of that run's file, and `GET /api/runs/<runId>` still lists it in the stage's `artifacts`. The copy is what was published: secrets are scrubbed from text, and later edits to the file are not in it. Another run publishing the same id writes a new version and leaves the earlier run's copy as it was. Such a version is not pruned until its run is deleted or purged, so an id that changes on every run keeps one version for each kept run. Deleting the artifact removes the copies. A file published with `content`, a file that was never published, and a file published before 0.73.81 open only from the run folder.
+
+A Host that embeds Stageflow reads the same records with `listRunPublishedFiles(artifacts, owner, runId)` and `readRunPublishedFile(artifacts, owner, runId, path)` from `stageflow/kernel`.
 
 ## Authoring from a stage
 
@@ -394,7 +400,7 @@ Set `title` (required, ≤ 120 characters). Add `description`, up to eight lower
 
 ### Caps and versions
 
-Decoded content is at most **5 MiB**. The Host keeps the latest **`STAGEFLOW_ARTIFACT_VERSIONS_KEEP`** versions (default **10**, integer 1–1000) plus any pinned version. Publishing the same owner and id with identical bytes and kind returns **`unchanged: true`** (no new version row); title, description, tags, and summary still update.
+Decoded content is at most **5 MiB**. The Host keeps the latest **`STAGEFLOW_ARTIFACT_VERSIONS_KEEP`** versions (default **10**, integer 1–1000) plus any pinned version and any [run's published file](#run-files). Publishing the same owner and id with identical bytes and kind returns **`unchanged: true`** (no new version row); title, description, tags, and summary still update.
 
 ### `expect`
 

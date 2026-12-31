@@ -523,6 +523,7 @@ describe("worker IPC", () => {
           title: "Weekly",
           content_base64: Buffer.from("# Weekly\n").toString("base64"),
           runId: "forged-run",
+          source_path: "weekly.md",
         }),
       },
     });
@@ -553,6 +554,9 @@ describe("worker IPC", () => {
       source_attempt: 3,
       title: "Weekly",
     });
+    expect((await sqliteArtifactStore(db!).listRunFiles(LOCAL_OWNER, "real-run")).map((file) => file.path)).toEqual([
+      "stages/publish-note/attempts/3/artifacts/weekly.md",
+    ]);
   });
 
   it("refuses an oversized IPC publish without storing a row", async () => {

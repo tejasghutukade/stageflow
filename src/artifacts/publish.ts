@@ -94,6 +94,8 @@ export type PublishProvenance = {
   stageId?: string;
   attempt?: number;
   sessionId?: string | null;
+  /** The run-relative file the bytes were read from. */
+  path?: string;
 };
 
 export type PublishRequest = {
@@ -501,7 +503,14 @@ function provenanceOf(input: PublishRequest): {
 function attemptOf(input: PublishRequest, unchanged: boolean, now: string): AttemptPublishInput | null {
   const source = input.source;
   if (source?.runId === undefined || source.stageId === undefined || source.attempt === undefined) return null;
-  return { runId: source.runId, stageId: source.stageId, attempt: source.attempt, unchanged, createdAt: now };
+  return {
+    runId: source.runId,
+    stageId: source.stageId,
+    attempt: source.attempt,
+    unchanged,
+    createdAt: now,
+    ...(source.path !== undefined ? { path: source.path } : {}),
+  };
 }
 
 function artifactUrl(ownerKey: string, id: string, projectId: string): string {

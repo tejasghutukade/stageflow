@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.73.83] - 2026-12-31
+## [0.73.82] - 2026-12-31
 
 ### Added
 - The run records who changed it. Abandon, cancel, retry, resume, recovery and gate decisions carry `actor: { caller_id, surface, client?, actor_id?, actor_name? }` on the events they write (next engine: on its operator events). `caller_id` is null when there is no control token, `actor_id` and `actor_name` are the person `resolveOwner` named, and `client` (`console` or `cli`, from `X-Stageflow-Client`) is unverified. See [MCP: Audit and who changed a run](docs/mcp.md#audit-and-who-changed-a-run).
@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Abandoning a stage records one `failed` event: the scheduler that runs the stage writes it, and the Host writes it only when no scheduler does. This includes a stage abandoned during a retry. ([#207](https://github.com/tejasghutukade/stageflow/issues/207))
+
+## [0.73.81] - 2026-12-31
+
+### Fixed
+- A file a stage published from its run folder still opens after that folder is gone, for example when the Host's disk was replaced: `GET /api/runs/<id>/artifact` returns the published copy of that run's file to the run's owner, and `GET /api/runs/<id>` still lists it on its stage. Running the pipeline again does not change what an earlier run's files open, so a version that holds a run's copy is now kept past `STAGEFLOW_ARTIFACT_VERSIONS_KEEP` until the run is deleted or purged. Only files published from then on are covered. A file that was never published reads as not found, also when the whole run folder is gone. ([#386](https://github.com/tejasghutukade/stageflow/issues/386))
+
+### Changed
+- **Breaking for other artifact stores:** `defineArtifactStoreConformance` now requires `ArtifactStorePort.listRunFiles`, a row per published file from `AttemptPublishInput.path`, `runFile` on `listVersionsForPrune` rows, and `expireIndexedRun` forgetting a deleted or purged run's files. The method is optional in the type, so an older store still loads and behaves as before. `stageflow/kernel` adds `listRunPublishedFiles` and `readRunPublishedFile`. The SQLite store adds a table (schema 50).
 
 ## [0.73.80] - 2026-12-31
 

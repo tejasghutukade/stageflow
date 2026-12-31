@@ -213,6 +213,7 @@ export {
 } from "../identity/runtime.js";
 
 export type * from "../artifacts/storePort.js";
+export { listRunPublishedFiles, readRunPublishedFile, type RunPublishedFile } from "../artifacts/runFiles.js";
 export {
   MemoryArtifactStore,
   type MemoryArtifactInput,

@@ -9,6 +9,7 @@ import { STATIC_CONTENT_MAX_BYTES } from "./limits.js";
 import { publishArtifact, type PublishStores } from "./publish.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { ArtifactStorePort } from "./storePort.js";
+import { runFilePath } from "./runFiles.js";
 
 /**
  * Shared in-session publish adapter. Stages and agents call this with an
@@ -42,6 +43,8 @@ export type SessionPublishBody = {
   summary?: string | null;
   bytes: Buffer;
   manifest?: unknown;
+  /** The `path` argument the bytes were read from. Recorded only when it names a file of the publishing attempt. */
+  sourcePath?: string;
 };
 
 export type SessionPublishSuccess = {
@@ -127,6 +130,11 @@ export async function publishSessionArtifact(
   body: SessionPublishBody,
 ): Promise<SessionPublishSuccess> {
   const hidden = await sessionPublishHidden(deps.stores, context);
+  const { runId, stageId, attempt } = context.source;
+  const filePath =
+    body.sourcePath !== undefined && runId !== undefined && stageId !== undefined && attempt !== undefined
+      ? runFilePath(stageId, attempt, body.sourcePath)
+      : undefined;
   return publishArtifact(deps.stores, {
     ownerScope: context.ownerScope,
     owner: context.owner,
@@ -146,6 +154,7 @@ export async function publishSessionArtifact(
       ...(context.source.stageId !== undefined ? { stageId: context.source.stageId } : {}),
       ...(context.source.attempt !== undefined ? { attempt: context.source.attempt } : {}),
       ...(context.source.sessionId !== undefined ? { sessionId: context.source.sessionId } : {}),
+      ...(filePath !== undefined ? { path: filePath } : {}),
     },
     ...(hidden ? { hidden: true, ownerNamespace: "eval" as const } : {}),
     roots: deps.roots,
@@ -298,6 +307,7 @@ export type ArtifactWorkerPublishInput = {
   summary?: string | null;
   content_base64: string;
   manifest?: unknown;
+  source_path?: string;
 };
 
 export function isArtifactWorkerMessage(
@@ -377,6 +387,7 @@ export function workerPublishArtifact(body: SessionPublishBody): Promise<Session
     ...(body.summary !== undefined ? { summary: body.summary } : {}),
     ...(body.manifest !== undefined ? { manifest: body.manifest } : {}),
     content_base64: body.bytes.toString("base64"),
+    ...(body.sourcePath !== undefined ? { source_path: body.sourcePath } : {}),
   };
   return workerCall("artifact.publish", input, (response) => {
     if (!response.result || typeof response.result.key !== "string" || typeof response.result.version !== "number") {
