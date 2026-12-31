@@ -63,8 +63,8 @@ export async function resolveCatalogRoots(
   const owner = options.owner ?? getRequestOwner();
   const policy = catalogPolicy(options.store);
   const otherOwner = policy !== undefined && !policy.isHost(owner);
-  const hasNamedDefault = otherOwner && (await policy.namedDefaultFor(owner)) !== undefined;
-  if (hasNamedDefault) {
+  const hidesWorkspace = otherOwner && (await policy.hidesWorkspace(owner));
+  if (hidesWorkspace) {
     // Listed from the first request: this registers it. One another owner holds is not listed.
     await policy.defaultRoot(owner).catch((error: unknown) => {
       if (!isOwnerRootError(error)) throw error;
@@ -95,7 +95,7 @@ export async function resolveCatalogRoots(
     });
   }
 
-  if (!hasNamedDefault && !seenPaths.has(workspaceAbs)) {
+  if (!hidesWorkspace && !seenPaths.has(workspaceAbs)) {
     seenPaths.add(workspaceAbs);
     const provision = options.workspace ? lastWorkspaceProvisionResult(options.workspace) : undefined;
     const available = provision === undefined || provision.ok;

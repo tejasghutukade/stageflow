@@ -52,7 +52,7 @@ export type RootAccess =
   /** Another owner's root: nothing of it is read or written for this owner. */
   | "none";
 
-/** How long the Host's `defaultProjectRoot` is waited for before an owner counts as having none. */
+/** How long the Host's `defaultProjectRoot` is waited for before its answer counts as unknown. */
 const NAMED_DEFAULT_TIMEOUT_MS = 2_000;
 
 /** Paths, then each folder above them. */
@@ -111,8 +111,8 @@ export class OwnerRoots {
   private readonly seen = new Map<string, OwnerScope>();
   private registering: Promise<unknown> = Promise.resolve();
   private cached: { at: number; read: Promise<Registrations> } | undefined;
-  /** The last answer of `defaultProjectRoot` per owner; one still pending is waited on again, not asked twice. */
-  private readonly named = new Map<string, { at: number; answer: Promise<string | undefined> }>();
+  /** The last call of `defaultProjectRoot` per owner, answered or not, reused for `cacheMs`. `null`: it failed. */
+  private readonly named = new Map<string, { at: number; answer: Promise<string | null | undefined> }>();
 
   constructor(options: {
     hostOwner: OwnerScope;
@@ -139,6 +139,18 @@ export class OwnerRoots {
 
   /** The default root the embedding Host names for `owner`, if it names one. */
   async namedDefaultFor(owner: OwnerScope): Promise<string | undefined> {
+    return (await this.resolveNamed(owner)) ?? undefined;
+  }
+
+  /**
+   * True when `owner` does not see the workspace catalog: the Host names it a default root, or the Host could not
+   * say whether it does, which counts as if it did.
+   */
+  async hidesWorkspace(owner: OwnerScope): Promise<boolean> {
+    return (await this.resolveNamed(owner)) !== undefined;
+  }
+
+  private async resolveNamed(owner: OwnerScope): Promise<string | null | undefined> {
     if (this.isHost(owner)) return undefined;
     if (!this.seen.has(owner.id)) {
       this.seen.set(owner.id, owner);
@@ -147,18 +159,18 @@ export class OwnerRoots {
     return this.askNamed(owner);
   }
 
-  /** Never throws and never waits long: a `defaultProjectRoot` that fails for one owner names that owner nothing. */
-  private askNamed(owner: OwnerScope): Promise<string | undefined> {
+  /** Never throws and never waits long: `null` when `defaultProjectRoot` fails or is late for one owner. */
+  private askNamed(owner: OwnerScope): Promise<string | null | undefined> {
     if (!this.namedDefault) return Promise.resolve(undefined);
     let known = this.named.get(owner.id);
     if (!known || Date.now() - known.at >= this.cacheMs) {
-      const answer: Promise<string | undefined> = Promise.resolve()
+      const answer: Promise<string | null | undefined> = Promise.resolve()
         .then(() => this.namedDefault?.(owner))
         .then(
           (named) => (named === undefined || named.trim() === "" ? undefined : named),
           (error: unknown) => {
             console.warn(`defaultProjectRoot failed for an owner: ${error instanceof Error ? error.message : String(error)}`);
-            return undefined;
+            return null;
           },
         );
       known = { at: Date.now(), answer };
@@ -168,7 +180,7 @@ export class OwnerRoots {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         console.warn("defaultProjectRoot did not answer in time for an owner");
-        resolve(undefined);
+        resolve(null);
       }, this.namedTimeoutMs);
       void answer.then((named) => {
         clearTimeout(timer);
@@ -236,7 +248,7 @@ export class OwnerRoots {
       await Promise.all(
         [...owners.values()].map(async (owner) => {
           const named = await this.askNamed(owner);
-          if (named === undefined) return;
+          if (!named) return;
           const root = realpathOfNearest(named);
           add(at, root, owner.id);
           for (const folder of selfAndAbove(root)) add(below, folder, owner.id);

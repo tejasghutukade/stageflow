@@ -160,13 +160,13 @@ export async function handleWorkshopBuildRoutes(
     let build;
     try {
       build = createWorkshopBuild(workshopBuildStoreRoot(), {
-      draft: draftParsed,
-      ...(typeof body.id === "string" ? { id: body.id } : {}),
-      ...(projectRoot.present ? { projectRoot: projectRoot.value } : {}),
-      ...(relativePath.present
-        ? { relativePath: relativePath.value }
-        : {}),
-    });
+        draft: draftParsed,
+        ...(typeof body.id === "string" ? { id: body.id } : {}),
+        ...(projectRoot.present ? { projectRoot: projectRoot.value } : {}),
+        ...(relativePath.present
+          ? { relativePath: relativePath.value }
+          : {}),
+      });
     } catch (err) {
       if (!(err instanceof WorkshopBuildStoreError)) throw err;
       json(res, 400, { error: err.message, code: err.code });

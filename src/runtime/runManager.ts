@@ -22,7 +22,7 @@ import {
   noteEngineShadowResume,
   observeRunStore,
 } from "./engineShadow.js";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { RunSubmissionExistsError, type RunSubmission, type RunSubmissionRecord } from "../runstore/submission.js";
 import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -438,8 +438,8 @@ async function toCheckoutLeaseKey(absPath: string): Promise<string> {
 }
 
 /**
- * Where a run of an owner other than the Host owner works: the root it names, when it sees it; else the default the
- * Host names for it, or the one root it owns.
+ * Where a run of an owner other than the Host owner works: the root it names, when it sees it. With none named, the
+ * listed root that holds its pipeline file; else the default the Host names for it, or the one root it owns.
  */
 async function placeOwnerRun(
   store: RunStore,
@@ -447,6 +447,7 @@ async function placeOwnerRun(
   owner: OwnerScope,
   bootCwd: string,
   wireRoot: string | undefined,
+  pipelineFile: string | undefined,
 ): Promise<{ ok: true; root: string } | Extract<StartRunResult, { ok: false }>> {
   const roots = await resolveCatalogRoots({ store, owner, bootCwd });
   if (wireRoot !== undefined) {
@@ -456,9 +457,31 @@ async function placeOwnerRun(
   }
   const own = roots.filter((root) => root.kind === "registered" && !root.read_only);
   const named = await policy.defaultRoot(owner).catch(() => undefined);
-  const root = named ?? (own.length === 1 ? own[0]!.path : undefined);
-  if (root !== undefined) return { ok: true, root };
+  const fallback = named ?? (own.length === 1 ? own[0]!.path : undefined);
+  if (pipelineFile !== undefined) {
+    const holds = (root: string) => {
+      const file = path.resolve(root, pipelineFile);
+      return existsSync(file) && isPathWithin(realpathOfNearest(root), realpathOfNearest(file));
+    };
+    if (path.isAbsolute(pipelineFile)) {
+      // The most specific listed root around the file.
+      const around = roots.filter((root) => holds(root.path)).sort((a, b) => b.path.length - a.path.length)[0];
+      if (around) return { ok: true, root: around.path };
+    } else {
+      if (fallback !== undefined && holds(fallback)) return { ok: true, root: fallback };
+      const holding = own.filter((root) => holds(root.path));
+      if (holding.length === 1) return { ok: true, root: holding[0]!.path };
+    }
+  }
+  if (fallback !== undefined) return { ok: true, root: fallback };
   return { ok: false, reason: "Name a project_root: this owner has no default project root on this Host", status: 400, code: "project_root_required" };
+}
+
+/** Why a run of an owner held to its roots cannot read one of `files` from `root`, when it cannot. */
+function outsideRunRoot(root: string, files: Array<string | undefined>): Extract<StartRunResult, { ok: false }> | undefined {
+  const inside = (file: string) => isPathWithin(realpathOfNearest(root), realpathOfNearest(path.resolve(root, file)));
+  if (files.every((file) => file === undefined || inside(file))) return undefined;
+  return { ok: false, reason: "The pipeline and task must be inside the project root", status: 400, code: "project_root_not_owned" };
 }
 
 export class RunManager {
@@ -1947,7 +1970,8 @@ export class RunManager {
     // An owner other than the Host owner runs in a root it sees, never by default in the Host's project.
     const policy = catalogPolicy(this.options.store);
     if (policy && !policy.isHost(input.owner)) {
-      const placed = await placeOwnerRun(this.options.store, policy, input.owner, hostCwd, wireRoot);
+      const pipelineFile = typeof input.pipeline === "string" ? input.pipeline : undefined;
+      const placed = await placeOwnerRun(this.options.store, policy, input.owner, hostCwd, wireRoot, pipelineFile);
       if (!placed.ok) return placed;
       runRoot = cwd = placed.root;
     }
@@ -1979,10 +2003,11 @@ export class RunManager {
     }
 
     if (policy && !policy.isHost(input.owner)) {
-      const files = [typeof input.pipeline === "string" ? input.pipeline : undefined, resolved.kind === "path" ? resolved.taskPath : undefined];
-      if (files.some((file) => file !== undefined && !isPathWithin(realpathOfNearest(cwd), realpathOfNearest(path.resolve(cwd, file))))) {
-        return { ok: false, reason: "The pipeline and task must be inside the project root", status: 400, code: "project_root_not_owned" };
-      }
+      const refused = outsideRunRoot(cwd, [
+        typeof input.pipeline === "string" ? input.pipeline : undefined,
+        resolved.kind === "path" ? resolved.taskPath : undefined,
+      ]);
+      if (refused) return refused;
     }
 
     let taskYaml: string;
@@ -2153,6 +2178,17 @@ export class RunManager {
       rerunSkills = skillsLoad.skills;
     } catch {
       return { ok: false, reason: `Run not found: ${runId}`, status: 404 };
+    }
+
+    // The same placement as a new run: the stored root and pipeline file are read only if this owner still may.
+    const policy = catalogPolicy(this.options.store);
+    if (policy && !policy.isHost(owner)) {
+      const pipelineFile = typeof pipeline === "string" ? pipeline : undefined;
+      const placed = await placeOwnerRun(this.options.store, policy, owner, cwd, rerunProjectRoot, pipelineFile);
+      if (!placed.ok) return placed;
+      const refused = outsideRunRoot(placed.root, [pipelineFile]);
+      if (refused) return refused;
+      rerunCwd = rerunProjectRoot = placed.root;
     }
 
     return this.reserveAndStartPipeline(

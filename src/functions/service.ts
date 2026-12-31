@@ -192,7 +192,6 @@ export class FunctionService {
     return functionAwait(() => run);
   }
 
-  /** Refuses a write to a root this owner does not own: another owner's, or a shared catalog root. */
   /** Refuses a functions folder or file that a link takes out of the root of an owner held to it. */
   private guardPath(projectRoot: string, target: string): void {
     if (escapesConfinedRoot(projectRoot, target)) {
@@ -200,6 +199,7 @@ export class FunctionService {
     }
   }
 
+  /** Refuses a write to a root this owner does not own: another owner's, or a shared catalog root. */
   private async guardWrite(projectRoot: string): Promise<void> {
     this.guardPath(projectRoot, path.join(projectRoot, "functions"));
     if (this.rootAccess && (await this.rootAccess(this.owner, projectRoot)) !== "owner") {
