@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { coerceTaskFile } from "../config/loadTask.js";
+import { WORKSPACE_CATALOG_ID } from "../project/workspaceCatalog.js";
 import type { RunDetail, RunStore, StageSnapshot } from "../runstore/port.js";
 import type { AskOperatorAnswer } from "../tools/askOperator.js";
 import {
@@ -307,7 +308,10 @@ function defaultStartRun(
         }
       }
     }
-    const ensuredProject = await runCall(() => httpEnsureProject(base, projectRoot));
+    // The workspace is an id the Host already knows, not a folder to register.
+    const ensuredProject = projectRoot === WORKSPACE_CATALOG_ID
+      ? { ok: true as const, project_root: projectRoot }
+      : await runCall(() => httpEnsureProject(base, projectRoot));
     if (!ensuredProject.ok) return ensuredProject;
     const checkoutOverride =
       input.checkoutOverride !== undefined

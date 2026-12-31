@@ -1,9 +1,8 @@
-import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
 import { isInsideProjectRoot } from "../agents/projectRoot.js";
 import { WORKSPACE_CATALOG_ID } from "../project/workspaceCatalog.js";
 import { coerceTaskFile } from "./loadTask.js";
+import { readYamlObject } from "./readYamlObject.js";
 import type { CatalogRoot } from "./resolveCatalogRoots.js";
 
 export const TASK_PROJECT_MISMATCH = "task_project_mismatch";
@@ -22,7 +21,7 @@ function projectName(root: CatalogRoot, roots: readonly CatalogRoot[]): string {
 async function readYamlInRoot(rootPath: string, filePath: string): Promise<unknown> {
   if (!isInsideProjectRoot(rootPath, filePath)) return undefined;
   try {
-    return parseYaml(await readFile(filePath, "utf8"));
+    return await readYamlObject(filePath);
   } catch {
     return undefined;
   }

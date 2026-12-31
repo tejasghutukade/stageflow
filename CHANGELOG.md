@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Start a run** no longer offers a task and pipeline from different projects and then fails with `Task not found`. With several projects it shows each one's project, opens with a pair from one of them, and picking from another project clears the other half and says why. The copied `sf run` command then carries `--project-root`. ([#370](https://github.com/tejasghutukade/stageflow/issues/370))
-- `POST /api/runs` with a task that is only in another of the caller's projects now answers `400 task_project_mismatch`, naming both projects, instead of `404 task_not_found`.
+- `POST /api/runs` with a task that is only in another of the caller's projects now answers `400 task_project_mismatch`, naming both projects, instead of `404 task_not_found`. MCP `start_run` answers the same for `task_path`.
+- `sf run --project-root workspace` no longer fails with `project_root must be an absolute path`.
 
 ## [0.73.78] - 2026-12-31
 
