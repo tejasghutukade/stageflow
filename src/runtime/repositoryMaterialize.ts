@@ -19,7 +19,8 @@ import { ensureGlobalHome, globalStageflowHome } from "../project/globalHome.js"
 import type { RunMeta, RunStore } from "../runstore/port.js";
 import type { TaskFile } from "../types/task.js";
 import type { WorkspaceBinding } from "./workspaceBinding.js";
-import type { OwnerScope } from "../owner/ownerScope.js";
+import { runWithOwner } from "../owner/context.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 
 export type StartFailureCode =
   | "busy_capacity"
@@ -212,6 +213,11 @@ export async function reclaimWorkspaceBinding(
   if (derivedBindingKindFromMeta(meta) !== "repository") {
     return;
   }
+  // Cleanup runs from Host sweeps too; its git commands are the run owner's work.
+  await runWithOwner(ownerScope(meta.ownerScope), () => reclaimRepositoryWorktree(meta, options));
+}
+
+async function reclaimRepositoryWorktree(meta: RunMeta, options?: ReclaimWorkspaceBindingOptions): Promise<void> {
   const cachePath = bareCachePath(meta.repository!);
   try {
     await worktreeRemove(cachePath, meta.checkout_root!);

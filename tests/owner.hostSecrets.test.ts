@@ -1,5 +1,8 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { execFileSync, fork } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import type { StagePort } from "../src/agent/port.js";
@@ -9,13 +12,16 @@ import { ChannelRegistry } from "../src/channels/registry.js";
 import { importTaskFromIssue } from "../src/config/importTask.js";
 import { resolveTriggerSecret } from "../src/config/triggerSecret.js";
 import { FunctionBroker } from "../src/functions/broker.js";
+import { createFunctionInvoker } from "../src/functions/invoke.js";
+import { MemoryFunctionStore } from "../src/functions/memoryStore.js";
 import { createFunctionRunnerLauncher } from "../src/functions/runnerLauncher.js";
 import { hostGitAskpassEnv } from "../src/git/credentials.js";
-import { buildEnv } from "../src/git/exec.js";
+import { buildEnv, runGit } from "../src/git/exec.js";
 import { runInHost, runWithOwner } from "../src/owner/context.js";
 import { LOCAL_OWNER, type OwnerScope } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { buildStageEnvironment } from "../src/runtime/stageEnvironment.js";
+import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { loadSecretRegistry, resolveStageSecrets } from "../src/runtime/stageSecrets.js";
 import { claimSecretSource } from "../src/secrets/hostSecretSource.js";
 import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
@@ -181,12 +187,114 @@ describe("the Host's environment", () => {
   });
 });
 
+describe("the Host's Cursor key", () => {
+  const mockWorker = fileURLToPath(new URL("./fixtures/mockStageWorker.mjs", import.meta.url));
+
+  async function workerKey(owner: OwnerScope, host: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+    let seen: NodeJS.ProcessEnv = {};
+    const rootDir = await scratch("sf-hostsec-launch-");
+    const launcher = new StageProcessLauncher({
+      cliEntry: mockWorker,
+      env: { PATH: process.env.PATH, ...host },
+      forkFn: ((module: string, args: string[], options: Parameters<typeof fork>[2]) => {
+        seen = options!.env!;
+        return fork(module, args, options);
+      }) as typeof fork,
+    });
+    await asWork(owner, () => launcher.launch({ owner, runId: `run-${owner.id}`, stageId: "s", rootDir, model: "cursor/auto" }));
+    return seen;
+  }
+
+  it("reaches the Host owner's stage worker only; another owner's gets the key the source holds for them", async () => {
+    delete process.env.CURSOR_API_KEY;
+    delete process.env.CURSOR_API_KEY_FILE;
+    const file = path.join(await scratch("sf-hostsec-key-"), "key");
+    await writeFile(file, "host-cursor-value", { mode: 0o600 });
+    const source = new MemorySecretSource();
+    onCleanup(claimSecretSource(source));
+    for (const host of [{ CURSOR_API_KEY: "host-cursor-value" }, { CURSOR_API_KEY_FILE: file }]) {
+      await source.delete(ALICE, "cursor", "api-key");
+      expect((await workerKey(HOST_OWNER, host)).CURSOR_API_KEY).toBe("host-cursor-value");
+      const without = await workerKey(ALICE, host);
+      expect(without.CURSOR_API_KEY).toBeUndefined();
+      expect(without.CURSOR_API_KEY_FILE).toBeUndefined();
+      await source.set(ALICE, "cursor", "api-key", "alice-cursor-value");
+      expect((await workerKey(ALICE, host)).CURSOR_API_KEY).toBe("alice-cursor-value");
+    }
+  }, 30_000);
+});
+
+describe("another owner's git commands", () => {
+  it("run without the Host's environment and git configuration", async () => {
+    const hostHome = await scratch("sf-hostsec-githome-");
+    const repo = await realpath(await scratch("sf-hostsec-repo-"));
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.test", ...args], { cwd: repo });
+    process.env.HOME = hostHome;
+    delete process.env.GIT_CONFIG_GLOBAL;
+    delete process.env.XDG_CONFIG_HOME;
+    process.env.HOST_VALUE = "host-only-value";
+    git("init", "-q", "-b", "main");
+    await writeFile(path.join(repo, ".gitattributes"), "a.txt filter=hostfilter\nb.txt filter=repofilter\n");
+    await writeFile(path.join(repo, "a.txt"), "a\n");
+    await writeFile(path.join(repo, "b.txt"), "b\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "seed");
+    const hostMark = path.join(hostHome, "host-filter");
+    const repoMark = path.join(hostHome, "repo-filter");
+    await writeFile(path.join(hostHome, ".gitconfig"), `[filter "hostfilter"]\n\tsmudge = "touch '${hostMark}'; cat"\n`);
+    git("config", "filter.repofilter.smudge", `printf '%s' "$HOST_VALUE" > '${repoMark}'; cat`);
+
+    const checkout = async (owner: OwnerScope) => {
+      await Promise.all([rm(hostMark, { force: true }), rm(repoMark, { force: true })]);
+      const target = path.join(await scratch("sf-hostsec-tree-"), owner.id);
+      await asWork(owner, () => runGit({ cwd: repo, args: ["worktree", "add", "-q", "-b", owner.id, target] }));
+      return { host: existsSync(hostMark), seen: await readFile(repoMark, "utf8") };
+    };
+    expect(await checkout(HOST_OWNER)).toEqual({ host: true, seen: "host-only-value" });
+    expect(await checkout(ALICE)).toEqual({ host: false, seen: "" });
+  });
+});
+
+describe("a function invoked for an owner", () => {
+  it("binds that owner's environment, whoever's work the call runs in", async () => {
+    const stageflowHome = process.env.STAGEFLOW_HOME!;
+    const invoker = createFunctionInvoker({
+      store: new MemoryFunctionStore(),
+      env: hostEnv,
+      stageflowHome,
+      launchRunner: () => createFunctionRunnerLauncher({ owner: LOCAL_OWNER })(undefined),
+    });
+    const test = async (owner: OwnerScope) => {
+      const root = await project("sf-hostsec-fn-");
+      const own = invoker.forOwner(owner);
+      return asWork(HOST_OWNER, async () => {
+        await own.service.create(
+          root,
+          {
+            id: "reads_env",
+            name: "Reads env",
+            kind: "verification",
+            source: "export default async function execute(context) { return { value: context.env.ALLOWED_NAME }; }",
+            capabilities: [{ id: "v", type: "env", alias: "ALLOWED_NAME" }],
+            bindings: [{ alias: "ALLOWED_NAME", required: true }],
+          },
+          "operator",
+        );
+        return own.test(root, "reads_env", { real: true, input: {} });
+      });
+    };
+    expect(await test(HOST_OWNER)).toMatchObject({ ok: true, value: { value: "allowed-value" } });
+    expect(await test(ALICE)).toMatchObject({ ok: false, code: "missing_binding" });
+  });
+});
+
 describe("the Host's own GitHub sign-in", () => {
   it("is not used by another owner's git commands", () => {
-    const env = (owner: OwnerScope, args: string[]) => asWork(owner, () => buildEnv(args, { GITHUB_TOKEN: "host-github-value", GIT_ASKPASS: "/host/askpass" }));
-    expect(env(HOST_OWNER, ["fetch"])).toMatchObject({ GITHUB_TOKEN: "host-github-value", GIT_ASKPASS: "/host/askpass" });
-    expect(env(ALICE, ["fetch"])).toMatchObject({ GITHUB_TOKEN: "", GH_TOKEN: "", GIT_ASKPASS: "", GIT_CONFIG_GLOBAL: "/dev/null" });
-    expect(env(ALICE, ["fetch"]).HOME).toContain(process.env.STAGEFLOW_HOME!);
+    const env = (owner: OwnerScope) => asWork(owner, () => buildEnv({ GITHUB_TOKEN: "host-github-value", GIT_ASKPASS: "/host/askpass" }));
+    expect(env(HOST_OWNER)).toMatchObject({ GITHUB_TOKEN: "host-github-value", GIT_ASKPASS: "/host/askpass" });
+    expect(env(ALICE)).toMatchObject({ GITHUB_TOKEN: "", GH_TOKEN: "", GIT_ASKPASS: "", GIT_CONFIG_GLOBAL: "/dev/null" });
+    expect(env(ALICE).HOME).toContain(process.env.STAGEFLOW_HOME!);
     const askpass = (owner: OwnerScope) => asWork(owner, () => hostGitAskpassEnv({ env: hostEnv }));
     expect(askpass(HOST_OWNER).GITHUB_TOKEN).toBe("host-github-value");
     expect(askpass(ALICE).GITHUB_TOKEN).toBeUndefined();

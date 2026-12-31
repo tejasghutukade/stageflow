@@ -335,9 +335,12 @@ Another owner gets only what the secret source holds for that owner:
 - Stages and agent shells get the fixed stage allowlist (`PATH`, locale, proxy and certificate settings, and the like) and no other Host variable. An agent shell's `HOME` is a folder of the owner's own under `$STAGEFLOW_HOME/owners`.
 - Function `env` bindings are missing, so a required one fails with `missing_binding`.
 - `env:` references in channel connections and plain `secretRef` names in triggers resolve to nothing. Use `store:` references.
-- Repository-bound runs, skill installs and issue imports use no Host token, askpass, credential helper or git configuration, so they reach public repositories only.
+- A Cursor model's stage worker gets the key the secret source holds for the owner (the `cursor` namespace), never the Host's `CURSOR_API_KEY` or `CURSOR_API_KEY_FILE`. The built-in file keeps that key for the local owner only, and a Host with injected stores, `secrets` or `modelAccess` has no stage worker ([The stage worker](#the-stage-worker)).
+- Every git command run for the owner gets the fixed stage allowlist in place of the Host's environment, and no Host `HOME`, token, askpass, credential helper or git configuration. Filters and hooks that the Host's git configuration names do not run, and repository-bound runs, skill installs and issue imports reach public repositories only.
 
-Model credentials are not secrets of this kind: every owner's stages use the Host's model access. A Host with one owner sees no change. These rules decide what Stageflow hands to an owner's work. They do not sandbox a shell: `read` and `bash` run as the Host's operating system user, so keep other owners' stages in a container when that user can read files they must not.
+Model calls the Host process makes itself (agent turns, and stages that run in the Host) use the Host's model access for every owner, `CURSOR_API_KEY` included. A Host with one owner sees no change.
+
+**A stage's shell is not a sandbox.** These rules decide what Stageflow hands to an owner's work, not what a process can reach. `read` and `bash` run as the Host's operating system user, so they can read the Host process's environment (on Linux, through `/proc`) and any file that user can read, the Host's secret files included. Keep other owners' stages and agents away from them with a container or another operating system boundary.
 
 ### Catalog of several owners
 

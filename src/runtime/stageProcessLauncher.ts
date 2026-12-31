@@ -609,7 +609,8 @@ export class StageProcessLauncher {
       if (refused !== undefined) return { result: Promise.resolve({ type: "failed", reason: refused }) };
       // Read once a slot is free, so a key changed while this stage waited is used.
       const cursorApiKey = isCursorModelRef(input.model ?? "")
-        ? await readCursorApiKey({ ...process.env, ...this.env }, undefined, input.owner)
+        ? // The Host environment's key is the Host owner's; another owner's worker gets only their own.
+          await readCursorApiKey(isConfinedOwner(input.owner) ? {} : { ...process.env, ...this.env }, undefined, input.owner)
         : undefined;
       if (start.cancelled) {
         return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };

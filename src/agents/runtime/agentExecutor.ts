@@ -63,7 +63,6 @@ export type AgentToolExecutor = {
   kill(): void;
 };
 
-/** A local executor rooted at the project, with the agent's rules and curated environment. */
 /** The Host's HOME holds its credential files (git, npm, gh), so another owner's agent gets a folder of its own. */
 function agentHostEnv(options: { owner: OwnerScope; stageflowHome: string; hostEnv?: NodeJS.ProcessEnv }): NodeJS.ProcessEnv {
   const hostEnv = options.hostEnv ?? process.env;
@@ -71,6 +70,7 @@ function agentHostEnv(options: { owner: OwnerScope; stageflowHome: string; hostE
   return { ...hostEnv, HOME: ensureOwnerShellHome(options.stageflowHome, options.owner) };
 }
 
+/** A local executor rooted at the project, with the agent's rules and curated environment. */
 export function createAgentToolExecutor(options: {
   owner: OwnerScope;
   sessionId: string;
