@@ -1,3 +1,4 @@
+import { isConfinedOwner, runWithOwner } from "../owner/context.js";
 import { Cause, Effect, Exit } from "effect";
 import type { MemoryStorePort } from "../memory/store.js";
 import { ownerScope } from "../owner/ownerScope.js";
@@ -953,6 +954,10 @@ export async function openStageAttempt(
     input.trustWorkspaceConfig,
   );
 
+  // The Host's email accounts are its owner's alone.
+  if (input.stage.email?.length && runWithOwner(ownerScope(meta.ownerScope), isConfinedOwner)) {
+    return { ok: false, reason: "EMAIL_UNAUTHORIZED" };
+  }
   const hostEmail =
     process.env.SF_STAGE_WORKER !== "1" && input.stage.email?.length
       ? (input.email ?? createEmailHost(input.factoryCwd ?? process.cwd(), ownerScope(meta.ownerScope)))

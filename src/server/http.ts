@@ -749,6 +749,8 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
         }
         if (pathname.startsWith("/api/email/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: ["POST", "PATCH", "DELETE"].includes(method) })) return true;
+          // The accounts and their mail are the Host's own project's, on every route.
+          if (isConfinedOwner()) { json(res, 403, { error: "Only the Host's owner can use this Host's email accounts.", code: "host_owner_only" }); return true; }
           if (!isCapabilityEnabled("inbound_email")) { json(res, 403, capabilityDisabledBody("inbound_email")); return true; }
           const email = boot.email;
           if (!email) { json(res, 503, { code: "EMAIL_CONNECTION_FAILED" }); return true; }

@@ -8,6 +8,8 @@ To send messages from a stage over AgentMail, Slack, Telegram, iMessage or Whats
 
 Mailbox passwords can come from the host environment or the local `email.yaml` file. Use an app password when your provider requires one. OAuth tokens must come from the environment. Do not put credentials in stage YAML, tasks, prompts, or model provider settings.
 
+On a Host that serves several owners, email accounts are the Host owner's ([Embedding a Host: Email of several owners](embedding-a-host.md#email-of-several-owners)).
+
 ## Configure accounts in email.yaml
 
 Put `email.yaml` in the Stageflow workspace root. The host reads it when its email module starts. The normal HTTP host and CLI email module use the same loader. Copy `email.example.yaml` to start. The example file is inactive until you name it `email.yaml`.
