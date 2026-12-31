@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { Markdown } from "@astryxdesign/core/Markdown";
-import { fetchRunArtifact } from "../api";
+import { ApiError, fetchRunArtifact } from "../api";
 import { authorizationHeaders } from "../api/controlToken";
 import { SandboxedHtml } from "../redesign/artifacts/renderers/SandboxedHtml";
 import { TextPreview } from "../redesign/artifacts/renderers/StaticPreview";
@@ -21,7 +21,14 @@ type ViewMode = "rendered" | "raw" | "diff";
 type LoadState =
   | { status: "loading" }
   | { status: "ready"; content: string }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; notFound?: boolean };
+
+function loadError(err: unknown, path: string): LoadState {
+  if (err instanceof ApiError && err.status === 404) {
+    return { status: "error", message: path, notFound: true };
+  }
+  return { status: "error", message: err instanceof Error ? err.message : String(err) };
+}
 
 function fileName(path: string): string {
   return path.split("/").pop() ?? path;
@@ -95,7 +102,7 @@ export function ArtifactReaderBody({
     return (
       <div className="rounded-lg border border-[#f2645a33] bg-[#f2645a14] px-3 py-2">
         <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--sf-fail)]">
-          Could not load artifact
+          {load.notFound ? "File not found" : "Could not load artifact"}
         </p>
         <p className="mt-1 text-[13px] text-[var(--sf-text-1)]">{load.message}</p>
       </div>
@@ -180,7 +187,7 @@ export function ArtifactReader({
             const body = (await res.json().catch(() => ({}))) as {
               error?: string;
             };
-            throw new Error(body.error ?? `Request failed (${res.status})`);
+            throw new ApiError(body.error ?? `Request failed (${res.status})`, res.status, undefined);
           }
           return res.blob();
         })
@@ -196,10 +203,7 @@ export function ArtifactReader({
         })
         .catch((err) => {
           if (cancelled) return;
-          setLoad({
-            status: "error",
-            message: err instanceof Error ? err.message : String(err),
-          });
+          setLoad(loadError(err, path));
         });
       return () => {
         cancelled = true;
@@ -216,10 +220,7 @@ export function ArtifactReader({
       })
       .catch((err) => {
         if (cancelled) return;
-        setLoad({
-          status: "error",
-          message: err instanceof Error ? err.message : String(err),
-        });
+        setLoad(loadError(err, path));
       });
     return () => {
       cancelled = true;
@@ -338,7 +339,7 @@ export function ArtifactReader({
               }}
             >
               <div className="gate__label" style={{ color: "var(--color-text-red)" }}>
-                Could not load artifact
+                {load.notFound ? "File not found" : "Could not load artifact"}
               </div>
               <p className="gate__question" style={{ color: "var(--color-text-primary)" }}>
                 {load.message}

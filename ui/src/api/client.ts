@@ -1236,7 +1236,7 @@ export async function fetchRunArtifact(
   );
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `Request failed (${res.status})`);
+    throw new ApiError(body.error ?? `Request failed (${res.status})`, res.status, undefined);
   }
   return res.text();
 }

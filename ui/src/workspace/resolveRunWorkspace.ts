@@ -390,13 +390,32 @@ function stageOwnsArtifactPath(stage: StageSnapshot, path: string): boolean {
   return Boolean(stage.envelope?.artifacts.includes(path));
 }
 
-function artifactOwnerStageId(run: RunDetail, path: string): string | null {
+function promptNamesArtifact(stage: StageSnapshot, path: string): boolean {
+  const prompt = stage.pending_prompt;
+  return prompt?.kind === "artifact_backed" && prompt.artifacts.includes(path);
+}
+
+/**
+ * The stage a file is shown under. The stage in view (else the waiting one) wins
+ * when it names the file, so a gate asking about it stays on screen.
+ */
+function artifactOwnerStageId(
+  run: RunDetail,
+  path: string,
+  currentStageId: string | null,
+): string | null {
   const snapshots = snapshotById(run);
-  for (const stageId of orderedStageIds(run)) {
-    const snap = snapshots.get(stageId);
-    if (snap && stageOwnsArtifactPath(snap, path)) return stageId;
+  const current = snapshots.get(currentStageId ?? run.waiting_stage_id ?? "");
+  if (current && (stageOwnsArtifactPath(current, path) || promptNamesArtifact(current, path))) {
+    return current.stage_id;
   }
-  return null;
+  const ordered = orderedStageIds(run).flatMap((id) => snapshots.get(id) ?? []);
+  const owner =
+    ordered.find((s) => stageOwnsArtifactPath(s, path)) ??
+    ordered.find((s) => promptNamesArtifact(s, path));
+  if (owner) return owner.stage_id;
+  const named = /^stages\/([^/]+)\//.exec(path)?.[1];
+  return named && stageExists(run, named) ? named : null;
 }
 
 export function formatCloneLabel(
@@ -808,7 +827,10 @@ export function resolveRunWorkspace(
     view.kind === "envelope"
       ? view.stageId
       : view.kind === "artifact"
-        ? artifactOwnerStageId(run, view.path)
+        ? (artifactOwnerStageId(run, view.path, selection.previousStageId) ??
+          (selection.previousStageId && stageExists(run, selection.previousStageId)
+            ? selection.previousStageId
+            : pickedStageId))
         : streamStageId;
   const selectedStage =
     run.stages.find((s) => s.stage_id === selectedStageId) ?? null;

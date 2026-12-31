@@ -102,6 +102,7 @@ export function RunDetailPageRedesign({
     setSplitDragging,
     splitGestureRef,
     applyWorkHeight,
+    expandWork,
     splitMin,
     splitMax,
   } = useRunDetailWorkSplit(paneRef);
@@ -268,6 +269,13 @@ export function RunDetailPageRedesign({
       setCenterTab("envelope");
     }
   }, [workspace?.kind, workspace?.selectedPath]);
+
+  // A gate is taller than the default lower pane, which would leave an opened file no room.
+  const gateOpenOnFile =
+    workspace?.kind === "artifact" && workspace.selectedStage?.status === "waiting_for_input";
+  useEffect(() => {
+    if (gateOpenOnFile) expandWork();
+  }, [gateOpenOnFile, workspace?.selectedPath, expandWork]);
 
   const verificationStageId = workspace?.selectedStageId;
   const verificationAttemptCount = workspace?.selectedStage?.attempt_count;
@@ -518,7 +526,7 @@ export function RunDetailPageRedesign({
           </div>
         ) : null}
         {centerTab === "artifacts" ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="flex min-h-40 flex-1 flex-col overflow-y-auto">
             <RunArtifactsPanel
               runId={runId}
               run={run}
@@ -530,7 +538,11 @@ export function RunDetailPageRedesign({
         ) : null}
         {stage.status === "waiting_for_input" ||
         (workspace.showFeedbackDecide && workspace.feedbackDecide) ? (
-          <div className="shrink-0 px-6 pb-3 empty:hidden">
+          <div
+            className={`px-6 pb-3 empty:hidden ${
+              centerTab === "artifacts" ? "min-h-0 overflow-y-auto" : "shrink-0"
+            }`}
+          >
             <RunDetailGateSection
               run={run}
               stage={stage}
@@ -552,6 +564,18 @@ export function RunDetailPageRedesign({
             ) : null}
           </div>
         ) : null}
+      </div>
+    );
+  } else if (artifactInitialPath) {
+    center = (
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <RunArtifactsPanel
+          runId={runId}
+          run={run}
+          stage={null}
+          initialPath={artifactInitialPath}
+          readOnly
+        />
       </div>
     );
   } else {

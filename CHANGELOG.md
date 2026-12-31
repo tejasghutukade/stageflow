@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.80] - 2026-12-31
+
+### Fixed
+- **Open artifact** on a waiting approval gate opens the file instead of an empty run page, also when the run store lists no stage artifacts: the console finds the stage from the gate's own file list or a `stages/<id>/` path, and otherwise keeps the current stage. The gate stays on screen, and the lower pane opens to full height so the file is visible above it. A linked file the Host cannot serve says **File not found**. ([#371](https://github.com/tejasghutukade/stageflow/issues/371))
+
 ## [0.73.79] - 2026-12-31
 
 ### Fixed
