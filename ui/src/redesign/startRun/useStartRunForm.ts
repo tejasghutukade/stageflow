@@ -14,6 +14,7 @@ import type { CatalogSnapshot } from "../../catalog/source";
 import { waitingRunsAmongView } from "../../catalog/views";
 import { loadProviderAuthReadiness } from "../../providers/readiness";
 import type { MiniStage } from "../../components/MiniTrack";
+import { catalogProjects, defaultStartPair, pairGapMessage, startCliLine } from "./projectPair";
 
 export type PipelineValidationState =
   | "idle"
@@ -31,28 +32,6 @@ export type UseStartRunFormOptions = {
   initialProjectRoot?: string;
   onStarted: (runId: string) => void;
 };
-
-function sameCatalogPath(rowPath: string, path: string): boolean {
-  if (rowPath === path) return true;
-  return rowPath.endsWith(`/${path}`) || path.endsWith(`/${rowPath}`);
-}
-
-function preferCatalogRow<T extends { path: string; project_root?: string }>(
-  rows: readonly T[],
-  path: string | undefined,
-  projectRoot: string | undefined,
-): T | undefined {
-  if (path && projectRoot) {
-    const exact = rows.find(
-      (row) => sameCatalogPath(row.path, path) && row.project_root === projectRoot,
-    );
-    if (exact) return exact;
-  }
-  if (path) {
-    return rows.find((row) => sameCatalogPath(row.path, path));
-  }
-  return rows[0];
-}
 
 function selectedCatalogRow<T extends { path: string; project_root?: string }>(
   rows: readonly T[],
@@ -130,15 +109,10 @@ export function useStartRunForm({
         if (cancelled) return;
         setTasks(t.tasks);
         setPipelines(p.pipelines);
-        const preferredTask = preferCatalogRow(
+        const { task: preferredTask, pipeline: preferredPipeline } = defaultStartPair(
           t.tasks,
-          initialTaskPath,
-          initialProjectRoot,
-        );
-        const preferredPipeline = preferCatalogRow(
           p.pipelines,
-          initialPipelinePath,
-          initialProjectRoot,
+          { taskPath: initialTaskPath, pipelinePath: initialPipelinePath, projectRoot: initialProjectRoot },
         );
         setTaskPath(preferredTask?.path ?? "");
         setTaskRoot(preferredTask?.project_root);
@@ -162,15 +136,26 @@ export function useStartRunForm({
   const selectedTask = selectedCatalogRow(tasks, task, taskRoot);
   const selectedPipeline = selectedCatalogRow(pipelines, pipeline, pipelineRoot);
 
+  // Picking from another project drops the other half, so a mismatched pair is never selected.
   const setTask = useCallback((path: string, projectRoot?: string) => {
     setTaskPath(path);
     setTaskRoot(projectRoot);
-  }, []);
+    if (projectRoot !== pipelineRoot) {
+      setPipelinePath("");
+      setPipelineRoot(undefined);
+    }
+    setStartFailure(null);
+  }, [pipelineRoot]);
 
   const setPipeline = useCallback((path: string, projectRoot?: string) => {
     setPipelinePath(path);
     setPipelineRoot(projectRoot);
-  }, []);
+    if (projectRoot !== taskRoot) {
+      setTaskPath("");
+      setTaskRoot(undefined);
+    }
+    setStartFailure(null);
+  }, [taskRoot]);
 
   const filteredTasks = useMemo(() => {
     const q = taskQuery.trim().toLowerCase();
@@ -210,9 +195,12 @@ export function useStartRunForm({
   const displayError =
     error ?? (health == null && catalogError ? catalogError : null);
 
+  const projects = useMemo(() => catalogProjects(tasks, pipelines), [tasks, pipelines]);
+  const severalProjects = projects.size > 1;
+
   const cliLine =
     selectedTask && selectedPipeline
-      ? `sf run --task ${selectedTask.path} --pipeline ${selectedPipeline.path}`
+      ? startCliLine(selectedTask.path, selectedPipeline.path, selectedPipeline.project_root, severalProjects)
       : "sf run --task <task> --pipeline <pipeline>";
 
   useEffect(() => {
@@ -279,24 +267,14 @@ export function useStartRunForm({
       setStarting(false);
       return;
     }
-    const result = await startRunWithDetails(
-      task,
-      pipeline,
-      selectedPipeline?.project_root ?? selectedTask?.project_root,
-    );
+    const result = await startRunWithDetails(task, pipeline, pipelineRoot);
     setStarting(false);
     if (result.ok) {
       onStarted(result.runId);
       return;
     }
     setStartFailure(result);
-  }, [
-    task,
-    pipeline,
-    onStarted,
-    selectedPipeline?.project_root,
-    selectedTask?.project_root,
-  ]);
+  }, [task, pipeline, pipelineRoot, onStarted]);
 
   return {
     tasks,
@@ -310,6 +288,9 @@ export function useStartRunForm({
     filteredTasks,
     selectedTask,
     selectedPipeline,
+    /** Names by project root; empty unless there are several projects. */
+    projectNames: severalProjects ? projects : new Map<string, string>(),
+    pairGap: pairGapMessage(tasks, pipelines, selectedTask, selectedPipeline),
     previewStages,
     queueFull: queue.queueFull,
     queueLabel: queue.queueLabel,

@@ -14,6 +14,7 @@ export const NETWORK_ERROR_CODES = [
   "unknown_project_root",
   "absolute_path_not_allowed",
   "path_outside_project_root",
+  "task_project_mismatch",
   "catalog_root_unreadable",
   "ensure_project_not_allowed",
   "config_invalid",

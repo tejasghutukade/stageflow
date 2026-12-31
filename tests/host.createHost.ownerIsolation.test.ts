@@ -53,6 +53,15 @@ async function multiOwnerHost(options: Parameters<typeof startHost>[3] = {}) {
 const at = (root: string) => `?project_root=${encodeURIComponent(root)}`;
 
 describe("project roots belong to the owner that registered them", () => {
+  it("never names another owner's project when a run's task is only there", async () => {
+    const { rootA, rootB, asAlice } = await multiOwnerHost();
+    await writeFile(path.join(rootA, "only.pipeline.yaml"), "id: only\nstages:\n  - id: write\n    system_prompt: Write.\n");
+    await writeFile(path.join(rootB, "theirs.task.yaml"), "id: theirs\ngoal: Theirs\n");
+    const res = await asAlice("POST", "/api/runs", { task: "theirs.task.yaml", pipeline: "only.pipeline.yaml", project_root: rootA });
+    expect(res.body.code, JSON.stringify(res.body)).toBe("task_not_found");
+    expect(JSON.stringify(res.body)).not.toContain(path.basename(rootB));
+  });
+
   it("keeps the default agent root to the Host owner: other owners can neither read, write nor archive it", async () => {
     const { agents, hostRoot, asHost, asAlice, asBob } = await multiOwnerHost();
     // The Host owner keeps the default root: no project_root needed.

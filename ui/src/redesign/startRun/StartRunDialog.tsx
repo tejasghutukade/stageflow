@@ -11,6 +11,7 @@ import {
 } from "../overlay/overlayScrimClasses";
 import { useOverlayChrome } from "../overlay/useOverlayChrome";
 import { PipelineRunCard } from "./PipelineRunCard";
+import { scrollSelectedIntoView } from "./scrollSelectedIntoView";
 import { useStartRunForm } from "./useStartRunForm";
 import {
   LuCheck,
@@ -175,10 +176,12 @@ export function StartRunDialog({
                     form.selectedTask?.path === t.path &&
                     form.selectedTask?.project_root === t.project_root;
                   const last = lastRunAtForTask(snapshot.runs, t.path);
+                  const project = form.projectNames.get(t.project_root ?? "");
                   if (selected) {
                     return (
                       <button
                         key={`${t.path}\0${t.project_root ?? ""}`}
+                        ref={scrollSelectedIntoView}
                         type="button"
                         className="flex w-full items-start gap-2.5 bg-[var(--sf-raised)] px-3 py-[9px] text-left shadow-[inset_2px_0px_0px_rgb(236,237,238)]"
                         onClick={() => form.setTask(t.path, t.project_root)}
@@ -194,6 +197,7 @@ export function StartRunDialog({
                             {t.goal}
                           </span>
                         </span>
+                        {project ? <ProjectName name={project} className="mt-0.5" /> : null}
                         {last ? (
                           <span className="mt-0.5 shrink-0 font-['Geist_Mono',monospace] text-[11px] text-[var(--sf-text-3)]">
                             last run {relativeTime(last)}
@@ -217,6 +221,7 @@ export function StartRunDialog({
                       <span className="min-w-0 flex-1 truncate font-sans text-[13px] text-[var(--sf-text-3)]">
                         {t.goal}
                       </span>
+                      {project ? <ProjectName name={project} /> : null}
                     </button>
                   );
                 })}
@@ -240,6 +245,7 @@ export function StartRunDialog({
                   className="w-[220px] shrink-0 snap-start"
                   pipeline={p}
                   runs={snapshot.runs}
+                  projectName={form.projectNames.get(p.project_root ?? "")}
                   selected={
                     form.selectedPipeline?.path === p.path &&
                     form.selectedPipeline?.project_root === p.project_root
@@ -309,6 +315,11 @@ export function StartRunDialog({
                   <a href="#/settings" className="text-[var(--sf-running)]">
                     Settings
                   </a>
+                </p>
+              ) : null}
+              {form.pairGap ? (
+                <p className="font-sans text-xs text-[var(--sf-needs)]" role="status">
+                  {form.pairGap}
                 </p>
               ) : null}
               {form.pipelineValidationDetail && form.pipelineValidation === "invalid" ? (
@@ -391,6 +402,17 @@ export function StartRunDialog({
       </div>
     </div>,
     document.body,
+  );
+}
+
+function ProjectName({ name, className }: { name: string; className?: string }) {
+  return (
+    <span
+      className={`max-w-[140px] shrink-0 truncate font-['Geist_Mono',monospace] text-[11px] text-[var(--sf-text-3)]${className ? ` ${className}` : ""}`}
+      title={`Project ${name}`}
+    >
+      {name}
+    </span>
   );
 }
 

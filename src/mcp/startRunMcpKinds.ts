@@ -11,6 +11,7 @@ import {
   resolveCatalogStartInput,
 } from "../config/catalogRelativePath.js";
 import { readYamlObject } from "../config/readYamlObject.js";
+import { explainTaskProjectMismatch, TASK_PROJECT_MISMATCH } from "../config/taskProjectMismatch.js";
 import { writeAudit } from "../logging/audit.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import {
@@ -361,14 +362,24 @@ export async function runStartRun(deps: McpToolDeps, args: unknown, requestSigna
     throw err;
   }
   if (!result.ok) {
+    // The task may be in another of the caller's projects, which is a different mistake.
+    const mismatch =
+      result.code === "task_not_found" && typeof task_path === "string" && typeof resolvedPipeline === "string"
+        ? await startRunDep(() =>
+            explainTaskProjectMismatch({ roots, pipelineRoot: wireRoot, taskPath: task_path, pipelinePath: resolvedPipeline }),
+          )
+        : undefined;
     writeAudit(auditLog, {
       caller_id: callerId,
       surface: getRequestAuth()?.surface ?? "mcp",
       action: "start_run",
       outcome: "error",
-      error_code: result.code,
+      error_code: mismatch ? TASK_PROJECT_MISMATCH : result.code,
     });
     const { ok: _ok, reason, ...rest } = result;
+    if (mismatch) {
+      return textResult({ ...rest, error: mismatch, code: TASK_PROJECT_MISMATCH, status: 400 }, true);
+    }
     return textResult({ error: reason, ...rest }, true);
   }
   writeAudit(auditLog, {
