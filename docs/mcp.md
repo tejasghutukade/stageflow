@@ -61,7 +61,8 @@ Error bodies are `{ "error": string, "code"?: string }`. These codes are stable:
 | 404 | `not_found` | `GET /api/backup/<name>` or `GET /api/archive/<name>` names a file that does not exist, or the backups directory is missing |
 | 404 | `restore_not_found` | `POST /api/restore` names a backup that does not exist |
 | 400 | `restore_invalid_archive` | Restore archive is not a valid gzip or tar file; nothing is staged and the Host does not drain |
-| 404 | `task_not_found` | `POST /api/runs` `task` path does not exist (the body never carries an absolute path) |
+| 404 | `task_not_found` | `POST /api/runs` `task` path does not exist in any project the caller can see (the body never carries an absolute path) |
+| 400 | `task_project_mismatch` | `POST /api/runs` `task` path is not in the pipeline's project but is in another one the caller can see. A run's task and pipeline come from one project; the message names both |
 | 404 / 409 | `run_not_found`, `stage_not_found`, `stage_not_resumable`, `retry_in_progress`, `run_not_retryable`, `resume_session_missing` | Stage retry and resume refusals; HTTP status is unchanged |
 | 404 / 409 | `not_found`, `conflict` | Retry or resume refusal that has no more precise code |
 | 500 | `resume_failed` | A resumed timed-out stage ran and the resume did not complete |

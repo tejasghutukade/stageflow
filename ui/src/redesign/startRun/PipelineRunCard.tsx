@@ -12,6 +12,8 @@ export type PipelineRunCardProps = {
   selected: boolean;
   onSelect: () => void;
   className?: string;
+  /** Shown when there are several projects. */
+  projectName?: string;
 };
 
 export function PipelineRunCard({
@@ -20,6 +22,7 @@ export function PipelineRunCard({
   selected,
   onSelect,
   className,
+  projectName,
 }: PipelineRunCardProps) {
   const stats = aggregatePipelineStats(runs, pipeline.id);
   const stageNames = pipeline.stages.map((s) => s.id).join(" · ");
@@ -60,6 +63,11 @@ export function PipelineRunCard({
           <span className="size-4 rounded-full border border-[#ffffff2e]" />
         )}
       </div>
+      {projectName ? (
+        <span className="w-full truncate font-['Geist_Mono',monospace] text-[11px] text-[var(--sf-text-3)]" title={`Project ${projectName}`}>
+          {projectName}
+        </span>
+      ) : null}
       <div className="flex w-full gap-[3px]">
         {pipeline.stages.map((s) => (
           <span key={s.id} className={`block h-1.5 flex-1 rounded-full ${trackFill}`} />

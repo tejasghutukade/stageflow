@@ -1,4 +1,5 @@
 import type { CatalogDefinitionService } from "../catalog/definitionService.js";
+import { explainTaskProjectMismatch, TASK_PROJECT_MISMATCH } from "../config/taskProjectMismatch.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { STAGEFLOW_CLIENT_HEADER, telemetryOriginFromClientHeader } from "../telemetry/client.js";
@@ -177,17 +178,26 @@ export async function handleRunControlRoutes(
       throw err;
     }
     if (!result.ok) {
+      const taskPath = result.code === "task_not_found" && typeof typed.task === "string" ? typed.task : undefined;
+      // The task may be in another of the caller's projects, which is a different mistake.
+      const mismatch = taskPath === undefined
+        ? undefined
+        : await runsGetCall(() => explainTaskProjectMismatch({ roots, pipelineRoot: wireRoot, taskPath, pipelinePath }));
       writeAudit(auditLog, {
         caller_id: callerId,
         surface: getRequestAuth()?.surface ?? "rest",
         action: "start_run",
         outcome: "error",
-        error_code: result.code,
+        error_code: mismatch ? TASK_PROJECT_MISMATCH : result.code,
       });
       const failure = mapStartFailure(result);
-      json(res, result.status ?? 500, result.code === "task_not_found" && typeof typed.task === "string"
-        ? { ...failure, error: `Task not found: ${typed.task}` }
-        : failure);
+      if (mismatch) {
+        json(res, 400, { ...failure, error: mismatch, code: TASK_PROJECT_MISMATCH });
+        return true;
+      }
+      json(res, result.status ?? 500, taskPath === undefined
+        ? failure
+        : { ...failure, error: `Task not found: ${taskPath}` });
       return true;
     }
     writeAudit(auditLog, {
