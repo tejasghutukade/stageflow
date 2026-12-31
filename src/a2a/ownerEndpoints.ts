@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import path from "node:path";
 import type { ServerResponse } from "node:http";
+import { ownerA2aConfigFile } from "../config/fileHostConfigStore.js";
+import { a2aConfigDocument, type A2aConfigDocument } from "./configDocument.js";
 import { ChannelSecretStore } from "../channels/secretStore.js";
 import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
@@ -25,9 +26,7 @@ export function ownerA2aBasePath(owner: OwnerScope): string {
 }
 
 /** `owner`'s A2A configuration file: `$STAGEFLOW_HOME/owners/<key>/a2a.yaml`. */
-export function ownerA2aConfigFile(homeDir: string, owner: OwnerScope): string {
-  return path.join(homeDir, "owners", ownerA2aKey(owner), "a2a.yaml");
-}
+export { ownerA2aConfigFile };
 
 type Endpoint = { owner: OwnerScope; host: A2aHost; management: A2aManagement };
 
@@ -36,6 +35,8 @@ export type OwnerA2aEndpointsOptions = {
   /** The Host owner's endpoint and management, as before: `/a2a`, `/.well-known/agent-card.json`. */
   hostEndpoint: { host: A2aHost; management: A2aManagement };
   homeDir: string;
+  /** The Host's project directory. */
+  rootDir: string;
   runtime: Omit<A2aRuntime, "ownerResolver">;
   store: RunStore;
   secretSource: SecretSource;
@@ -63,7 +64,7 @@ export class OwnerA2aEndpoints {
   async start(): Promise<void> {
     for (const owner of await this.options.owners().catch(() => [] as OwnerScope[])) {
       if (sameOwner(owner, this.options.hostOwner)) continue;
-      if (existsSync(ownerA2aConfigFile(this.options.homeDir, owner))) await this.endpoint(owner);
+      if ((await this.document(owner).read().catch(() => undefined)) !== undefined) await this.endpoint(owner);
     }
   }
 
@@ -78,18 +79,29 @@ export class OwnerA2aEndpoints {
     return found;
   }
 
+  private document(owner: OwnerScope): A2aConfigDocument {
+    const file = ownerA2aConfigFile(this.options.homeDir, owner);
+    return a2aConfigDocument({
+      owner,
+      hostOwner: this.options.hostOwner,
+      rootDir: this.options.rootDir,
+      home: this.options.homeDir,
+      file: () => (existsSync(file) ? file : undefined),
+    });
+  }
+
   private async open(owner: OwnerScope): Promise<Endpoint> {
-    const configFile = ownerA2aConfigFile(this.options.homeDir, owner);
+    const config = this.document(owner);
     const secrets = new ChannelSecretStore(this.options.secretSource, owner);
     const env: NodeJS.ProcessEnv = this.options.env.STAGEFLOW_PUBLIC_URL ? { STAGEFLOW_PUBLIC_URL: this.options.env.STAGEFLOW_PUBLIC_URL } : {};
     const host = await createA2aHost(
       { ...this.options.runtime, ownerResolver: () => owner },
-      existsSync(configFile) ? configFile : undefined,
+      config,
       env,
       secrets,
       ownerA2aBasePath(owner),
     );
-    const management = new A2aManagement({ host, secrets, store: this.options.store, owner, env, configPath: () => configFile });
+    const management = new A2aManagement({ host, secrets, store: this.options.store, owner, env, config });
     return { owner, host, management };
   }
 

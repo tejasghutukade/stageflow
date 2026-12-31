@@ -1,3 +1,4 @@
+import { a2aFileDocument } from "../src/a2a/configDocument.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { localOwnerResolver } from "../src/owner/resolve.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,8 +30,8 @@ vi.mock("../src/a2a/registry.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/a2a/registry.js")>();
   return {
     ...actual,
-    loadPublicationRegistry: (...args: Parameters<typeof actual.loadPublicationRegistry>) =>
-      loadHook.wrap ? loadHook.wrap(() => actual.loadPublicationRegistry(...args)) : actual.loadPublicationRegistry(...args),
+    parsePublicationRegistry: (...args: Parameters<typeof actual.parsePublicationRegistry>) =>
+      loadHook.wrap ? loadHook.wrap(() => actual.parsePublicationRegistry(...args)) : actual.parsePublicationRegistry(...args),
   };
 });
 
@@ -74,7 +75,7 @@ async function setup(options: { env?: NodeJS.ProcessEnv } = {}) {
   const env = { STAGEFLOW_PUBLIC_URL: "https://ws.stage-flow.dev", ...options.env };
   const configFile = path.join(base, "home", "a2a.yaml");
   const host = await createA2aHost({ manager, runStore: store, rootDir: storeRoot, ownerResolver: localOwnerResolver }, undefined, env, secrets);
-  const management = new A2aManagement({ host, secrets, store, owner: LOCAL_OWNER, env, configPath: () => configFile });
+  const management = new A2aManagement({ host, secrets, store, owner: LOCAL_OWNER, env, config: a2aFileDocument(configFile) });
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url!, "http://localhost").pathname;
     const json = (response: typeof res, status: number, body: unknown) => {
