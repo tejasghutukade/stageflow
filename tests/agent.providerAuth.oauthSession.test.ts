@@ -441,6 +441,27 @@ describe("providerAuth oauth sessions", () => {
     await waitFor(() => sessions.get(started.id)?.status === "completed");
   });
 
+  it.each([false, true])("keeps Anthropic's browser sign-in without asking for a method (hosted: %s)", async (hosted) => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-oauth-anthropic-method-"));
+    writeCredentialSourceToFile(root, "sf_owned");
+    let chosen: string | undefined;
+    const runtime = createFakeRuntime({
+      onLogin: async (_id, _type, interaction) => {
+        chosen = await interaction.prompt({
+          type: "select",
+          message: "Select Anthropic login method:",
+          options: [
+            { id: "browser", label: "Browser login (default)" },
+            { id: "copy_code", label: "Copy code login (headless)" },
+          ],
+        });
+      },
+    });
+    const started = await sessions.start(root, "oauth-provider", makeTestContext(runtime), { hosted });
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
+    expect(chosen).toBe("browser");
+  });
+
   it("hosted does not auto-answer a select that has no device_code option", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-oauth-hosted-other-"));
     writeCredentialSourceToFile(root, "sf_owned");

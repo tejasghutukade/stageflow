@@ -11,6 +11,7 @@ import {
   type ProviderAuthContext,
   type ProviderAuthStatus,
 } from "./providerAuth.js";
+import { presetLoginMethod } from "./loginMethod.js";
 import { emitProviderConnected } from "../telemetry/productEvents.js";
 
 export type LoginSessionStatus =
@@ -251,7 +252,7 @@ export function createOAuthLoginSessionManager(): OAuthLoginSessionManager {
         if (abortController.signal.aborted || prompt.signal?.aborted) {
           return Promise.reject(new Error("Login cancelled"));
         }
-        const automatic = automaticSelectAnswer(prompt, loginMode);
+        const automatic = presetLoginMethod(prompt) ?? automaticSelectAnswer(prompt, loginMode);
         if (automatic !== undefined) {
           return Promise.resolve(automatic);
         }

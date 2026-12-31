@@ -30,6 +30,7 @@ import {
   STAGE_MCP_NATIVE_TOOLS_REASON,
   classifyParentHostLogin,
   filterStageWorkerMcpToolNames,
+  stageMcpSessionToolName,
   refusalForStoredGrant,
   setStageMcpUpstreamForTests,
   type StageMcpUpstream,
@@ -948,6 +949,16 @@ describe("review fixes", () => {
       "other_ping",
     ]);
     expect(names).toEqual(["echo_ping", "files_read"]);
+  });
+
+  it("matches tool names the adapter shortened, by name and by star, for long server names too", () => {
+    const server = "s".repeat(60);
+    const tool = "t".repeat(70);
+    const names = [stageMcpSessionToolName("echo", tool), stageMcpSessionToolName(server, "read"), "other_ping"];
+    expect(names[0]).toHaveLength(64);
+    expect(names[1]).toHaveLength(64);
+    const stage = { mcp: ["echo", server], mcp_tools: { echo: [tool], [server]: ["*"] } };
+    expect(filterStageWorkerMcpToolNames(stage, ["echo", server], names)).toEqual(names.slice(0, 2));
   });
 
   it("does not treat an expired grant as signed out", () => {

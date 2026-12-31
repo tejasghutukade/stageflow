@@ -26,7 +26,7 @@ afterEach(async () => {
 async function scripted(contextWindow = 100_000) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-session-step-"));
   dirs.push(root);
-  const faux = createFauxCore({ models: [{ id: MODEL, contextWindow, maxTokens: 1000 }, { id: OTHER_MODEL, contextWindow, maxTokens: 1000 }] });
+  const faux = createFauxCore({ provider: PROVIDER, models: [{ id: MODEL, contextWindow, maxTokens: 1000 }, { id: OTHER_MODEL, contextWindow, maxTokens: 1000 }] });
   const opened: OpenModelRuntimeInput[] = [];
   const modelAccess: ModelAccess = {
     async openModelRuntime(input) {
@@ -281,6 +281,14 @@ describe("runSessionStep", () => {
     if (!out.ok) throw new Error(out.failure.message);
     expect(toolResultTexts(out.messages)[0]).toContain("no shell here");
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it("keeps prompt caches warm only while a turn runs", async () => {
+    const { base } = await scripted();
+    const opened = await openSessionStep(base());
+    if (!opened.ok) throw new Error(opened.failure.message);
+    expect(opened.step.session.settingsManager.getCacheWarmingMode()).toBe("streaming");
+    await opened.step.shutdown();
   });
 
   it("sends the first call to modelRef, not the runtime's first model, with no onResolvedModel", async () => {

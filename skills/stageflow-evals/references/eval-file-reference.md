@@ -43,7 +43,7 @@ target:
 dataset: ../datasets/ticket-triage.dataset.jsonl
 defaults:
   repeats: 3
-  judge: anthropic/claude-sonnet-4-5
+  judge: anthropic/claude-sonnet-5-5
   judge_settings:
     temperature: 0
   pass_threshold: 0.8

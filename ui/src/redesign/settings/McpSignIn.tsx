@@ -109,7 +109,7 @@ export function McpSignIn({
           <input
             className={INPUT}
             aria-label="Address your browser ended on"
-            placeholder="http://localhost:…/callback?code=…&state=…"
+            placeholder="http://127.0.0.1:…/callback?code=…&state=…"
             value={pasted}
             onChange={(e) => setPasted(e.target.value)}
           />

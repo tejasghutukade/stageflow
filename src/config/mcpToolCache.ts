@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { formatToolName } from "pi-mcp-adapter/types";
 
 export type McpToolInfo = {
   /** The name to put in an agent's `tools.mcp.<server>` list. */
@@ -19,6 +20,28 @@ export function grantNameForMcpTool(server: string, tool: string): string {
   return sanitized.startsWith(`${server}_`) && sanitized.length > server.length + 1
     ? sanitized.slice(server.length + 1)
     : sanitized;
+}
+
+/** A Pi tool name the adapter cut to 64 characters, the most model providers accept, ends in a hash of the full name. */
+const SHORTENED_TOOL_NAME = /^.{55}_[0-9a-f]{8}$/;
+
+/**
+ * `<server>.<tool>` for a Pi tool name the adapter shortened, or undefined when the name was not shortened.
+ * Grants, approvals and traces use the full tool name, so it is looked up among the tools the server listed.
+ */
+export function grantIdForShortenedMcpTool(
+  piTool: string,
+  servers: readonly string[],
+  agentDir: string,
+): string | undefined {
+  if (!SHORTENED_TOOL_NAME.test(piTool)) return undefined;
+  for (const server of servers) {
+    const tool = listCachedMcpTools(server, agentDir)?.tools.find(
+      ({ name }) => formatToolName(name, server, "server") === piTool,
+    );
+    if (tool !== undefined) return `${server}.${tool.name}`;
+  }
+  return undefined;
 }
 
 /**

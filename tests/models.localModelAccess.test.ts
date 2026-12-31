@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { resolveModelRef } from "../src/agent/sessionStep.js";
 import { createLocalModelAccess } from "../src/models/localModelAccess.js";
 import { ModelAccessError } from "../src/models/modelAccess.js";
 import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
@@ -80,5 +81,58 @@ describe("createLocalModelAccess", () => {
     await access.openModelRuntime({ owner: LOCAL_OWNER, purpose: "agent" });
     await access.openModelRuntime({ owner: LOCAL_OWNER, purpose: "agent" });
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe("saved refs and credentials from before Pi 1.0", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "sf-model-access-old-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  async function open(auth: object, models?: object): Promise<ModelRuntime> {
+    const authPath = path.join(dir, "auth.json");
+    writeFileSync(authPath, JSON.stringify(auth));
+    if (models) writeFileSync(path.join(dir, "models.json"), JSON.stringify(models));
+    const runtime = await createLocalModelAccess({ resolveAuthPath: () => authPath }).openModelRuntime({
+      owner: LOCAL_OWNER,
+      purpose: "stage",
+    });
+    if (runtime === undefined) throw new Error("no runtime");
+    return runtime;
+  }
+  const key = { type: "api_key", key: "k" };
+  const OLD = "azure-openai-responses";
+
+  it("keeps an Azure key saved under the old provider id working", async () => {
+    const runtime = await open({ [OLD]: key });
+    const { model } = resolveModelRef(`${OLD}/gpt-5.4:high`, runtime);
+    expect(model).toMatchObject({ provider: OLD, id: "gpt-5.4" });
+    expect(await runtime.getAuth(model!)).toMatchObject({ auth: { apiKey: "k" } });
+    expect((await runtime.listCredentials()).map((entry) => entry.providerId)).toEqual([OLD]);
+  });
+
+  it("keeps an old models.json Azure entry working", async () => {
+    const runtime = await open({ [OLD]: key }, { providers: { [OLD]: { baseUrl: "https://example.test/openai/v1" } } });
+    expect(resolveModelRef(`${OLD}/gpt-5.4`, runtime).model).toMatchObject({ provider: OLD, baseUrl: "https://example.test/openai/v1" });
+  });
+
+  it("reads an old Azure ref as the renamed provider when nothing is saved under the old id", async () => {
+    const runtime = await open({ azure: key });
+    expect(runtime.getProvider(OLD)).toBeUndefined();
+    expect(resolveModelRef(`${OLD}/gpt-5.4`, runtime).model).toMatchObject({ provider: "azure", id: "gpt-5.4" });
+  });
+
+  it("keeps a model that left the catalog on the provider the ref names", async () => {
+    const runtime = await open({ openai: key });
+    for (const id of ["o3", "gpt-5-mini"]) {
+      expect(resolveModelRef(`openai/${id}`, runtime).model?.provider).toBe("openai");
+    }
+  });
+
+  it("still finds an id with a slash on the gateway the Host has a key for", async () => {
+    const runtime = await open({ openrouter: key });
+    expect(resolveModelRef("openai/gpt-4o-2024-05-13", runtime).model?.provider).toBe("openrouter");
   });
 });

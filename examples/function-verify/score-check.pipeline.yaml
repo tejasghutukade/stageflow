@@ -4,7 +4,7 @@ stages:
     system_prompt: |
       Write report.json under the attempt artifacts with a numeric score, then emit a success envelope.
       The score check reads that file and the bound MIN_SCORE threshold.
-    model: anthropic/claude-sonnet-4-5
+    model: anthropic/claude-sonnet-5-5
     io:
       input:
         schema:

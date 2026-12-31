@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { OAuthClientProvider } from "@modelcontextprotocol/client";
 import { globalStageflowHome } from "../project/globalHome.js";
+import { literalMcpValues } from "./mcpAdapterValues.js";
 import { assertServerName, MCP_HOST_FAILURE_STATUS, readMcpSecrets } from "./mcpHostCatalog.js";
 import { assertSafeMcpUrl, collectSecretValues, isBlockedMcpHost, McpUrlPolicyError, oauthDefinition, scrubText } from "./mcpRedaction.js";
 import {
@@ -572,7 +573,7 @@ async function remoteServer(projectRoot: string, name: string): Promise<RemoteSe
     if (err instanceof McpUrlPolicyError) throw new McpOAuthError(err.message, "blocked_url");
     throw err;
   }
-  return { url, definition: { ...oauthDefinition(entry), auth: "oauth" }, secrets: collectSecretValues(entry) };
+  return { url, definition: { ...literalMcpValues(oauthDefinition(entry)), auth: "oauth" }, secrets: collectSecretValues(entry) };
 }
 
 async function wrapFlowError(err: unknown, extraSecrets: readonly string[] = []): Promise<never> {

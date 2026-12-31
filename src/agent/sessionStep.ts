@@ -14,8 +14,10 @@ import { readOpenRouterMaxTokens } from "../config/hostConfig.js";
 import type { ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
 import { withDeadline } from "../effect/time.js";
+import { currentModelRef } from "../models/legacyModelRefs.js";
 import type { ModelAccess, ModelAttribution, ModelPurpose } from "../models/modelAccess.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import { withStrictArguments } from "../tools/strictToolArguments.js";
 import { withExecEnv } from "../toolExecutor/execEnv.js";
 import type { ToolExecutor } from "../toolExecutor/types.js";
 import type { IndependenceLevel } from "../types/stage.js";
@@ -174,6 +176,21 @@ export function addAssistantMessageUsage(usage: StageUsage, message: unknown): v
   });
 }
 
+/**
+ * `provider/id` as Pi resolves it, except when the model has left Pi's catalog. Pi then looks for the whole text as an
+ * id on another provider, such as `openai/o3` on a gateway, and may pick one the Host has no key for or call the ref
+ * ambiguous. The provider the ref names is used instead when the Host has a key for it.
+ */
+export function resolveModelRef(modelRef: string, modelRuntime: ModelRuntime): ReturnType<typeof resolveCliModel> {
+  const cliModel = currentModelRef(modelRef, (id) => modelRuntime.getProvider(id) !== undefined);
+  const resolved = resolveCliModel({ cliModel, modelRuntime });
+  const named = cliModel.slice(0, Math.max(0, cliModel.indexOf("/")));
+  const provider = resolved.model?.provider;
+  if (provider === named || !modelRuntime.hasConfiguredAuth(named)) return resolved;
+  if (provider !== undefined && modelRuntime.hasConfiguredAuth(provider)) return resolved;
+  return resolveCliModel({ cliProvider: named, cliModel, modelRuntime });
+}
+
 /** Abort with a bound (a provider bridge mid-flight can hang `waitForIdle`), then dispose. Errors are ignored. */
 export async function shutdownAgentSession(session: AgentSession | undefined): Promise<void> {
   if (!session) return;
@@ -286,7 +303,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
         ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
       }),
       ...spec.custom,
-    ];
+    ].map(withStrictArguments);
     const toolNames = [...spec.names, ...contextWiring.toolNames.filter((name) => !spec.names.includes(name))];
 
     const created = await createPiAgentSession({
@@ -327,7 +344,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
     }
 
     const resolveModel = (modelRef: string) => {
-      const resolved = resolveCliModel({ cliModel: modelRef, modelRuntime });
+      const resolved = resolveModelRef(modelRef, modelRuntime);
       if (resolved.error || !resolved.model) {
         return { ok: false as const, message: resolved.error ?? `Model not found: ${modelRef}` };
       }

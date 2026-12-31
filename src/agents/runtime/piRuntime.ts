@@ -56,10 +56,12 @@ import type { AgentStorePort } from "../storePort.js";
 import { agentSessionIsEval, SessionPublishError, type SessionPublishBody, type SessionPublishSuccess } from "../../artifacts/sessionPublish.js";
 import { createSessionArtifactScope, type SessionArtifactScope } from "../../artifacts/sessionScope.js";
 import { createCardRateLimiter, type CardRateLimiter } from "../../genui/budget.js";
+import { grantIdForShortenedMcpTool } from "../../config/mcpToolCache.js";
+import { resolveHostAgentDir } from "../../project/hostAgentDir.js";
 import { forbiddenWriteTarget } from "../policy.js";
 import { prepareExecutionLaunch, type SandboxRunner } from "../sandbox.js";
 import { grantedStageflowTools, isOperatorOnlyTool, type ToolkitTool } from "../../toolkit/index.js";
-import { grantIdForPiTool, STAGEFLOW_PI_PREFIX, type CompleteInput, type CompleteResult, type ConversationBackend, type TurnHooks } from "./types.js";
+import { grantIdForPiTool as grantIdForPiToolName, STAGEFLOW_PI_PREFIX, type CompleteInput, type CompleteResult, type ConversationBackend, type TurnHooks } from "./types.js";
 import { resolveFunctionTools, type FunctionToolInvoker, type ResolvedFunctionTool } from "../../functions/toolCall.js";
 
 export type PiRuntimeOptions = {
@@ -165,6 +167,10 @@ export function createAgentGateExtension(gate: OpenSessionInput["gate"], isInter
       return gate({ toolCallId: event.toolCallId, toolName: event.toolName, input: event.input as Record<string, unknown> });
     });
   };
+}
+
+function grantIdForPiTool(piTool: string, mcpServers: readonly string[], subAgents: readonly string[]): string {
+  return grantIdForShortenedMcpTool(piTool, mcpServers, resolveHostAgentDir()) ?? grantIdForPiToolName(piTool, mcpServers, subAgents);
 }
 
 function piToolNames(definition: AgentDefinition): string[] {

@@ -9,7 +9,7 @@ import {
   UnauthorizedError,
   type FetchLike,
 } from "@modelcontextprotocol/client";
-import { formatToolName } from "pi-mcp-adapter/types";
+import { formatToolName, getServerPrefix } from "pi-mcp-adapter/types";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import {
@@ -417,10 +417,10 @@ export function filterStageWorkerMcpToolNames(
     const named = stage.mcp_tools?.[server];
     if (named === undefined) continue;
     if (wildcard(named)) {
-      const sample = stageMcpSessionToolName(server, "zzsentinel");
-      const head = sample.endsWith("_zzsentinel") ? sample.slice(0, -"_zzsentinel".length) : sample;
+      // The adapter cuts a name over 64 characters to its first 55 plus a hash, which can cut into a long server name.
+      const head = `${getServerPrefix(server, "server")}_`;
       for (const name of names) {
-        if (name.startsWith(`${head}_`)) allowed.add(name);
+        if (name.startsWith(name.length === 64 ? head.slice(0, 55) : head)) allowed.add(name);
       }
     } else {
       for (const tool of named) allowed.add(stageMcpSessionToolName(server, tool));

@@ -11,7 +11,7 @@ dataset: ../datasets/ticket-triage.dataset.jsonl
 defaults:
   repeats: 3
   # Replace with an id from `sf providers status`. Keep it different from the stage model.
-  judge: anthropic/claude-sonnet-4-5
+  judge: anthropic/claude-sonnet-5-5
   judge_settings:
     temperature: 0
   pass_threshold: 0.8

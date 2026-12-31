@@ -335,7 +335,7 @@ Sequential and fan-in edges: consumer `io.input` must be a structural subset of 
 
 ```yaml
 id: story-handoff
-model: anthropic/claude-sonnet-4-5
+model: anthropic/claude-sonnet-5-5
 schemas:
   story-slice:
     type: object
@@ -398,14 +398,14 @@ id: hello
 stages:
   - id: research
     system_prompt: Summarize the task goal.
-    model: anthropic/claude-sonnet-4-5
+    model: anthropic/claude-sonnet-5-5
 ```
 
 Pipeline-level `model` with omitted stage `model` (filled from the pipeline default):
 
 ```yaml
 id: hello
-model: anthropic/claude-sonnet-4-5
+model: anthropic/claude-sonnet-5-5
 stages:
   - id: research
     system_prompt: Summarize the task goal.
@@ -646,7 +646,7 @@ Canonical sample: [`tests/fixtures/pipelines/clone-chain-smallest.pipeline.yaml`
 
 ```yaml
 id: clone-chain-smallest
-model: anthropic/claude-sonnet-4-5
+model: anthropic/claude-sonnet-5-5
 schemas:
   Issue:
     type: object
@@ -884,7 +884,7 @@ Project `.mcp.json` lives at the same root as `stageflow.yaml`:
 | Validate | `sf validate` checks names, shape, reserved-name collision, and that each catalog `command` is on `PATH`. It does not require env vars to be set or a live connect. A tool name in a map is accepted even when that name has not been seen. |
 | Allowlist | `mcp: [wonder]` means every tool of `wonder`. A map `wonder: [get_artboards]` means those names. `wonder: ["*"]` means every tool of `wonder`. |
 | Run | A required var that is still unset, and a passed server that will not connect, fail the stage at run time before the agent is treated as having those tools. Connect default is 30s. |
-| Tools | On Pi, a stage gets the named tools of its listed servers (for example `exa_web_fetch_exa`). The adapter's `mcpScript` JavaScript tool and its `mcp` gateway tool are not exposed. On a first attempt Stageflow connects the listed servers once before the session starts so their tools are known when the stage tool list is fixed. |
+| Tools | On Pi, a stage gets the named tools of its listed servers (for example `exa_web_fetch_exa`). The adapter's `mcp` gateway tool is not exposed. On a first attempt Stageflow connects the listed servers once before the session starts so their tools are known when the stage tool list is fixed. |
 | Large results | On Pi, every stage tool result except `read`, `bash`, `grep`, `find`, `ls`, and the Stageflow tools is measured against the remaining context window (with a reserve for the rest of the stage, and at most 30% of the window per result). A result that does not fit is written to `stages/<stageId>/attempts/<n>/artifacts/tool-output/<toolCallId>-<tool>.json` (pretty-printed when the body is JSON) or `.txt`, and the model sees the path, the size, and a short preview. A result the MCP adapter already cut at its 8 MiB backstop is always spilled, with the full body taken from the adapter's temp file (which is then removed); if the adapter could not save that file, the notice says the rest is not available. The file is an ordinary attempt artifact: list it in the envelope `artifacts` and let the model `read` or grep it. Stage prompts should treat that file as the source and should not ask the model to copy tool output into `write_stage_artifact`. `read`, `bash`, `grep`, `find`, and `ls` results stay inline but share a per-turn cap: the first one in a turn always returns, and later ones in the same turn (parallel calls) are replaced by a short notice once the turn's results would pass 40% of the window or the remaining window after the reserve. For `read`, `grep`, `find`, and `ls` nothing is lost and the model repeats the call in a later turn; for `bash` the command has already run, so the notice says not to run it again and to re-read its output with a read-only command. Pi also compacts a long session automatically; that is always on and not configurable (see [Context and compaction](context-and-compaction.md)). |
 | Reserved | The server name `stageflow` is reserved. Stageflow stage tools (`emit_stage_envelope`, `write_stage_artifact`, and `ask_operator` when the stage allows it) stay available without being listed in `mcp`. |
 | Settings inspect | Operator console Settings lists project `.mcp.json` and console server names and Check connects without a run. Inspect is not attach. |
@@ -1620,7 +1620,7 @@ task:
   goal: Review the change and list defects.
 defaults:
   repeats: 3
-  judge: anthropic/claude-sonnet-4-5
+  judge: anthropic/claude-sonnet-5-5
   pass_threshold: 0.8
   max_cost_usd: 2
   concurrency: 4
@@ -1818,7 +1818,7 @@ Declares catalog roots for **`sf validate`** (manifest-all) and operator-console
 
 ```yaml
 version: 1
-# model: anthropic/claude-sonnet-4-5   # optional global default LLM id
+# model: anthropic/claude-sonnet-5-5   # optional global default LLM id
 # agent: pi                            # optional global default backend
 catalog:
   pipelines:

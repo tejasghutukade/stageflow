@@ -92,7 +92,7 @@ A missing or unreadable file is a soft failure: the Host still starts, and that 
 
 ## Choose a model
 
-A model id is `provider/model`, the same string Pi resolves. Examples that init writes: `anthropic/claude-sonnet-4-5`, `openrouter/auto`, `cursor/auto`.
+A model id is `provider/model`, the same string Pi resolves. Examples that init writes: `anthropic/claude-sonnet-5-5`, `openrouter/auto`, `cursor/auto`.
 
 Resolution order is stage, then pipeline, then `model` in `stageflow.yaml`. The first one set wins. If all three are unset, load fails with `stage.missing_model`. Stageflow does not invent a model. An empty or whitespace `model` fails with `stage.invalid_model`.
 

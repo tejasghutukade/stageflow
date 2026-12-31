@@ -26,7 +26,7 @@ afterEach(async () => {
 async function runOverflow(settingsManager: SettingsManager) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-pi-compaction-"));
   tempDirs.push(root);
-  const faux = createFauxCore({ models: [{ id: "tiny", contextWindow: 100000, maxTokens: 1000 }] });
+  const faux = createFauxCore({ provider: "faux-compaction", models: [{ id: "tiny", contextWindow: 100000, maxTokens: 1000 }] });
   {
     const modelRuntime = await ModelRuntime.create({ refreshOnCreate: false });
     modelRuntime.registerProvider("faux-compaction", {
