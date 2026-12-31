@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { getRequestOwner } from "../owner/context.js";
-import { isLocalOwner } from "../owner/ownerScope.js";
+import { requestOwnerOr } from "../owner/context.js";
+import { isLocalOwner, LOCAL_OWNER } from "../owner/ownerScope.js";
 
 export type McpToolInfo = {
   /** The name to put in an agent's `tools.mcp.<server>` list. */
@@ -32,7 +32,7 @@ export function listCachedMcpTools(
   agentDir: string,
 ): McpToolList | undefined {
   // The adapter keys its cache by server name alone, and another owner may use the same name.
-  if (!isLocalOwner(getRequestOwner())) return undefined;
+  if (!isLocalOwner(requestOwnerOr(LOCAL_OWNER))) return undefined;
   const file = path.join(agentDir, "mcp-cache.json");
   if (!existsSync(file)) return undefined;
   try {

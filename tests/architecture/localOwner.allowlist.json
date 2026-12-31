@@ -3,6 +3,8 @@
   "src/blobs/localBlobStore.ts": "local adapter: the local owner's content is the namespace directory itself; other owners live under owners/<id>/",
   "src/channels/registry.ts": "local adapter: the local owner's connections are the project's or $STAGEFLOW_HOME's connections.yaml, with env: references; other owners have $STAGEFLOW_HOME/owners/<digest>/connections.yaml and no env: references",
   "src/config/fileHostConfigStore.ts": "local adapter: the local owner's connections and console MCP servers are the Host's own files; other owners' are under $STAGEFLOW_HOME/owners/<digest>/",
+  "src/config/mcpOAuth.ts": "a sign-in status read with no request owner (a library caller) is the local owner's",
+  "src/config/mcpToolCache.ts": "a tool cache read with no request owner (a library caller) is the local owner's",
   "src/config/resolveStageMcpServers.ts": "catalog validation with no request owner (a library caller, the CLI) reads the local owner's console server names",
   "src/email/accounts.ts": "local adapter: email accounts opened with no owner (the CLI, a stage worker) are the local owner's project file",
   "src/identity/store.ts": "local adapter: the deprecated ConsumerIdentityStore binds the local identity database, which belongs to the local owner",

@@ -1,5 +1,5 @@
-import { getRequestOwner } from "../owner/context.js";
-import { isLocalOwner } from "../owner/ownerScope.js";
+import { getRequestOwner, requestOwnerOr, runWithOwner } from "../owner/context.js";
+import { isLocalOwner, LOCAL_OWNER } from "../owner/ownerScope.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -374,7 +374,8 @@ export async function mcpGrantSecretValues(name: string, url: string): Promise<s
 }
 
 export async function mcpStoredGrantStatus(name: string): Promise<McpOAuthStatus | "unavailable"> {
-  if (!ownsSignIns()) return "not_authenticated";
+  // A status read also runs with no request (a library caller listing a catalog), which is the local owner's.
+  if (!isLocalOwner(requestOwnerOr(LOCAL_OWNER))) return "not_authenticated";
   if ((process.env.PI_CODING_AGENT_DIR ?? "").trim() === "") {
     process.env.PI_CODING_AGENT_DIR = path.join(globalStageflowHome(), "agent");
   }
@@ -382,7 +383,7 @@ export async function mcpStoredGrantStatus(name: string): Promise<McpOAuthStatus
   if (!existsSync(grantCredentialsPath(name))) return "not_authenticated";
   useHostMcpGrantEnv();
   try {
-    return await mcpOAuthStatus(name);
+    return await runWithOwner(requestOwnerOr(LOCAL_OWNER), () => mcpOAuthStatus(name));
   } catch (err) {
     if (err instanceof McpOAuthError && err.code === "store_unavailable") return "unavailable";
     throw err;
