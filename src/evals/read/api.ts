@@ -389,7 +389,8 @@ export type RootsOptions = ResolveCatalogRootsOptions;
 export async function evalScopeRoots(options: RootsOptions, wire: string | undefined): Promise<CatalogRoot[]> {
   if (wire !== undefined) return [(await resolveCatalogStartInput(options, wire)).wireRoot];
   const roots = await resolveCatalogRoots(options);
-  return roots.filter((r) => !r.read_only && r.available !== false);
+  // The examples are not listed; a root another owner may only read still is.
+  return roots.filter((r) => r.kind !== "seeded" && r.available !== false);
 }
 
 export async function wireRootOf(options: RootsOptions): Promise<(projectRoot: string) => string> {
@@ -467,7 +468,10 @@ async function locate<T>(
   if (matches.length > 1) {
     throw ambiguous(fail.ambiguousCode, fail.noun, fail.id, matches.map((m) => m.root.project_root));
   }
-  if (matches[0] !== undefined) return matches[0];
+  if (matches[0] !== undefined) {
+    if (write) await resolveDefaultWriteRoot(options, matches[0].root.project_root);
+    return matches[0];
+  }
   if (missing === "throw") throw notFound();
   return { root: (await resolveDefaultWriteRoot(options)).wireRoot, ref: undefined };
 }

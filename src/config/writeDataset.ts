@@ -1,3 +1,4 @@
+import { isConfinedOwner } from "../owner/context.js";
 import { access } from "node:fs/promises";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
@@ -195,6 +196,7 @@ async function commit(
   const checked = checkedCases(text, target.relPath);
   const recheck = await loadDatasetFile(target.absPath, { root: projectRoot });
   if (recheck.contentHash !== baseHash) throw new FileChangedError(recheck.contentHash);
+  if (isConfinedOwner()) assertInsideProject(projectRoot, target.absPath, "dataset path");
   await writeFileAtomic(target.absPath, text);
   return { id: target.id, path: target.absPath, relPath: target.relPath, text, ...checked };
 }
@@ -292,6 +294,7 @@ export async function convertDatasetToJsonl(input: {
       const relPath = relOf(projectRoot, absPath);
       const text = renderDatasetJsonl(current.cases);
       const checked = checkedCases(text, relPath);
+      if (isConfinedOwner()) assertInsideProject(projectRoot, absPath, "dataset path");
       await writeFileAtomic(absPath, text);
       return { id: datasetStem(path.basename(absPath)), path: absPath, relPath, text, ...checked };
     }),

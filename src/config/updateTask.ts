@@ -1,3 +1,5 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
+import { assertOwnedCatalogRoot, CatalogPathError } from "./catalogRelativePath.js";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseDocument } from "yaml";
@@ -40,7 +42,7 @@ export type UpdateTaskResult =
       ok: false;
       status: 400 | 404 | 409 | 500;
       error: string;
-      code?: "unknown_project_root" | "ambiguous_task";
+      code?: "unknown_project_root" | "ambiguous_task" | "project_root_not_owned";
       project_roots?: string[];
     };
 
@@ -151,6 +153,12 @@ export async function updateTask(
   if (catalogRoot === undefined) {
     return { ok: false, status: 404, error: `Task not found: ${options.taskId}` };
   }
+  try {
+    await assertOwnedCatalogRoot(options, catalogRoot.path);
+  } catch (error) {
+    if (!(error instanceof CatalogPathError)) throw error;
+    return { ok: false, status: 400, error: error.message, code: "project_root_not_owned" };
+  }
   const filePath = path.resolve(catalogRoot.path, lookup.task.path);
   let original: string;
   try {
@@ -193,6 +201,9 @@ export async function updateTask(
   const patched = doc.toString();
   const text = patched.endsWith("\n") ? patched : `${patched}\n`;
   try {
+    if (escapesConfinedRoot(catalogRoot.path, filePath)) {
+      return { ok: false, status: 400, error: "task file must be inside the project root" };
+    }
     await writeFile(filePath, text, "utf8");
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

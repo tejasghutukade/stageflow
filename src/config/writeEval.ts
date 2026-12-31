@@ -1,3 +1,4 @@
+import { isConfinedOwner } from "../owner/context.js";
 import { access, readFile } from "node:fs/promises";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
@@ -478,6 +479,7 @@ async function updateEvalFileWork(input: {
   const findings = validateEvalText(text, ref.absPath, projectRoot);
 
   await assertBaseHash(ref.absPath, baseHash);
+  if (isConfinedOwner()) assertInsideProject(projectRoot, ref.absPath, "eval path");
   await writeFileAtomic(ref.absPath, text);
 
   return {

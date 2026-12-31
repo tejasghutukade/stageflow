@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { randomBytes } from "node:crypto";
 import type { MemoryStorePort } from "../memory/store.js";
 import { realpathSync } from "node:fs";
@@ -730,6 +731,9 @@ function resolveDraftWriteTarget(
   const pipelineRelPath = path
     .relative(projectRoot, pipelineAbsPath)
     .replace(/\\/g, "/");
+  if (escapesConfinedRoot(projectRoot, pipelineAbsPath)) {
+    return { ok: false, status: 400, error: "directory must be inside the project root" };
+  }
 
   return {
     ok: true,
@@ -851,6 +855,9 @@ async function resolveDraftWriteFiles(
       }),
     });
   }
+
+  const outside = files.find((file) => escapesConfinedRoot(projectRoot, file.absPath));
+  if (outside) return { ok: false, status: 400, error: `File path escapes project root (${outside.relPath})` };
 
   return { ok: true, files };
 }
@@ -1328,7 +1335,7 @@ function resolveProjectRelativePath(
 ): string | null {
   const abs = path.resolve(projectRoot, relPath);
   const rel = path.relative(projectRoot, abs);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (rel.startsWith("..") || path.isAbsolute(rel) || escapesConfinedRoot(projectRoot, abs)) {
     return null;
   }
   return abs;
@@ -1464,7 +1471,7 @@ export async function loadDraftPackage(
 
     const stageAbs = path.resolve(packageDirectory, uses);
     const stageRelToRoot = path.relative(projectRoot, stageAbs);
-    if (stageRelToRoot.startsWith("..") || path.isAbsolute(stageRelToRoot)) {
+    if (stageRelToRoot.startsWith("..") || path.isAbsolute(stageRelToRoot) || escapesConfinedRoot(projectRoot, stageAbs)) {
       return {
         ok: false,
         status: 400,

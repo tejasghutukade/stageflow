@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { parseDocument } from "yaml";
 import type { RunStore } from "../runstore/port.js";
@@ -9,6 +10,7 @@ import {
   type CatalogTriggerMatch,
   type TriggerListItem,
 } from "./triggerCatalog.js";
+import { assertOwnedCatalogRoot, CatalogPathError } from "./catalogRelativePath.js";
 import { resolveCatalogRoots, findCatalogRoot } from "./resolveCatalogRoots.js";
 import { loadTriggerFromYamlOutcome } from "./loadTrigger.js";
 import { catalogContextFromStageflow } from "./resolveCatalogContext.js";
@@ -128,7 +130,7 @@ export function parsePutTriggerBody(
 
 export type UpdateTriggerResult =
   | { ok: true; trigger: TriggerListItem }
-  | { ok: false; status: 403 | 404 | 409 | 400 | 422 | 500; error: string; project_roots?: string[] };
+  | { ok: false; status: 403 | 404 | 409 | 400 | 422 | 500; error: string; code?: string; project_roots?: string[] };
 
 function projectRootFilterFromBody(body: unknown): string | undefined {
   if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
@@ -143,7 +145,7 @@ async function locateWritableTrigger(
   projectRootFilter?: string,
 ): Promise<
   | { ok: true; match: CatalogTriggerMatch }
-  | { ok: false; status: 403 | 404 | 409 | 400; error: string; project_roots?: string[] }
+  | { ok: false; status: 403 | 404 | 409 | 400; error: string; code?: string; project_roots?: string[] }
 > {
   const located = await findCatalogTrigger({
     store,
@@ -161,6 +163,12 @@ async function locateWritableTrigger(
   }
   const roots = await resolveCatalogRoots({ store, bootCwd: cwd });
   const root = findCatalogRoot(roots, located.match.project_root);
+  try {
+    await assertOwnedCatalogRoot({ store, bootCwd: cwd }, located.match.rootPath);
+  } catch (error) {
+    if (!(error instanceof CatalogPathError)) throw error;
+    return { ok: false, status: 400, error: error.message, code: error.code };
+  }
   if (root?.read_only) {
     return { ok: false, status: 403, error: "catalog_root_read_only" };
   }
@@ -202,6 +210,9 @@ export async function updateTriggerEnabled(
     };
   }
 
+  if (escapesConfinedRoot(match.rootPath, match.path)) {
+    return { ok: false, status: 400, error: "trigger file must be inside the project root" };
+  }
   await writeFile(match.path, patched, "utf8");
 
   await store.upsertTrigger(owner, {
@@ -301,6 +312,9 @@ export async function updateTriggerDefinition(
     };
   }
 
+  if (escapesConfinedRoot(match.rootPath, match.path)) {
+    return { ok: false, status: 400, error: "trigger file must be inside the project root" };
+  }
   await writeFile(match.path, patched, "utf8");
 
   await store.upsertTrigger(owner, {

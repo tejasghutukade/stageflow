@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "./projectRoot.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { grantedStageflowTools } from "../toolkit/meta.js";
@@ -388,6 +389,14 @@ export class AgentService {
       // Another owner's root reads as empty-handed: nothing in it exists for this owner.
       throw new AgentError("agent.not_found", "This project root belongs to another owner");
     }
+    this.guardPath(projectRoot, this.dir(projectRoot));
+  }
+
+  /** Refuses an agents folder or file that a link takes out of the root of an owner held to it. */
+  private guardPath(projectRoot: string, target: string): void {
+    if (escapesConfinedRoot(projectRoot, target)) {
+      throw new AgentError("agent.not_found", "This agent file is outside the project root");
+    }
   }
 
   private async sync(projectRoot: string): Promise<void> {
@@ -412,7 +421,7 @@ export class AgentService {
     }
     const seen = new Set<string>();
     for (const name of names.sort()) {
-      if (!name.endsWith(".agent.yaml")) continue;
+      if (!name.endsWith(".agent.yaml") || escapesConfinedRoot(projectRoot, path.join(this.dir(projectRoot), name))) continue;
       const agentId = name.slice(0, -".agent.yaml".length);
       seen.add(agentId);
       const text = await readFile(path.join(this.dir(projectRoot), name), "utf8");
@@ -512,6 +521,7 @@ export class AgentService {
     if (!this.storeIsTruth) {
       await mkdir(this.dir(projectRoot), { recursive: true });
       const target = this.file(projectRoot, definition.id);
+      this.guardPath(projectRoot, target);
       const temporary = `${target}.${randomBytes(4).toString("hex")}.tmp`;
       try {
         await writeFile(temporary, yaml);
@@ -1218,6 +1228,7 @@ export class AgentService {
       if (!row || row.archived) throw new AgentError("agent.not_found");
       if (!this.storeIsTruth) {
         this.forgetTree(projectRoot);
+        this.guardPath(projectRoot, this.file(projectRoot, agentId));
         await rm(this.file(projectRoot, agentId), { force: true });
       }
       this.definitionChanges += 1;

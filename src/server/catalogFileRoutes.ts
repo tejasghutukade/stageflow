@@ -1,3 +1,4 @@
+import { isConfinedOwner } from "../owner/context.js";
 import { contentHash } from "../config/atomicWrite.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -68,7 +69,17 @@ export async function handleCatalogFileRoutes(
         });
         return true;
       }
+      // With nothing scoped, the whole project is validated: the Host's for its owner, another owner's own root.
       let validateCwd = cwd;
+      if (isConfinedOwner() && pipeline === undefined && task === undefined && stage === undefined) {
+        try {
+          validateCwd = (await runsGetCall(() => resolveCatalogStartInput({ store, bootCwd: cwd }, projectRoot))).wireRoot.path;
+        } catch (err) {
+          if (!(err instanceof CatalogPathError)) throw err;
+          json(res, 400, catalogPathErrorBody(err));
+          return true;
+        }
+      }
       if (pipeline !== undefined || task !== undefined || stage !== undefined) {
         try {
           const { wireRoot, roots } = await runsGetCall(() => resolveCatalogStartInput(

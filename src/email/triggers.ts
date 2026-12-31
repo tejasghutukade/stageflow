@@ -1,3 +1,4 @@
+import { sameOwner } from "../owner/ownerScope.js";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { Effect } from "effect";
@@ -583,7 +584,8 @@ export class EmailTriggers {
       }
       const { revision, channel } = dispatch.rule;
       // Wrapped so the lock is released without waiting for admission.
-      return { settled: this.options.manager.startRun({ pipeline: dispatch.rule.pipeline, taskYaml: taskFileToYaml(task), projectRoot: this.options.cwd, dispatchKey: dispatch.dispatchKey, owner,
+      return { settled: this.options.manager.startRun({ pipeline: dispatch.rule.pipeline, taskYaml: taskFileToYaml(task), // The Host's project is the Host owner's; another owner's run is placed in a root of its own.
+        ...(sameOwner(owner, this.options.owner) ? { projectRoot: this.options.cwd } : {}), dispatchKey: dispatch.dispatchKey, owner,
         ...(revision !== undefined ? { revision: { hash: revision } } : channel !== undefined ? { revision: { channel } } : {}) })
         .then(result => ({ result }), (error: unknown) => ({ error })) };
     });
@@ -602,7 +604,9 @@ export class EmailTriggers {
       if (result.code === "revision.not_found") {
         await this.saveOutcome(dispatch, "failed", "trigger.revision_not_found"); return;
       }
-      const temporary = result.code !== undefined || result.status === 500;
+      // A run this owner has no place for stays refused: retrying it would only hold up the folder.
+      const refused = result.code === "project_root_not_owned" || result.code === "project_root_required";
+      const temporary = !refused && (result.code !== undefined || result.status === 500);
       await this.saveOutcome(dispatch, temporary ? "pending" : "failed",
         result.code ?? (temporary ? "EMAIL_STORAGE_FAILED" : "EMAIL_TRIGGER_DISPATCH_FAILED")); return;
     }

@@ -87,7 +87,8 @@ describe("pipeline triggers on an embedded Host serving several owners", () => {
       await catalog(shared);
       expect((await asAlice("POST", "/api/projects", { project_root: rootA })).status).toBe(200);
       expect((await asBob("POST", "/api/projects", { project_root: rootB })).status).toBe(200);
-      for (const call of [asAlice, asBob]) expect((await call("POST", "/api/projects", { project_root: shared })).status).toBe(200);
+      // The Host owner registers a folder Alice has, which makes it a shared catalog.
+      for (const call of [asAlice, asHost]) expect((await call("POST", "/api/projects", { project_root: shared })).status).toBe(200);
 
       // The Host owner's default root and Alice's root each fire; Bob's root has no schedule.
       await poll(async () => (await runsOf(host, ALICE)).length > 0, "Alice's schedule fires");
@@ -167,14 +168,14 @@ describe("pipeline triggers on an embedded Host serving several owners", () => {
 
   it("refuses a webhook into a shared catalog root, whose triggers are nobody's", async () => {
     await withEnv({ SF_ENGINE: "next", STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
-      const { host, asAlice, asBob } = await triggerHost();
+      const { host, asHost, asAlice } = await triggerHost();
       const shared = await realpath(await scratch("sf-trig-shared-hook-"));
       await catalog(shared, false);
       await writeFile(
         path.join(shared, "triggers", "hook.trigger.yaml"),
         "id: hook\npipeline: hello\ntask: my-task\nkind: event\nenabled: true\nevent:\n  source: webhook\n  config:\n    secretRef: SHARED_HOOK_SECRET\n    header: x-signature\n",
       );
-      for (const call of [asAlice, asBob]) expect((await call("POST", "/api/projects", { project_root: shared })).status).toBe(200);
+      for (const call of [asAlice, asHost]) expect((await call("POST", "/api/projects", { project_root: shared })).status).toBe(200);
       await withEnv({ SHARED_HOOK_SECRET: "shared-secret" }, async () => {
         const body = "{}";
         const response = await fetch(`${host.url}/api/triggers/hook/webhook${at(shared)}`, {

@@ -1,3 +1,4 @@
+import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { access, mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import type { MemoryStorePort } from "../memory/store.js";
 import path from "node:path";
@@ -641,6 +642,10 @@ export async function createPipeline(
   const filePath = path.join(pipelineDirectory, `${input.id}.pipeline.yaml`);
   const relPath = path.relative(projectRoot, filePath).replace(/\\/g, "/");
   const validationCtx = { pipelineId: input.id, path: relPath };
+
+  if (escapesConfinedRoot(projectRoot, filePath)) {
+    return { ok: false, status: 400, error: "directory must be inside the project root" };
+  }
 
   const normalizedOutcome = normalizeAuthoringStages(input.stages, validationCtx);
   if (!normalizedOutcome.ok) {

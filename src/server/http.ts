@@ -89,7 +89,7 @@ import { createHttpHost, DEFAULT_PORT, json, type HttpHostEnvelope, type HttpHos
 import { handleApiHealth, type HostActivity } from "./healthSurfaces.js";
 import { installShutdownController, makeDrainableHostFromOptional, type ShutdownController } from "./shutdown.js";
 import { logger as rootLogger } from "../logging/logger.js";
-import { getRequestOwner, runWithOwner } from "../owner/context.js";
+import { getRequestOwner, runWithOwner, runInHost, isConfinedOwner, runWithWorkshopRoots } from "../owner/context.js";
 import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { runHiddenFrom, runNotFoundMessage } from "../owner/runOwner.js";
 import { resolveRequestOwner } from "./requestOwner.js";
@@ -340,7 +340,12 @@ export type OperatorRoutes = ((ctx: HttpHostRouteContext) => Promise<boolean | v
   dispose(): Promise<void>;
 };
 
-export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRoutes> {
+export function createOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRoutes> {
+  // What these routes start (agent schedules, their timers) is this Host's work.
+  return runInHost(deps.hostOwner, () => buildOperatorRoutes(deps));
+}
+
+async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRoutes> {
   const {
     manager,
     store,
@@ -806,10 +811,16 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         if (await handleCatalogFileRoutes(req, method, pathname, url, { store, cwd, workspaceCatalogState: boot.workspaceCatalogState, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
         if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
         if (await handleDraftRoutes(req, method, pathname, { store, cwd, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
-        if (await handleWorkshopAutosaveRoutes(req, method, pathname, url, { store, cwd }, res, json)) return true;
-        if (await handleWorkshopBuildRoutes(req, method, pathname, url, { store, cwd, workshopBuildStoreRoot }, res, json)) return true;
-        if (await handleWorkshopSessionRoutes(req, method, pathname, { operatorHost, workshopChatRegistry, workshopSessionStoreRoot }, res, json)) return true;
-        if (await handleWorkshopChatRoutes(req, method, pathname, { store, cwd, operatorHost, workshopChatRegistry, workshopSessionStoreRoot, modelCatalog: boot.modelCatalog }, res, json)) return true;
+        const workshopRoutes = async (): Promise<boolean> =>
+          (await handleWorkshopAutosaveRoutes(req, method, pathname, url, { store, cwd }, res, json)) ||
+          (await handleWorkshopBuildRoutes(req, method, pathname, url, { store, cwd, workshopBuildStoreRoot }, res, json)) ||
+          (await handleWorkshopSessionRoutes(req, method, pathname, { operatorHost, workshopChatRegistry, workshopSessionStoreRoot }, res, json)) ||
+          (await handleWorkshopChatRoutes(req, method, pathname, { store, cwd, operatorHost, workshopChatRegistry, workshopSessionStoreRoot, modelCatalog: boot.modelCatalog }, res, json));
+        if (isConfinedOwner() && pathname.startsWith("/api/workshop/")) {
+          const folders = await ownerRoots.ownedFolders(getRequestOwner());
+          const tie = folders.length === 1 ? folders[0] : undefined;
+          if (await runWithWorkshopRoots({ folders, ...(tie !== undefined ? { tie } : {}) }, workshopRoutes)) return true;
+        } else if (await workshopRoutes()) return true;
         if (await handleModelRoutes(req, method, pathname, url, { store, cwd, modelCatalog: boot.modelCatalog }, res, json)) return true;
         if (
           await runsGetCall(() =>

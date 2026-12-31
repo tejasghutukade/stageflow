@@ -110,7 +110,6 @@
     "src/config/atomicWrite.ts",
     "src/config/builtinSkills.ts",
     "src/config/catalogFile.ts",
-    "src/config/catalogRelativePath.ts",
     "src/config/createPipeline.ts",
     "src/config/createStage.ts",
     "src/config/createTask.ts",
