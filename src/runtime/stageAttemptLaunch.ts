@@ -208,6 +208,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
       attempt,
       secrets: stage.secrets,
       hostEnv: process.env,
+      owner,
       logContext: { run_id: run.runId, stage_id: stageId },
     });
     grants = home.grants;
@@ -351,6 +352,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
     input.executionMode === "inprocess"
       ? buildInprocessStageEnv({
           hostEnv: process.env,
+          owner,
           grants,
           attemptHome,
           ...(browserEnv !== undefined ? { browserEnv } : {}),

@@ -350,6 +350,7 @@ export class FunctionInvoker {
       ...(input.containerName !== undefined ? { containerName: input.containerName } : {}),
       ...(input.containerDockerBin !== undefined ? { containerDockerBin: input.containerDockerBin } : {}),
       projectRoot: input.projectRoot,
+      owner: this.service.owner,
       grants: input.grants,
       env: input.env,
       ...(input.lookup ? { lookup: input.lookup } : {}),

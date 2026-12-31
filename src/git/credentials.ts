@@ -1,3 +1,4 @@
+import { isConfinedOwner } from "../owner/context.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { GitError } from "./errors.js";
@@ -74,8 +75,10 @@ export function hostGitAskpassEnv(options: HostGitAskpassEnvOptions = {}): NodeJ
   const sourceEnv = options.env ?? process.env;
   const home = options.home ?? ensureGlobalHome();
   const askpass = ensureAskpassHelper(home);
-  const token = readHostGithubToken(sourceEnv);
-  const requireToken = options.requireToken !== false;
+  // Another owner's clones and fetches are anonymous: they reach public repositories only.
+  const confined = isConfinedOwner();
+  const token = confined ? undefined : readHostGithubToken(sourceEnv);
+  const requireToken = !confined && options.requireToken !== false;
 
   if (requireToken && !token) {
     throw new GitError("git authentication failed", {

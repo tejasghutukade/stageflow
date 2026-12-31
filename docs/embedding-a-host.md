@@ -101,7 +101,7 @@ The Host then reads and writes no secret file, for any owner. The source holds, 
 - `setMany` must be atomic: channel connections and the order API setup change several secrets at once and undo them together.
 - An error that is not a `SecretSourceError` reaches the Host as `SECRET_STORAGE_FAILED`. Its message is dropped, because it could hold a value or an address.
 - Unlike the files, your source may serve the `mcp` and `cursor` namespaces for every owner. Refuse an owner with `SECRET_OWNER_UNSUPPORTED`.
-- `env:` references in `connections.yaml` are read from the Host's environment as before, for the local owner only.
+- `env:` references in `connections.yaml` are read from the Host's environment as before, for the local owner only, and only while it is the Host owner ([Secrets of several owners](#secrets-of-several-owners)).
 - Secrets already in files are not copied into your source.
 - Do not serve one owner's consumer identity from two Hosts at once. The Hosts do not tell each other about an order API change, so one could send the new credential to the old address.
 
@@ -324,6 +324,23 @@ Every owner shares the pipeline catalog the Host serves, settings and retention 
 Memories are kept per owner: the local owner's under `$STAGEFLOW_HOME/memories/<id>`, any other owner's under `$STAGEFLOW_HOME/memories/.owners/<owner id>/<id>`. An owner lists, reads, writes and attaches (from a pipeline or an agent) only its own; two owners may each have a memory with the same id. On an embedded Host whose Host owner is not the local owner, memories made before they were kept per owner stay with the local owner. Saved browser logins (`/api/browser/profiles`) are the request owner's, the same scope that owner's stages use. A Host that must not offer browser sessions sets `STAGEFLOW_DISABLED_CAPABILITIES=browser_sessions` ([Host capabilities](host-capabilities.md)).
 
 Credentials are not shared. Model access, channel connections, trigger secrets, console MCP servers and the Cursor key are read as the owner of the run or request. The local model access serves the local owner only (`MODEL_ACCESS_OWNER_UNSUPPORTED`): for another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. Without `secrets`, the local secret store keeps the local owner's channel and identity secrets in `$STAGEFLOW_CREDENTIAL_HOME`, and every other owner's in `$STAGEFLOW_CREDENTIAL_HOME/owners/<digest of the owner id>/`; it refuses console MCP secrets and the Cursor key for any other owner (`SECRET_OWNER_UNSUPPORTED`). Console MCP servers are kept per owner ([MCP servers of several owners](#mcp-servers-of-several-owners)). Channels are kept per owner ([Channels of several owners](#channels-of-several-owners)).
+
+### Secrets of several owners
+
+Since 0.73.74 only the Host owner's work (the owner `resolveOwner` returns for `surface: "system"`) uses the Host's secrets: the Host process environment, the `STAGEFLOW_STAGE_ENV_ALLOW` and `STAGEFLOW_STAGE_ENV_PASSTHROUGH` names, and the Host's secret files. This covers stages, agents and their sessions, functions, channels and triggers, however the work starts, including calls to `host.manager` outside a request.
+
+Another owner gets only what the secret source holds for that owner:
+
+- A stage's `secrets:` can name only the owner's console secrets (the `mcp` namespace), which fill its MCP servers and are never put in the stage environment. Any other name is `stage.unknown_secret`. The built-in secret files keep console secrets for the local owner only, so pass `secrets` to give other owners their own.
+- Stages and agent shells get the fixed stage allowlist (`PATH`, locale, proxy and certificate settings, and the like) and no other Host variable. An agent shell's `HOME` is a folder of the owner's own under `$STAGEFLOW_HOME/owners`.
+- Function `env` bindings are missing, so a required one fails with `missing_binding`.
+- `env:` references in channel connections and plain `secretRef` names in triggers resolve to nothing. Use `store:` references.
+- A Cursor model's stage worker gets the key the secret source holds for the owner (the `cursor` namespace), never the Host's `CURSOR_API_KEY` or `CURSOR_API_KEY_FILE`. The built-in file keeps that key for the local owner only, and a Host with injected stores, `secrets` or `modelAccess` has no stage worker ([The stage worker](#the-stage-worker)).
+- Every git command run for the owner gets the fixed stage allowlist in place of the Host's environment, and no Host `HOME`, token, askpass, credential helper or git configuration. Filters and hooks that the Host's git configuration names do not run, and repository-bound runs, skill installs and issue imports reach public repositories only.
+
+Model calls the Host process makes itself (agent turns, and stages that run in the Host) use the Host's model access for every owner. A `cursor/...` agent or Workshop session takes the key the secret source holds for the owner, never the Host's `CURSOR_API_KEY` or `CURSOR_API_KEY_FILE`. A Host with one owner sees no change.
+
+**A stage's shell is not a sandbox.** These rules decide what Stageflow hands to an owner's work, not what a process can reach. `read` and `bash` run as the Host's operating system user, so they can read the Host process's environment (on Linux, through `/proc`) and any file that user can read, the Host's secret files included. Keep other owners' stages and agents away from them with a container or another operating system boundary.
 
 ### Catalog of several owners
 

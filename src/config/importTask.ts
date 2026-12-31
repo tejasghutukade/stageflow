@@ -1,3 +1,4 @@
+import { isConfinedOwner } from "../owner/context.js";
 import path from "node:path";
 import { realpath } from "node:fs/promises";
 import { STAGE_ID_PATTERN } from "./createStage.js";
@@ -100,7 +101,7 @@ function githubHeaders(): Record<string, string> {
     Accept: "application/vnd.github+json",
     "User-Agent": "stageflow",
   };
-  const token = process.env.GITHUB_TOKEN;
+  const token = isConfinedOwner() ? undefined : process.env.GITHUB_TOKEN;
   if (typeof token === "string" && token.length > 0) {
     headers.Authorization = `Bearer ${token}`;
   }

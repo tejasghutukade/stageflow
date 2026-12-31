@@ -609,7 +609,8 @@ export class StageProcessLauncher {
       if (refused !== undefined) return { result: Promise.resolve({ type: "failed", reason: refused }) };
       // Read once a slot is free, so a key changed while this stage waited is used.
       const cursorApiKey = isCursorModelRef(input.model ?? "")
-        ? await readCursorApiKey({ ...process.env, ...this.env }, undefined, input.owner)
+        ? // The Host environment's key is the Host owner's; another owner's worker gets only their own.
+          await readCursorApiKey(isConfinedOwner(input.owner) ? {} : { ...process.env, ...this.env }, undefined, input.owner)
         : undefined;
       if (start.cancelled) {
         return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
@@ -828,6 +829,7 @@ export class StageProcessLauncher {
     const hostEnv: NodeJS.ProcessEnv = { ...process.env, ...this.env };
     const built = buildStageEnvironment({
       hostEnv,
+      owner: input.owner,
       cacheVars: ensureStageCacheDirs(),
       grants: input.grants,
       attemptHome: input.attemptHome,
@@ -841,7 +843,7 @@ export class StageProcessLauncher {
       });
     }
     const withExtras =
-      this.explicitChildExtras !== undefined
+      this.explicitChildExtras !== undefined && !isConfinedOwner(input.owner)
         ? { ...built.env, ...this.explicitChildExtras }
         : built.env;
     const overlaid = overlayStageBindingEnv(

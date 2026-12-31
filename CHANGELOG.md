@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.74] - 2026-12-30
+
+### Changed
+- **Breaking on an embedded Host serving several owners:** only the Host owner's work uses the Host's secrets. For every other owner (stages, agents, functions, channels, triggers and task imports):
+  - a stage's `secrets:` can name only that owner's console secrets, which fill its MCP servers. A Host environment secret (`GITHUB_TOKEN`, `GH_TOKEN`, `NPM_TOKEN`, `NODE_AUTH_TOKEN`, `STAGEFLOW_SECRET_REGISTRY` names) or file credential fails as `stage.unknown_secret`;
+  - stages and agent shells get the fixed stage environment only, without `STAGEFLOW_STAGE_ENV_ALLOW` or `STAGEFLOW_STAGE_ENV_PASSTHROUGH` names, and an agent shell gets a `HOME` of the owner's own;
+  - function `env` bindings, `env:` connection references and plain trigger `secretRef` names read nothing from the Host's environment (use `store:` references);
+  - a Cursor model's stage worker, agent session or Workshop session gets only the key the secret source holds for the owner, never the Host's `CURSOR_API_KEY` or `CURSOR_API_KEY_FILE`. The built-in file holds that key for the local owner only, so another owner's Cursor stages and sessions fail without one;
+  - every git command run for them gets the fixed stage environment and no Host `HOME` or git configuration (filters, hooks, credential helpers), and repository clones and fetches, skill clones and issue imports use no Host token, so they reach public repositories only.
+
+  Model calls the Host process makes itself still use the Host's model access for every owner. A stage's shell is not a sandbox: it runs as the Host's operating system user and can read the Host process's environment and files.
+
+  The Host owner and single-owner installs see no change. See [Embedding a Host: Secrets of several owners](docs/embedding-a-host.md#secrets-of-several-owners). ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
 ## [0.73.73] - 2026-12-30
 
 ### Added

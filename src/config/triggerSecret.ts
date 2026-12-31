@@ -1,5 +1,7 @@
 import { ChannelError } from "../channels/errors.js";
 import { STORE_NAME_PATTERN, type SecretReader } from "../channels/secretStore.js";
+import { isConfinedOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { readSecretFromEnvOrFile, SecretFromEnvError } from "./secretFromEnvOrFile.js";
 
 export const TRIGGER_STORE_PREFIX = "store:";
@@ -32,12 +34,13 @@ export function secretRefError(ref: unknown): string | null {
 
 /**
  * One resolver for a trigger's `secretRef`: `store:NAME` reads the console secret store, a plain
- * name reads the environment or `NAME_FILE`. Returns undefined when unset. Throws only
+ * name reads the environment or `NAME_FILE`, for the Host owner only. Returns undefined when unset. Throws only
  * `SecretFromEnvError`, whose message never holds a secret value.
  */
 export async function resolveTriggerSecret(
   ref: string,
-  options: { env: NodeJS.ProcessEnv; secrets?: SecretReader },
+  /** `owner` is the trigger's; default: the current one. */
+  options: { env: NodeJS.ProcessEnv; secrets?: SecretReader; owner?: OwnerScope },
 ): Promise<string | undefined> {
   if (ref.startsWith(TRIGGER_STORE_PREFIX)) {
     const name = storeNameOfRef(ref);
@@ -49,5 +52,6 @@ export async function resolveTriggerSecret(
       throw new SecretFromEnvError(`secret store unavailable (${code})`);
     }
   }
+  if (isConfinedOwner(options.owner)) return undefined;
   return readSecretFromEnvOrFile(options.env, ref);
 }

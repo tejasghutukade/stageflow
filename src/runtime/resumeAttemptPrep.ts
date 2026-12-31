@@ -1,3 +1,4 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
 import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { attemptWorkspaceDir } from "../runstore/workspaceLayout.js";
@@ -23,6 +24,8 @@ export type PrepareResumeAttemptInput = {
   attempt: number;
   secrets: readonly StageSecretDecl[] | undefined;
   hostEnv: NodeJS.ProcessEnv;
+  /** Whose run this is: it decides which secrets the stage may declare. */
+  owner: OwnerScope;
   home?: string;
   registry?: SecretRegistry;
   logContext?: { run_id: string; stage_id: string };
@@ -68,7 +71,7 @@ export async function prepareResumeAttemptHome(
     const resolved = await resolveStageSecrets({
       decls: input.secrets,
       registry:
-        input.registry ?? (await loadSecretRegistry(input.hostEnv, input.home)),
+        input.registry ?? (await loadSecretRegistry(input.hostEnv, input.home, input.owner)),
       hostEnv: input.hostEnv,
       attemptDir,
       ...(input.home !== undefined ? { home: input.home } : {}),

@@ -257,6 +257,7 @@ export async function reconstructTimedOutAndContinue(
           attempt,
           secrets: stage.secrets,
           hostEnv: process.env,
+          owner,
           logContext: { run_id: runId, stage_id: stageId },
         });
       } catch (err) {
@@ -402,6 +403,7 @@ export async function reconstructTimedOutAndContinue(
     if (ctx.executionMode === "inprocess") {
       try {
         loopEnv = await prepareInprocessResumeEnv({
+          owner,
           store,
           runId,
           stageId,
