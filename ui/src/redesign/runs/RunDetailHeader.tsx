@@ -37,6 +37,7 @@ import { runsPipelineDisplayId } from "./runsRowHelpers";
 import { runGoalFromTaskYaml } from "./runTaskGoal";
 import { shortRevision } from "./shortRevision";
 import { runUsageSummary } from "./runUsageSummary";
+import { useMay } from "../../access";
 
 const KBD =
   "rounded-sm border border-[#ffffff1a] bg-[#131418] px-[5px] font-['Geist_Mono',monospace] text-[11px] leading-[16px] text-[#8b8f98]";
@@ -348,6 +349,7 @@ export function RunDetailHeader({
   actionError?: string | null;
   now?: number;
 }) {
+  const mayDrive = useMay("drive");
   const runBusy = Boolean(rerunning || cancelling || deleting);
   const stageActions = selectedStage
     ? stageActionVisibility({
@@ -372,7 +374,7 @@ export function RunDetailHeader({
       {
         key: "f",
         scope: "run-detail",
-        when: () => !runBusy && !shortcutsDisabled,
+        when: () => mayDrive && !runBusy && !shortcutsDisabled,
         handler: (e) => {
           e.preventDefault();
           onRerun();
@@ -381,7 +383,7 @@ export function RunDetailHeader({
       {
         key: "r",
         scope: "run-detail",
-        when: () => retryAvailable && !shortcutsDisabled,
+        when: () => mayDrive && retryAvailable && !shortcutsDisabled,
         handler: (e) => {
           e.preventDefault();
           onRetryStage?.();
@@ -499,7 +501,7 @@ export function RunDetailHeader({
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1.5">
       <div className="flex flex-nowrap items-center gap-2">
-        {selectedStage && stageActions ? (
+        {mayDrive && selectedStage && stageActions ? (
           <StageActionGroup
             stage={selectedStage}
             stageLabel={selectedStageLabel ?? selectedStage.stage_id}
@@ -525,29 +527,33 @@ export function RunDetailHeader({
             <span className="font-sans text-[13px] font-medium">Snapshot</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          className="flex h-8 shrink-0 items-center whitespace-nowrap bg-[#1a1c21] border border-[#ffffff1a] rounded-lg px-3 py-0 gap-1.5 hover:border-[#ffffff28] hover:bg-[#202228] disabled:opacity-60"
-          disabled={runBusy}
-          onClick={onRerun}
-          title={START_FRESH_TITLE}
-        >
-          <LuRotateCcw className="size-3.5 shrink-0 text-[#ecedee]" aria-hidden="true" />
-          <span className="text-[#ecedee] font-sans text-[13px] font-medium">
-            {rerunning ? "Starting fresh…" : "Start fresh"}
-          </span>
-          <kbd className={KBD}>F</kbd>
-        </button>
-        <RunActionsMenu
-          canCancel={canCancelRun(run.status, run.stages)}
-          canDelete={canDeleteRun(run.status)}
-          activeRun={isActiveRunStatus(run.status)}
-          cancelling={cancelling}
-          deleting={deleting}
-          disabled={Boolean(rerunning)}
-          onCancel={onCancel}
-          onDelete={onDelete}
-        />
+        {mayDrive ? (
+          <>
+            <button
+              type="button"
+              className="flex h-8 shrink-0 items-center whitespace-nowrap bg-[#1a1c21] border border-[#ffffff1a] rounded-lg px-3 py-0 gap-1.5 hover:border-[#ffffff28] hover:bg-[#202228] disabled:opacity-60"
+              disabled={runBusy}
+              onClick={onRerun}
+              title={START_FRESH_TITLE}
+            >
+              <LuRotateCcw className="size-3.5 shrink-0 text-[#ecedee]" aria-hidden="true" />
+              <span className="text-[#ecedee] font-sans text-[13px] font-medium">
+                {rerunning ? "Starting fresh…" : "Start fresh"}
+              </span>
+              <kbd className={KBD}>F</kbd>
+            </button>
+            <RunActionsMenu
+              canCancel={canCancelRun(run.status, run.stages)}
+              canDelete={canDeleteRun(run.status)}
+              activeRun={isActiveRunStatus(run.status)}
+              cancelling={cancelling}
+              deleting={deleting}
+              disabled={Boolean(rerunning)}
+              onCancel={onCancel}
+              onDelete={onDelete}
+            />
+          </>
+        ) : null}
         <span className="block w-px h-5 bg-[#ffffff12] mx-1 shrink-0" aria-hidden="true" />
         <RunDetailViewToggle viewMode={viewMode} onViewModeChange={onViewModeChange} />
       </div>

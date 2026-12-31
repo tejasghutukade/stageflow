@@ -54,7 +54,7 @@ await host.close();
 | `allowedHosts` | Host-header allow list | Read from the environment, as `sf ui` does |
 | `controlTokens` | Bearer tokens the API and `/mcp` accept. With them, `/api/auth-hint` names no token file (`source: "operator"`), and the console's token prompt asks the user to get the token from the operator of this Host | Read from the environment and `$STAGEFLOW_HOME` |
 | `uiDistDir` | Built console assets | The package's `dist/ui` |
-| `resolveOwner` | Who owns each request and trigger. Not called for public web chat (`/api/public/chat/`), which runs as the owner of the agent its slug names. See [Several owners](#several-owners) | Every request belongs to the local owner |
+| `resolveOwner` | Who owns each request and trigger. Not called for public web chat (`/api/public/chat/`), which runs as the owner of the agent its slug names. It may also name the person asking and narrow what they may do ([Who is asking](#who-is-asking)). See [Several owners](#several-owners) | Every request belongs to the local owner |
 | `agentRoots` | `() => Promise<Array<{ owner, projectRoot }>>`: the project roots whose agents run on schedules and answer public web chat, with the owner of each. It replaces the default list. See [Agents of several owners](#agents-of-several-owners) | The Host owner's default agent root, then every owner's registered projects (`POST /api/projects`) |
 | `defaultProjectRoot` | `(owner) => string \| undefined`: the project root an owner other than the Host owner gets for agents, functions, channels and catalog writes when a request names no `project_root`. That owner then does not see the workspace catalog ([Catalog of several owners](#catalog-of-several-owners)). It is created if missing and registered for that owner on first use. See [Agents of several owners](#agents-of-several-owners) | Only the Host owner has a default root; another owner must name one, or is refused with `400 project_root_required` |
 | `functionDefinitions` | `"files"` or `"store"`: where function definitions live ([Where function definitions live](#where-function-definitions-live)). With `"store"`, the current revision in `stores.run.functions` is each function's definition, and the Host writes the `functions/` files from it | `"files"`: `functions/<id>.function.*` in its project root |
@@ -351,6 +351,30 @@ Every owner shares the pipeline catalog the Host serves, settings and retention 
 Memories are kept per owner: the local owner's under `$STAGEFLOW_HOME/memories/<id>`, any other owner's under `$STAGEFLOW_HOME/memories/.owners/<owner id>/<id>`. An owner lists, reads, writes and attaches (from a pipeline or an agent) only its own; two owners may each have a memory with the same id. On an embedded Host whose Host owner is not the local owner, memories made before they were kept per owner stay with the local owner. Saved browser logins (`/api/browser/profiles`) are the request owner's, the same scope that owner's stages use. A Host that must not offer browser sessions sets `STAGEFLOW_DISABLED_CAPABILITIES=browser_sessions` ([Host capabilities](host-capabilities.md)).
 
 Credentials are not shared. Model access, channel connections, trigger secrets, console MCP servers and the Cursor key are read as the owner of the run or request. The local model access serves the local owner only (`MODEL_ACCESS_OWNER_UNSUPPORTED`): for another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. Without `secrets`, the local secret store keeps the local owner's channel and identity secrets in `$STAGEFLOW_CREDENTIAL_HOME`, and every other owner's in `$STAGEFLOW_CREDENTIAL_HOME/owners/<digest of the owner id>/`; it refuses console MCP secrets and the Cursor key for any other owner (`SECRET_OWNER_UNSUPPORTED`). Console MCP servers are kept per owner ([MCP servers of several owners](#mcp-servers-of-several-owners)). Channels are kept per owner ([Channels of several owners](#channels-of-several-owners)).
+
+### Who is asking
+
+Since 0.73.76 `resolveOwner` may also say which person a request is, and what they may do:
+
+```ts
+const resolveOwner: OwnerResolver = async ({ surface, request }) => {
+  if (surface === "system" || surface === "trigger") return ownerScope("shared");
+  const session = await sessionFor(request);
+  if (session === undefined) return undefined;
+  return {
+    owner: ownerScope(session.teamId),
+    actor: { id: session.userId, name: session.userName, scope: session.role === "viewer" ? "read" : "drive" },
+  };
+};
+```
+
+- The scopes are `read`, `drive` and `manage` ([what each allows](mcp.md#scopes)). The request gets the lower of the control token's scope and the actor's: an actor only narrows. A plain owner keeps the token's scope.
+- An actor without an `id`, or with any other `scope`, refuses the request (`401 owner_required`).
+- To give a person read-only MCP access, send their requests with the control token and answer an actor with `scope: "read"`. The read token itself cannot open `/mcp`.
+- The server enforces it on every API route and MCP tool: `403 insufficient_scope`, naming the scope needed. `GET /api/host-info` answers `access: { scope, actor? }`, and the console hides or disables what the person cannot do. Hiding is cosmetic.
+- The person's `id` is `actor_id` in the audit record. Operator chat (the Guide) and project agents call Stageflow tools with the person's scope. Live view input needs `drive`; answer the actor on those requests too, which carry the view's cookie and no bearer token.
+- Triggers, schedules, channel messages and resumed runs have no actor and are not limited by one. An actor answered on the `trigger`, `schedule` or `system` surface is ignored. On the `a2a` surface a `read` actor may read tasks and not send.
+- Scopes come on top of what already holds each owner to its own runs, files, secrets and Host-owner-only routes. They widen nothing.
 
 ### Secrets of several owners
 

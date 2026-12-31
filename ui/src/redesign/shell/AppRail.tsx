@@ -21,6 +21,7 @@ import {
   LuSearch,
   LuSettings,
 } from "react-icons/lu";
+import { useMay } from "../../access";
 
 export type AppRailProps = {
   activeId: string;
@@ -53,6 +54,8 @@ export function AppRail({
   heldWaitingCount = 0,
   onOpenPalette,
 }: AppRailProps) {
+  const mayDrive = useMay("drive");
+  const mayManage = useMay("manage");
   const pins = usePinnedPipelines();
   const providers = useProviderSummary();
   const update = useUpdateStatus();
@@ -113,17 +116,19 @@ export function AppRail({
           <Keycap>⌘K</Keycap>
         </button>
 
-        <a
-          className="flex h-8 items-center justify-center gap-2 rounded-lg bg-[var(--sf-text-1)] text-[13px] font-medium text-[var(--sf-ground)] no-underline"
-          href="#/new"
-          onClick={(e) => {
-            e.preventDefault();
-            onNavigate("new");
-          }}
-        >
-          <LuPlus className="size-3.5" aria-hidden="true" />
-          Start a run
-        </a>
+        {mayDrive ? (
+          <a
+            className="flex h-8 items-center justify-center gap-2 rounded-lg bg-[var(--sf-text-1)] text-[13px] font-medium text-[var(--sf-ground)] no-underline"
+            href="#/new"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate("new");
+            }}
+          >
+            <LuPlus className="size-3.5" aria-hidden="true" />
+            Start a run
+          </a>
+        ) : null}
       </div>
 
       <div className="flex w-full flex-1 flex-col gap-0.5">
@@ -138,7 +143,7 @@ export function AppRail({
             ) : groupIndex > 0 ? (
               <div className="h-2" />
             ) : null}
-            {group.items.map((item) => {
+            {group.items.filter((item) => mayManage || item.id !== "connections").map((item) => {
               const active = activeId === item.id;
               const Icon = item.icon;
               return (

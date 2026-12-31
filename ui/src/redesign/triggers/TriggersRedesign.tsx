@@ -42,6 +42,7 @@ import {
 import { TriggersInspector, TriggersInspectorEmpty } from "./TriggersInspector";
 import { NewTriggerModal } from "./NewTriggerModal";
 import { TriggerListRow } from "./TriggerListRow";
+import { ScopeGate } from "../../ScopeGate";
 
 const MONO = "font-['Geist_Mono',monospace]";
 const HEAD_LABEL = "text-[11px] font-medium uppercase tracking-[0.88px] text-[#8b8f98]";
@@ -538,20 +539,22 @@ export function TriggersRedesign({
           ) : null}
         </div>
         {selected ? (
-          <TriggersInspector
-            trigger={selected}
-            snapshot={snapshot}
-            stageCount={stageCounts.get(selected.pipeline)}
-            now={now}
-            toggling={togglingId === selected.id}
-            firing={firingId === selected.id}
-            onToggle={() => void toggleTrigger(selected)}
-            onFire={() => void fireOne(selected)}
-            onEdit={() => setModal({ mode: "edit", initial: selected })}
-            onDuplicate={() =>
-              setModal({ mode: "create", initial: duplicateTrigger(selected) })
-            }
-          />
+          <ScopeGate need="drive">
+            <TriggersInspector
+              trigger={selected}
+              snapshot={snapshot}
+              stageCount={stageCounts.get(selected.pipeline)}
+              now={now}
+              toggling={togglingId === selected.id}
+              firing={firingId === selected.id}
+              onToggle={() => void toggleTrigger(selected)}
+              onFire={() => void fireOne(selected)}
+              onEdit={() => setModal({ mode: "edit", initial: selected })}
+              onDuplicate={() =>
+                setModal({ mode: "create", initial: duplicateTrigger(selected) })
+              }
+            />
+          </ScopeGate>
         ) : (
           <TriggersInspectorEmpty />
         )}

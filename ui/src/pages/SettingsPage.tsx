@@ -35,6 +35,7 @@ import {
   writeNotifyPreference,
   type NotifyPreference,
 } from "../useWaitingNotifications";
+import { ScopeGate } from "../ScopeGate";
 
 
 function scrollSettingsSectionIntoView(
@@ -238,58 +239,60 @@ export function SettingsPage({
       onSectionChange={onSectionChange}
       providersNavCount={providersNavCount}
     >
-      <section id={settingsSectionDomId("general")} className="scroll-mt-1">
-        <SettingsGeneralPanel
-          workshopModel={workshopModel}
-          workshopModelSaving={workshopModelSaving}
-          workshopModelError={workshopModelError}
-          onWorkshopModelChange={(v) => void onWorkshopModelChange(v)}
-          health={health}
-          formatDiskBytes={formatDiskBytes}
-        />
-      </section>
-      <section id={settingsSectionDomId("providers")} className="scroll-mt-1">
-        {providerSetup === null ? null : providerSetup ? (
-          <SettingsProvidersPanel onProvidersSummary={onProvidersSummary} />
-        ) : (
-          <ProviderSetupByHost />
-        )}
-      </section>
-      <div className="grid w-full grid-cols-[1fr_1.25fr] gap-3">
-        <section
-          id={settingsSectionDomId("concurrency")}
-          className="min-w-0 scroll-mt-1"
-        >
-          <SettingsConcurrencyPanel
-            snapshot={snapshot}
+      <ScopeGate need="manage">
+        <section id={settingsSectionDomId("general")} className="scroll-mt-1">
+          <SettingsGeneralPanel
+            workshopModel={workshopModel}
+            workshopModelSaving={workshopModelSaving}
+            workshopModelError={workshopModelError}
+            onWorkshopModelChange={(v) => void onWorkshopModelChange(v)}
             health={health}
-            healthEverLoaded={healthEverLoaded}
-            slotsSaving={slotsSaving}
-            slotsError={slotsError}
-            onSlotsChange={(v) => void onSlotsChange(v)}
+            formatDiskBytes={formatDiskBytes}
           />
         </section>
-        <section id={settingsSectionDomId("mcp")} className="min-w-0 scroll-mt-1">
-          <SettingsMcpPanel />
+        <section id={settingsSectionDomId("providers")} className="scroll-mt-1">
+          {providerSetup === null ? null : providerSetup ? (
+            <SettingsProvidersPanel onProvidersSummary={onProvidersSummary} />
+          ) : (
+            <ProviderSetupByHost />
+          )}
         </section>
-      </div>
-      <section id={settingsSectionDomId("project-mcp")} className="scroll-mt-1">
-        <SettingsProjectMcpPanel />
-      </section>
-      <section id={settingsSectionDomId("notifications")} className="scroll-mt-1">
-        <SettingsNotificationsPanel
-          notifyPreference={notifyPreference}
-          permission={permission}
-          onNotifySelect={(v) => void onNotifySelect(v)}
-        />
-      </section>
-      <section id={settingsSectionDomId("updates")} className="scroll-mt-1">
-        <SettingsUpdatesPanel />
-      </section>
-      <section id={settingsSectionDomId("privacy")} className="scroll-mt-1">
-        <SettingsPrivacyTelemetryPanel />
-      </section>
-      <div className="min-h-[45vh] shrink-0" aria-hidden="true" />
+        <div className="grid w-full grid-cols-[1fr_1.25fr] gap-3">
+          <section
+            id={settingsSectionDomId("concurrency")}
+            className="min-w-0 scroll-mt-1"
+          >
+            <SettingsConcurrencyPanel
+              snapshot={snapshot}
+              health={health}
+              healthEverLoaded={healthEverLoaded}
+              slotsSaving={slotsSaving}
+              slotsError={slotsError}
+              onSlotsChange={(v) => void onSlotsChange(v)}
+            />
+          </section>
+          <section id={settingsSectionDomId("mcp")} className="min-w-0 scroll-mt-1">
+            <SettingsMcpPanel />
+          </section>
+        </div>
+        <section id={settingsSectionDomId("project-mcp")} className="scroll-mt-1">
+          <SettingsProjectMcpPanel />
+        </section>
+        <section id={settingsSectionDomId("notifications")} className="scroll-mt-1">
+          <SettingsNotificationsPanel
+            notifyPreference={notifyPreference}
+            permission={permission}
+            onNotifySelect={(v) => void onNotifySelect(v)}
+          />
+        </section>
+        <section id={settingsSectionDomId("updates")} className="scroll-mt-1">
+          <SettingsUpdatesPanel />
+        </section>
+        <section id={settingsSectionDomId("privacy")} className="scroll-mt-1">
+          <SettingsPrivacyTelemetryPanel />
+        </section>
+        <div className="min-h-[45vh] shrink-0" aria-hidden="true" />
+      </ScopeGate>
     </SettingsLayout>
   );
 }

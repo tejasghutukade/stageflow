@@ -2,6 +2,7 @@ import { Cron } from "croner";
 import { Clock, Effect } from "effect";
 import type { AgentSchedule } from "../config/loadAgent.js";
 import { runEffect } from "../effect/runEffect.js";
+import { runWithoutAccess } from "../owner/access.js";
 import { runWithOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunStoreService } from "../runstore/runStoreEffect.js";
@@ -112,7 +113,7 @@ export class AgentScheduleSource {
 
   /** Runs agent service work in this source's owner scope: a timer fire has no request owner. */
   private scoped<T>(work: () => Promise<T>): Promise<T> {
-    return runWithOwner(this.owner, work);
+    return runWithoutAccess(() => runWithOwner(this.owner, work));
   }
 
   private scheduledAgents(): Promise<Array<{ agentId: string; schedule: AgentSchedule }>> {

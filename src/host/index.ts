@@ -44,7 +44,8 @@ import { claimSecretSource, SECRET_SOURCE_CONFLICT } from "../secrets/hostSecret
 import type { SecretSource } from "../secrets/secretSource.js";
 import type { TimerStore } from "../timers/timerStore.js";
 
-export type { OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
+export type { OwnerAnswer, OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
+export type { Actor, ControlScope } from "../owner/access.js";
 export { createPiStagePort, type PiStagePortOptions } from "../agent/resolveStagePort.js";
 
 /** The kernel stores a Host runs on. Each one left out is the local implementation. */

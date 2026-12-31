@@ -14,6 +14,7 @@ import { liveViewHandoffUrl } from "../../liveView/handoff";
 import { GateAnswerPanel, type GateAnswerActions } from "../gate/GateAnswerPanel";
 import { GateDecisionBar } from "../inbox/GateDecisionBar";
 import { useHotkeys } from "../keys";
+import { ScopeGate } from "../../ScopeGate";
 
 function gatePromptAge(stage: StageSnapshot): string | undefined {
   for (let i = stage.events.length - 1; i >= 0; i -= 1) {
@@ -146,31 +147,33 @@ export function RunDetailGateSection({
           <span className="text-xs text-[#8b8f98]">holding 1 agent slot</span>
         ) : null}
       </header>
-      <div className="flex flex-col gap-2.5 p-3.5">
-        <GateAnswerPanel
-          run={run as unknown as RunSummary}
-          stageId={stage.stage_id}
-          pendingPrompt={pendingPrompt}
-          note={note}
-          onAnswered={onAnswered}
-          onRegisterActions={setPanelActions}
-          presentation="run-detail-inline"
-        />
-        <GateDecisionBar
-          layout="run-detail-inline"
-          note={note}
-          onNoteChange={setNote}
-          noteRef={noteRef}
-          onAccept={() => void panelActions?.accept()}
-          onReject={() => void panelActions?.reject()}
-          disabled={panelActions?.locked}
-          canReject={panelActions?.canReject ?? false}
-          acceptLabel={acceptLabel}
-          onOpenArtifact={
-            artifactPath && onOpenArtifact ? () => onOpenArtifact(artifactPath) : undefined
-          }
-        />
-      </div>
+      <ScopeGate need="drive">
+        <div className="flex flex-col gap-2.5 p-3.5">
+          <GateAnswerPanel
+            run={run as unknown as RunSummary}
+            stageId={stage.stage_id}
+            pendingPrompt={pendingPrompt}
+            note={note}
+            onAnswered={onAnswered}
+            onRegisterActions={setPanelActions}
+            presentation="run-detail-inline"
+          />
+          <GateDecisionBar
+            layout="run-detail-inline"
+            note={note}
+            onNoteChange={setNote}
+            noteRef={noteRef}
+            onAccept={() => void panelActions?.accept()}
+            onReject={() => void panelActions?.reject()}
+            disabled={panelActions?.locked}
+            canReject={panelActions?.canReject ?? false}
+            acceptLabel={acceptLabel}
+            onOpenArtifact={
+              artifactPath && onOpenArtifact ? () => onOpenArtifact(artifactPath) : undefined
+            }
+          />
+        </div>
+      </ScopeGate>
     </section>
   );
 }

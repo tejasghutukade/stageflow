@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.76] - 2026-12-31
+
+### Added
+- Scopes per request: `read` (see everything the owner has), `drive` (also create, edit, run and answer gates) and `manage` (also connections, secrets, MCP servers, A2A callers, consumer identity and Host settings). An embedded Host's `resolveOwner` may answer `{ owner, actor: { id, name?, scope } }`; the actor only narrows what the control token allows. The server refuses with `403 insufficient_scope`, MCP lists only the tools the request may call, audit records carry `actor_id`, the Guide and agents act with the person's scope, and `GET /api/host-info` tells the console, which hides or disables the rest. See [MCP: Scopes](docs/mcp.md#scopes) and [Embedding a Host: Who is asking](docs/embedding-a-host.md#who-is-asking). ([#365](https://github.com/tejasghutukade/stageflow/issues/365))
+
+### Changed
+- The control token and named tokens are `manage`; they keep the access they had.
+- **The read token (`STAGEFLOW_READ_TOKEN`) can no longer read connections**: `GET /api/connections*`, `GET /api/email/accounts*`, `GET /api/mcp-secrets` and a project's `connections.yaml` need `manage`. It is still refused on `/mcp`.
+- `403` for a token or actor below a route's scope answers `{ "error": "insufficient_scope", "code": "insufficient_scope", "required_scope" }` instead of `{ "error": "Forbidden" }` (`/api/update*` keeps `code: "update_not_allowed"`).
+- TypeScript: `OwnerResolver` may now return `{ owner, actor }`. A caller that invokes a resolver itself has to handle both shapes.
+
 ## [0.73.75] - 2026-12-31
 
 ### Added

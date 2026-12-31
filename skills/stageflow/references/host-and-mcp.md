@@ -69,7 +69,7 @@ export STAGEFLOW_CONTROL_TOKEN="$(tr -d '\n' < "${STAGEFLOW_HOME:-$HOME/.stagefl
 export STAGEFLOW_CONTROL_TOKEN_FILE="${STAGEFLOW_HOME:-$HOME/.stageflow}/control-token"
 ```
 
-When any token is configured, a request without a matching bearer is rejected. `/mcp` always requires drive scope. Mutating `/api/*` requires drive. `GET` and `HEAD` under `/api/*` require read (a drive token also satisfies read).
+When any token is configured, a request without a matching bearer is rejected. The control token is `manage` scope and satisfies everything; the read token cannot open `/mcp`, change anything, or read connections. Mutating `/api/*` requires `drive`, or `manage` for connections, secrets, MCP servers, A2A callers, consumer identity and Host settings. Other `GET` and `HEAD` under `/api/*` require `read`. A Host may narrow a person further; `403 insufficient_scope` names the scope needed ([scopes](../../../docs/mcp.md#scopes)).
 
 Two routes that look like health checks are not the same:
 

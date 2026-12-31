@@ -8,7 +8,8 @@ import { waitRun } from "../runread/waitRun.js";
 import { readYamlObject } from "../config/readYamlObject.js";
 import { payloadInstanceMismatch } from "../envelope/payloadSchema.js";
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
-import { OwnerRequiredError, resolveOwnerOrThrow, type OwnerResolver } from "../owner/resolve.js";
+import { OwnerRequiredError, resolveOwnerAndActor, resolveOwnerOrThrow, type OwnerResolver } from "../owner/resolve.js";
+import { scopeAllows } from "../owner/access.js";
 import { runWithOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
@@ -87,6 +88,14 @@ export class A2aInvocations {
     return resolveOwnerOrThrow(this.ownerResolver, { surface: "a2a", callerId });
   }
 
+  /** A resolver that names a read-only actor for this caller narrows it to reading tasks. */
+  private async requireActorMayDrive(callerId: string): Promise<void> {
+    const resolved = await resolveOwnerAndActor(this.ownerResolver, { surface: "a2a", callerId });
+    if (resolved?.actor && !scopeAllows(resolved.actor.scope, "drive")) {
+      throw new A2aApplicationError("forbidden", "insufficient_scope: sending needs the drive scope");
+    }
+  }
+
   close(): void {
     this.shutdown.abort();
   }
@@ -141,6 +150,7 @@ export class A2aInvocations {
   send(caller: Caller, raw: IncomingMessage): Promise<PublicTask> {
     return a2aAwait(async () => {
       this.checkRate(caller);
+      await this.requireActorMayDrive(caller.id);
       const message = parseIncomingMessage(raw);
       if (message.kind === "invoke") {
         return this.invoke(caller, message.messageId, message.contextId, message.capability, message.input);

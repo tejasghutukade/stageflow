@@ -71,6 +71,7 @@ import {
   useWaitingNotifications,
   type NotifyPreference,
 } from "./useWaitingNotifications";
+import { ScopeGate } from "./ScopeGate";
 
 function ConsoleRoot() {
   const redesignOn = useRedesign();
@@ -356,6 +357,16 @@ function ConsoleRoot() {
         onOpenRuns={() => go("/runs")}
       />
     );
+  }
+
+  if (route.name === "connections" || route.name === "connection") {
+    content = <ScopeGate need="manage" hide>{content}</ScopeGate>;
+  } else if (route.name === "identity" || route.name === "a2a") {
+    content = <ScopeGate need="manage">{content}</ScopeGate>;
+  } else if (route.name === "workshop" || route.name === "evalNew" || route.name === "evalEdit") {
+    content = <ScopeGate need="drive" hide>{content}</ScopeGate>;
+  } else if (route.name === "stage" || route.name === "guide") {
+    content = <ScopeGate need="drive">{content}</ScopeGate>;
   }
 
   if (

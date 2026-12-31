@@ -52,6 +52,7 @@ import { StageRunEvalBanner } from "../../redesign/evals/StageRunEvalBanner";
 import { RunCatalogSnapshotDialog } from "../../redesign/runs/RunCatalogSnapshotDialog";
 import { RunDetailPaneDivider } from "./RunDetailPaneDivider";
 import { useRunDetailWorkSplit } from "./runDetailPaneSplit";
+import { ScopeGate } from "../../ScopeGate";
 
 export function RunDetailPageRedesign({
   runId,
@@ -539,11 +540,13 @@ export function RunDetailPageRedesign({
               }}
             />
             {workspace.showFeedbackDecide && workspace.feedbackDecide ? (
-              <FeedbackDecidePanel
-                runId={runId}
-                decide={workspace.feedbackDecide}
-                onSuccess={onStageActionSuccess}
-              />
+              <ScopeGate need="drive">
+                <FeedbackDecidePanel
+                  runId={runId}
+                  decide={workspace.feedbackDecide}
+                  onSuccess={onStageActionSuccess}
+                />
+              </ScopeGate>
             ) : null}
           </div>
         ) : null}
