@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.74] - 2026-12-30
+
+### Changed
+- **Breaking on an embedded Host serving several owners:** only the Host owner's work uses the Host's secrets. For every other owner (stages, agents, functions, channels, triggers and task imports):
+  - a stage's `secrets:` can name only that owner's console secrets, which fill its MCP servers. A Host environment secret (`GITHUB_TOKEN`, `GH_TOKEN`, `NPM_TOKEN`, `NODE_AUTH_TOKEN`, `STAGEFLOW_SECRET_REGISTRY` names) or file credential fails as `stage.unknown_secret`;
+  - stages and agent shells get the fixed stage environment only, without `STAGEFLOW_STAGE_ENV_ALLOW` or `STAGEFLOW_STAGE_ENV_PASSTHROUGH` names, and an agent shell gets a `HOME` of the owner's own;
+  - function `env` bindings, `env:` connection references and plain trigger `secretRef` names read nothing from the Host's environment (use `store:` references);
+  - repository clones and fetches, skill clones and issue imports use no Host token or git sign-in, so they reach public repositories only.
+
+  The Host owner and single-owner installs see no change. See [Embedding a Host: Secrets of several owners](docs/embedding-a-host.md#secrets-of-several-owners). ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
 ## [0.73.73] - 2026-12-30
 
 ### Added

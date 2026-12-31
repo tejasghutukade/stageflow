@@ -1,3 +1,4 @@
+import { isConfinedOwner } from "../owner/context.js";
 import path from "node:path";
 import { inspect } from "node:util";
 import { loadConnectionsFile, parseStoredConnections, type ConnectionsFile } from "./config.js";
@@ -90,7 +91,7 @@ export class ChannelRegistry {
     this.owner = options.owner;
     this.scope = options.scope ?? path.resolve(options.cwd);
     const hostEnv = options.env ?? process.env;
-    this.env = readsHostConnections(this.owner) ? hostEnv : {};
+    this.env = readsHostConnections(this.owner) && !isConfinedOwner(this.owner) ? hostEnv : {};
     for (const provider of options.providers ?? channelProviders()) this.providers.set(provider.id, provider);
     this.secretStore = options.secretStore ?? new ChannelSecretStore(options.secretSource ?? hostSecretSource(), this.owner);
     for (const credential of options.parsed.credentials) this.addCredential(credential);

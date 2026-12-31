@@ -1,3 +1,4 @@
+import { isConfinedOwner } from "../owner/context.js";
 import { getRequestOwner } from "../owner/context.js";
 import { readFileSync } from "node:fs";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -133,7 +134,8 @@ export class FunctionBroker {
     }
     const context = input.context === undefined ? { ok: true as const, value: {} } : assertJsonObject(input.context);
     if (!context.ok) return failure("invalid_input", context.message);
-    const envSource = input.env ?? this.env;
+    // Another owner's functions bind nothing of the Host's environment.
+    const envSource = isConfinedOwner(input.owner) && (input.env ?? this.env) === this.env ? {} : (input.env ?? this.env);
     this.starting.set(input.invocationId, false);
     let secrets: SecretRegistry;
     let cancelledEarly: boolean;

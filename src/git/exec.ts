@@ -1,3 +1,6 @@
+import path from "node:path";
+import { isConfinedOwner } from "../owner/context.js";
+import { globalStageflowHome } from "../project/globalHome.js";
 import { execFile, execFileSync } from "node:child_process";
 import {
   classifyGitFailure,
@@ -26,11 +29,39 @@ export type RunGitResult = {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BUFFER = 16 * 1024 * 1024;
 
-function buildEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+const REMOTE_COMMANDS = new Set(["clone", "fetch", "remote", "push", "pull", "ls-remote"]);
+
+/**
+ * The environment a git command runs with. For an owner other than the Host owner, a command that reaches a remote
+ * signs in with nothing of the Host's: no token, askpass, credential helper, `.netrc` or git configuration.
+ */
+export function buildEnv(args: readonly string[], extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return {
     ...process.env,
     ...extra,
+    ...(isConfinedOwner() && REMOTE_COMMANDS.has(args[0] ?? "") ? anonymousGitEnv() : {}),
     GIT_TERMINAL_PROMPT: "0",
+  };
+}
+
+function anonymousGitEnv(): NodeJS.ProcessEnv {
+  // Never created: git and curl find no configuration or `.netrc` under it.
+  const home = path.join(globalStageflowHome(), "git-anonymous");
+  return {
+    HOME: home,
+    XDG_CONFIG_HOME: home,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_PARAMETERS: "",
+    GIT_CONFIG_COUNT: "0",
+    GIT_ASKPASS: "",
+    SSH_ASKPASS: "",
+    SSH_AUTH_SOCK: "",
+    GIT_SSH_COMMAND: "ssh -F /dev/null -o IdentityFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes",
+    GITHUB_TOKEN: "",
+    GH_TOKEN: "",
+    GITHUB_TOKEN_FILE: "",
+    GH_TOKEN_FILE: "",
   };
 }
 
@@ -87,7 +118,7 @@ function normalizeStderr(stderr: unknown): string {
 export function runGitSync(options: RunGitOptions): RunGitResult {
   const gitBin = options.gitBin ?? "git";
   const argv = [gitBin, ...options.args];
-  const env = buildEnv(options.env);
+  const env = buildEnv(options.args, options.env);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   try {
     const stdout = execFileSync(gitBin, options.args, {
@@ -129,7 +160,7 @@ export function runGit(options: RunGitOptions): Promise<RunGitResult> {
 function runGitPromise(options: RunGitOptions): Promise<RunGitResult> {
   const gitBin = options.gitBin ?? "git";
   const argv = [gitBin, ...options.args];
-  const env = buildEnv(options.env);
+  const env = buildEnv(options.args, options.env);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   return new Promise((resolve, reject) => {

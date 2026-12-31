@@ -828,6 +828,7 @@ export class StageProcessLauncher {
     const hostEnv: NodeJS.ProcessEnv = { ...process.env, ...this.env };
     const built = buildStageEnvironment({
       hostEnv,
+      owner: input.owner,
       cacheVars: ensureStageCacheDirs(),
       grants: input.grants,
       attemptHome: input.attemptHome,
@@ -841,7 +842,7 @@ export class StageProcessLauncher {
       });
     }
     const withExtras =
-      this.explicitChildExtras !== undefined
+      this.explicitChildExtras !== undefined && !isConfinedOwner(input.owner)
         ? { ...built.env, ...this.explicitChildExtras }
         : built.env;
     const overlaid = overlayStageBindingEnv(

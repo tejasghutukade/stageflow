@@ -1,4 +1,6 @@
 import path from "node:path";
+import { isConfinedOwner } from "../../owner/context.js";
+import { ensureOwnerShellHome } from "../../runtime/stageCacheEnv.js";
 import { MEMORY_STORE_BASH_DENIED, memoryStorePathInCommand } from "../../memory/bashDeny.js";
 import { PACKAGE_VERSION } from "../../package-meta.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
@@ -12,13 +14,14 @@ export const AGENT_STATE_WRITE_DENIED = "Agent definitions and Stageflow state c
 
 /**
  * The environment an agent's `bash` gets: the stage environment rules (`buildStageEnvironment`: exact-name
- * allowlist, `STAGEFLOW_STAGE_ENV_ALLOW`, never a provider key or a control token) plus the agent's granted secrets,
- * never the Host's whole environment. HOME stays the Host's, because the agent works in the project, not in an
+ * allowlist, `STAGEFLOW_STAGE_ENV_ALLOW` for the Host owner, never a provider key or a control token) plus the agent's granted secrets,
+ * never the Host's whole environment. HOME stays the Host's for the Host owner, because the agent works in the project, not in an
  * attempt folder. The stage-worker marker is left out.
  */
-export function buildAgentToolEnv(hostEnv: NodeJS.ProcessEnv, grants?: ResolvedStageGrants): Record<string, string> {
+export function buildAgentToolEnv(hostEnv: NodeJS.ProcessEnv, grants?: ResolvedStageGrants, owner?: OwnerScope): Record<string, string> {
   const { env } = buildStageEnvironment({
     hostEnv,
+    ...(owner !== undefined ? { owner } : {}),
     ...(grants !== undefined ? { grants } : {}),
     ...(hostEnv.HOME !== undefined && hostEnv.HOME !== "" ? { attemptHome: hostEnv.HOME } : {}),
     packageVersion: PACKAGE_VERSION,
@@ -61,6 +64,13 @@ export type AgentToolExecutor = {
 };
 
 /** A local executor rooted at the project, with the agent's rules and curated environment. */
+/** The Host's HOME holds its credential files (git, npm, gh), so another owner's agent gets a folder of its own. */
+function agentHostEnv(options: { owner: OwnerScope; stageflowHome: string; hostEnv?: NodeJS.ProcessEnv }): NodeJS.ProcessEnv {
+  const hostEnv = options.hostEnv ?? process.env;
+  if (!isConfinedOwner(options.owner)) return hostEnv;
+  return { ...hostEnv, HOME: ensureOwnerShellHome(options.stageflowHome, options.owner) };
+}
+
 export function createAgentToolExecutor(options: {
   owner: OwnerScope;
   sessionId: string;
@@ -79,7 +89,7 @@ export function createAgentToolExecutor(options: {
       stageflowHome: options.stageflowHome,
       ...(options.memoryHome !== undefined ? { memoryHome: options.memoryHome } : {}),
     }),
-    env: buildAgentToolEnv(options.hostEnv ?? process.env, options.grants),
+    env: buildAgentToolEnv(agentHostEnv(options), options.grants, options.owner),
     kill: () => local.killProcessGroups(),
   };
 }

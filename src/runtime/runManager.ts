@@ -484,6 +484,18 @@ function outsideRunRoot(root: string, files: Array<string | undefined>): Extract
   return { ok: false, reason: "The pipeline and task must be inside the project root", status: 400, code: "project_root_not_owned" };
 }
 
+/** Public `RunManager` methods that run stages for the calling owner and do not name it. */
+const CALLER_WORK = [
+  "rerun",
+  "retryStage",
+  "retryStageUntilStop",
+  "resumeTimedOutStage",
+  "recoverManualStage",
+  "recoverManualStageUntilStop",
+  "deliverAnswer",
+  "decideFeedbackLoop",
+] as const satisfies ReadonlyArray<keyof RunManager>;
+
 export class RunManager {
   private readonly submissionsInFlight = new Map<string, { requestHash: string; result: Promise<StartRunOnceResult> }>();
   private readonly active = new Map<string, ActiveEntry>();
@@ -641,6 +653,19 @@ export class RunManager {
       store: options.store,
       seams: options.seams,
     });
+    this.holdCallerWork();
+  }
+
+  /**
+   * Makes what a caller asks of a run work of the Host serving the store, also when an embedding Host calls outside
+   * a request, so an owner other than the Host owner is held to its limits.
+   */
+  private holdCallerWork(): void {
+    const methods = this as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    for (const name of CALLER_WORK) {
+      const run = methods[name]!.bind(this);
+      methods[name] = (...args) => this.asRunOwner(this.callerOwner(), () => run(...args));
+    }
   }
 
   getMaxConcurrent(): number {
@@ -2984,6 +3009,7 @@ export class RunManager {
           attempt,
           secrets: resumedStage?.secrets,
           hostEnv: process.env,
+          owner,
           logContext: { run_id: runId, stage_id: stageId },
         });
       } catch (err) {
