@@ -51,10 +51,10 @@ The rules below apply to every owner, the Host owner included, and to every MCP 
 
 - An entry with `command` is refused.
 - A URL entry is refused when it runs a command: a `requestHeadersCommand`, `headersHelper` or `socket` field, or a value starting with a single `!` in `url`, `headers`, `http_headers`, `bearerToken`, `oauth` or `caFile`.
-- A URL entry is refused when one of those values reads the environment with `$env:NAME` or `{env:NAME}`, or when a filled `url` or `headers` value still asks for a command or a variable.
+- A URL entry is refused when one of those values reads the environment with `$env:NAME` or `{env:NAME}`, or when one of them, once filled, still asks for a command or a variable.
 - `env`, `bearerTokenEnv`, `bearer_token_env_var` and `env_http_headers` are refused on save and import, and dropped at run time.
 - At run time, fields that are not connection, sign-in or tool-selection settings are not passed on.
-- `${NAME}` placeholders work as before ([who fills them](mcp-servers.md#who-fills-name)).
+- `${NAME}` placeholders work. In `bearerToken`, `oauth` and `caFile` too, Stageflow fills them by the [same rules as `headers`](mcp-servers.md#who-fills-name), so none is left for the MCP adapter to read from the Host's environment. A name those rules do not provide fails with `unresolved_var`.
 
 A refused save or import answers `403 capability_disabled`. Probe (Check), agents and stages fail with `capability_disabled`; `sf validate` and run start report `stage.capability_unavailable`.
 

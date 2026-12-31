@@ -102,8 +102,7 @@ const NO_LOCAL_TOOLS_FIELDS = [
 /** Why `entry` may not be used with `local_tool_servers` off, or undefined. `filled` as in `hostOwnerOnlyReason`. */
 export function noLocalToolsReason(entry: Record<string, unknown>, filled = false): string | undefined {
   const values = [entry.url, entry.headers, entry.http_headers, entry.bearerToken, entry.oauth, entry.caFile];
-  // Only `url` and `headers` are filled before this check; a placeholder elsewhere is as written.
-  return reasonFor(entry, NO_LOCAL_TOOLS_COMMAND_FIELDS, values, filled ? [entry.url, entry.headers] : []);
+  return reasonFor(entry, NO_LOCAL_TOOLS_COMMAND_FIELDS, values, filled ? values : []);
 }
 
 /** Why a save of `entry`, already normalised, is refused with `local_tool_servers` off, or undefined. */

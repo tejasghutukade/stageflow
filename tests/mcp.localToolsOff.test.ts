@@ -55,6 +55,14 @@ const ENV_FIELDS: Array<[string, Record<string, unknown>]> = [
   ["env", { url: URL_, env: { A: "b" } }],
 ];
 
+const FILLED_BY_THE_ADAPTER: Array<[string, (value: string) => Record<string, unknown>]> = [
+  ["a bearer token", (value) => ({ auth: "bearer", bearerToken: value })],
+  ["an oauth client secret", (value) => ({ oauth: { clientSecret: value } })],
+  ["an oauth scope", (value) => ({ oauth: { scope: value } })],
+  ["an authorization param", (value) => ({ oauth: { authorizationParams: { a: value } } })],
+  ["a CA file", (value) => ({ caFile: value })],
+];
+
 const asLocal = (options: Parameters<typeof resolveStageMcpServers>[0]) => runWithOwner(LOCAL_OWNER, () => resolveStageMcpServers(options));
 const resolve = (projectRoot: string, scope: "agent" | "probe" | "stage" | undefined) =>
   asLocal({
@@ -88,10 +96,26 @@ describe("URL MCP servers with local_tool_servers off, at run time", () => {
       .rejects.toMatchObject({ code: "capability_disabled" });
   });
 
-  it("keeps ${NAME} placeholders and sign-in settings", async () => {
-    const root = await rootWith({ remote: { type: "http", url: URL_, headers: { "X-Key": "${HOST_ONLY_VALUE}" }, bearerToken: "${TOKEN}", auth: "bearer" } });
+  it("fills ${NAME} in sign-in settings by the scope's rules", async () => {
+    const root = await rootWith({ remote: { type: "http", url: URL_, headers: { "X-Key": "${HOST_ONLY_VALUE}" }, bearerToken: "${HOST_ONLY_VALUE}", auth: "bearer", oauth: { scope: "${HOST_ONLY_VALUE}", authorizationParams: { a: "${HOST_ONLY_VALUE}" } }, caFile: "/ca/${HOST_ONLY_VALUE}" } });
     vi.stubEnv(DISABLED, "local_tool_servers");
-    expect((await resolve(root, "stage")).remote).toEqual({ type: "http", url: URL_, headers: { "X-Key": "from-the-host" }, bearerToken: "${TOKEN}", auth: "bearer" });
+    expect((await resolve(root, "stage")).remote).toEqual({ type: "http", url: URL_, headers: { "X-Key": "from-the-host" }, bearerToken: "from-the-host", auth: "bearer", oauth: { scope: "from-the-host", authorizationParams: { a: "from-the-host" } }, caFile: "/ca/from-the-host" });
+  });
+
+  it.each(FILLED_BY_THE_ADAPTER)("leaves no name in %s for the adapter to read from the Host", async (_label, fields) => {
+    const root = await rootWith({ remote: { url: URL_, ...fields("${HOST_ONLY_VALUE}") } });
+    vi.stubEnv(DISABLED, "local_tool_servers");
+    for (const scope of ["agent", "probe"] as const) {
+      await expect(resolve(root, scope), scope).rejects.toMatchObject({ code: "unresolved_var" });
+    }
+  });
+
+  it.each(FILLED_BY_THE_ADAPTER)("refuses %s that becomes a command when filled", async (_label, fields) => {
+    const root = await rootWith({ remote: { url: URL_, ...fields("${EMPTY}!print-a-key") } });
+    vi.stubEnv(DISABLED, "local_tool_servers");
+    await expect(asLocal({ projectRoot: root, allowlist: ["remote"], env: { EMPTY: "" }, scope: { kind: "stage", secrets: [] } }))
+      .rejects.toMatchObject({ code: "capability_disabled" });
+    await expect(asLocal({ projectRoot: root, allowlist: ["remote"], env: {}, scope: { kind: "agent" } })).rejects.toMatchObject({ code: "unresolved_var" });
   });
 
   it("changes nothing with the capability on", async () => {

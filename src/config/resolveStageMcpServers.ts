@@ -394,6 +394,16 @@ function interpolateField(
   return value;
 }
 
+/** Settings the adapter would otherwise fill itself, from the whole Host environment. */
+const ADAPTER_FILLED_FIELDS = ["bearerToken", "oauth", "caFile"] as const;
+
+function interpolateDeep(value: unknown, env: NodeJS.ProcessEnv, serverName: string, stageId?: string): unknown {
+  if (typeof value === "string") return interpolateString(value, env, serverName, stageId);
+  if (Array.isArray(value)) return value.map((item) => interpolateDeep(item, env, serverName, stageId));
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, interpolateDeep(v, env, serverName, stageId)]));
+}
+
 function hasPathSeparator(value: string): boolean {
   return value.includes("/") || value.includes("\\");
 }
@@ -715,6 +725,13 @@ export async function resolveStageMcpServersDetailed(
     }
     const passed = remoteOnly ? remoteOnlyFields(entry) : localToolsOff ? withoutCommandAndEnvFields(entry) : entry;
     servers[name] = interpolateServer(passed, env, name, options.projectRoot, options.stageId);
+    if (localToolsOff && !remoteOnly) {
+      // With local tools off the adapter gets no `${NAME}` to fill, so the scope's rules hold for these too.
+      for (const field of ADAPTER_FILLED_FIELDS) {
+        const value = servers[name]![field];
+        if (value !== undefined) servers[name]![field] = interpolateDeep(value, env, name, options.stageId);
+      }
+    }
     // Again on the filled values: a secret may hold what the entry did not.
     if (remoteOnly) assertRemoteOnly(name, servers[name]!, true);
     if (localToolsOff) assertNoLocalTools(name, servers[name]!, true);
