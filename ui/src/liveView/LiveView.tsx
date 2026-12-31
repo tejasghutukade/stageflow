@@ -8,6 +8,7 @@ import { createFrameRenderer } from "./frameRenderer";
 import { LIVE_VIEW_HELP, LIVE_VIEW_INSTRUCTION, REOPEN_TAB_LABEL, WATCH_INSTRUCTION } from "./helpText";
 import type { LiveViewMode } from "./types";
 import { createViewerSession, type ViewerSession, type ViewerSnapshot } from "./viewerSession";
+import { useMay } from "../access";
 
 const INITIAL_SNAPSHOT: ViewerSnapshot = {
   connection: initialLiveViewState,
@@ -30,7 +31,7 @@ function statusLine(state: LiveViewState, inputStopped: boolean): string | null 
 
 export function LiveView({
   handoffUrl,
-  mode = "control",
+  mode: requestedMode = "control",
   reopenKey,
   variant = "plain",
   toolbarActions,
@@ -43,6 +44,8 @@ export function LiveView({
   variant?: "plain" | "window";
   toolbarActions?: ReactNode;
 }) {
+  const mayDrive = useMay("drive");
+  const mode = mayDrive ? requestedMode : "view";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const sessionRef = useRef<ViewerSession | null>(null);

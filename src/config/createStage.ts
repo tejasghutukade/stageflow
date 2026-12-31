@@ -8,6 +8,7 @@ import {
 import { loadStage } from "./loadStage.js";
 import { parseModelField } from "./modelField.js";
 import { readYamlObject } from "./readYamlObject.js";
+import { callerMayWriteCatalogPath, HOST_CONFIG_FILE_REFUSAL } from "./hostConfigFileScope.js";
 
 export const STAGE_ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
@@ -35,7 +36,7 @@ export type CreateStageParseError = {
 
 export type CreateStageResult =
   | { ok: true; stage: CreatedStageListing }
-  | { ok: false; status: 400 | 409 | 500; error: string };
+  | { ok: false; status: 400 | 403 | 409 | 500; error: string };
 
 function isGateKind(value: string): value is StageGateKind {
   return (STAGE_GATE_KINDS as readonly string[]).includes(value);
@@ -253,6 +254,9 @@ export async function createStage(
   }
 
   const filePath = path.join(pipelineDirectory, path.basename(input.filename));
+  if (!callerMayWriteCatalogPath(filePath)) {
+    return { ok: false, status: 403, error: HOST_CONFIG_FILE_REFUSAL };
+  }
   const relPath = path.relative(projectRoot, filePath).replace(/\\/g, "/");
 
   if (escapesConfinedRoot(projectRoot, filePath)) {

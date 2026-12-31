@@ -12,6 +12,7 @@ import {
   runCatalogDiskStatusLabel,
   runCatalogDiskStatusTone,
 } from "./runCatalogSnapshotLabels";
+import { useMay } from "../../access";
 
 function toneClass(tone: "ok" | "warn" | "muted"): string {
   if (tone === "ok") return "text-[var(--sf-ok)]";
@@ -21,6 +22,7 @@ function toneClass(tone: "ok" | "warn" | "muted"): string {
 
 /** Mount it per run (`key={run.run_id}`): a late response must not land on another run. */
 export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onClose: () => void }) {
+  const mayDrive = useMay("drive");
   const [snapshot, setSnapshot] = useState<RunCatalogSnapshot | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -135,10 +137,12 @@ export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onC
                 <span className={LABEL}>Task file</span>
                 <input className={`${INPUT} ${MONO}`} value={taskPath} onChange={(e) => setTaskPath(e.target.value)} />
               </label>
-              <button type="submit" disabled={saving} className={`${BTN_PRIMARY} self-end`}>
-                <LuSave className="size-3.5" aria-hidden />
-                {saving ? "Saving…" : "Save as pipeline & task"}
-              </button>
+              {mayDrive ? (
+                <button type="submit" disabled={saving} className={`${BTN_PRIMARY} self-end`}>
+                  <LuSave className="size-3.5" aria-hidden />
+                  {saving ? "Saving…" : "Save as pipeline & task"}
+                </button>
+              ) : null}
             </form>
           ) : null}
         </>

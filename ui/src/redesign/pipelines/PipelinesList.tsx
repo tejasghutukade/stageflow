@@ -29,6 +29,7 @@ import {
   PipelinesColumnHeader,
   PipelinesTableRow,
 } from "./PipelinesTableRow";
+import { useMay } from "../../access";
 
 const SORT_ORDER: PipelineSort[] = ["last-run", "id", "stage-count"];
 
@@ -44,6 +45,7 @@ function nextSort(sort: PipelineSort): PipelineSort {
 }
 
 export function PipelinesList() {
+  const mayDrive = useMay("drive");
   const { snapshot, error: catalogError, loading: catalogLoading } =
     useRunCatalog();
   const [pipelines, setPipelines] = useState<PipelineListing[]>([]);
@@ -184,7 +186,7 @@ export function PipelinesList() {
       key: "s",
       scope: "pipelines",
       handler: (event) => {
-        if (!selectedRow) return;
+        if (!selectedRow || !mayDrive) return;
         event.preventDefault();
         startRun(selectedRow);
       },
@@ -195,7 +197,7 @@ export function PipelinesList() {
       handler: (event) => {
         if (!selectedRow) return;
         event.preventDefault();
-        openWorkshop(selectedRow);
+        if (mayDrive) openWorkshop(selectedRow);
       },
     },
     {
@@ -203,7 +205,7 @@ export function PipelinesList() {
       scope: "pipelines",
       handler: (event) => {
         event.preventDefault();
-        newPipeline();
+        if (mayDrive) newPipeline();
       },
     },
     {
@@ -247,24 +249,28 @@ export function PipelinesList() {
         }
         actions={
           <>
-            <button
-              type="button"
-              className="sf-btn sf-btn--secondary shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={selectedRow === null}
-              onClick={() => openWorkshop(selectedRow)}
-            >
-              <LuWrench className="size-3.5" aria-hidden />
-              Open in Workshop
-            </button>
-            <button
-              type="button"
-              className="sf-btn sf-btn--primary shrink-0"
-              onClick={newPipeline}
-            >
-              <LuPlus className="size-3.5" aria-hidden />
-              New pipeline
-              <Keycap className="border-[#0c0d0f2e] text-[#5a5d66]">N</Keycap>
-            </button>
+            {mayDrive ? (
+              <button
+                type="button"
+                className="sf-btn sf-btn--secondary shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={selectedRow === null}
+                onClick={() => openWorkshop(selectedRow)}
+              >
+                <LuWrench className="size-3.5" aria-hidden />
+                Open in Workshop
+              </button>
+            ) : null}
+            {mayDrive ? (
+              <button
+                type="button"
+                className="sf-btn sf-btn--primary shrink-0"
+                onClick={newPipeline}
+              >
+                <LuPlus className="size-3.5" aria-hidden />
+                New pipeline
+                <Keycap className="border-[#0c0d0f2e] text-[#5a5d66]">N</Keycap>
+              </button>
+            ) : null}
           </>
         }
       >
@@ -337,13 +343,15 @@ export function PipelinesList() {
                   <span className="font-['Geist_Mono',monospace]">sf init</span>
                   .
                 </p>
-                <button
-                  type="button"
-                  className="sf-btn sf-btn--primary"
-                  onClick={newPipeline}
-                >
-                  New pipeline
-                </button>
+                {mayDrive ? (
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn--primary"
+                    onClick={newPipeline}
+                  >
+                    New pipeline
+                  </button>
+                ) : null}
               </div>
             ) : null}
             {showSearchEmpty ? (

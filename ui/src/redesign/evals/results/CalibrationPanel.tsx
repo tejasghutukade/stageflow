@@ -9,6 +9,7 @@ import { SPLIT_INFO, SPLIT_ORDER, type Split } from "./splits";
 import { TeachDialog } from "./TeachDialog";
 import { WordingDialog } from "./WordingDialog";
 import { errorMessage } from "./errorText";
+import { useMay } from "../../../access";
 
 export function CalibrationPanel({
   evalId,
@@ -25,6 +26,7 @@ export function CalibrationPanel({
   onOpenCase: (caseId: string, repeat: number) => void;
   onEvalChanged?: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const [latest, setLatest] = useState<EvalCalibration | null>(null);
   const [split, setSplit] = useState<Split>("all");
   const [stability, setStability] = useState(false);
@@ -93,7 +95,7 @@ export function CalibrationPanel({
   const view = latest ? calibrationView(latest) : null;
   const reliability = latest ? reliabilityView(latest) : null;
   const advice = counts ? labelAdvice(counts) : null;
-  const disabled = busy !== null;
+  const disabled = !mayDrive || busy !== null;
   const noLabels = counts !== null && advice?.total === 0;
 
   return (

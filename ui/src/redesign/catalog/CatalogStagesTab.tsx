@@ -68,6 +68,7 @@ import {
 } from "./catalogStageModel";
 import { StageEvalsSection, stageEvaluateTarget, useStageEvals } from "./StageEvalsSection";
 import { stagesFromPipelines,type StageRowFromPipelines } from "./stagesFromPipelines";
+import { useMay } from "../../access";
 
 const MONO = "[font-family:'Geist_Mono',_monospace]";
 const COLUMN_LABEL =
@@ -661,6 +662,7 @@ function StageInspector({
   onClose: () => void;
   onDuplicate: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const now = useNow(60_000);
   const evalsState = useStageEvals(row, pipelines);
   const recent = useMemo(
@@ -923,16 +925,18 @@ function StageInspector({
               Evaluate
             </span>
           </button>
-          <button
-            type="button"
-            onClick={onDuplicate}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#ffffff1a] bg-[#1a1c21] px-2.5 py-0"
-          >
-            <LuCopy className="size-3.5 text-[#a7aab2]" aria-hidden />
-            <span className="font-sans text-[13px] font-medium leading-normal text-[#ecedee]">
-              Duplicate
-            </span>
-          </button>
+          {mayDrive ? (
+            <button
+              type="button"
+              onClick={onDuplicate}
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#ffffff1a] bg-[#1a1c21] px-2.5 py-0"
+            >
+              <LuCopy className="size-3.5 text-[#a7aab2]" aria-hidden />
+              <span className="font-sans text-[13px] font-medium leading-normal text-[#ecedee]">
+                Duplicate
+              </span>
+            </button>
+          ) : null}
           <span className="block flex-1" />
           <button
             type="button"

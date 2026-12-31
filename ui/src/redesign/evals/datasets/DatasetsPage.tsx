@@ -55,6 +55,7 @@ import {
   type DatasetView,
 } from "./datasetModel";
 import { toCreateDatasetInput, type UploadConfirm } from "./uploadModel";
+import { useMay } from "../../../access";
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -73,6 +74,7 @@ function targetOf(item: EvalListItem | undefined): EvalDatasetTarget | undefined
 }
 
 export function DatasetsPage({ datasetId, evalId }: { datasetId?: string; evalId?: string }) {
+  const mayDrive = useMay("drive");
   const [list, setList] = useState<EvalDatasetListItem[] | null>(null);
   const [evals, setEvals] = useState<EvalListItem[]>([]);
   const [listError, setListError] = useState<string | null>(null);
@@ -115,14 +117,16 @@ export function DatasetsPage({ datasetId, evalId }: { datasetId?: string; evalId
         <aside className="flex w-[248px] shrink-0 flex-col gap-3 border-r border-r-[var(--sf-hairline)] bg-[var(--sf-ground)] px-3 py-5">
           <div className="flex items-center justify-between px-1">
             <h2 className="text-[11px] font-medium uppercase tracking-[0.88px] text-[var(--sf-text-3)]">Datasets</h2>
-            <button
-              type="button"
-              onClick={() => setCreating("name")}
-              className="flex items-center gap-1 text-[13px] text-[var(--sf-text-2)] hover:text-[var(--sf-text-1)]"
-            >
-              <LuPlus className="size-3.5" aria-hidden />
-              New
-            </button>
+            {mayDrive ? (
+              <button
+                type="button"
+                onClick={() => setCreating("name")}
+                className="flex items-center gap-1 text-[13px] text-[var(--sf-text-2)] hover:text-[var(--sf-text-1)]"
+              >
+                <LuPlus className="size-3.5" aria-hidden />
+                New
+              </button>
+            ) : null}
           </div>
           {listError ? (
             <p role="alert" className="px-1 text-xs text-[var(--sf-fail)]">{listError}</p>
@@ -211,6 +215,7 @@ function DatasetDetailView({
   evals: EvalListItem[];
   onChanged: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const [detail, setDetail] = useState<EvalDatasetDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<DatasetTab>("all");
@@ -378,7 +383,7 @@ function DatasetDetailView({
     void load();
   }
 
-  const editable = detail?.editable === true;
+  const editable = mayDrive && detail?.editable === true;
   const columnInfo = useMemo(() => (detail ? datasetColumns(detail) : null), [detail]);
   const scenarioBanner = detail && agentEval ? invalidScenarioBanner(detail.invalid_total, detail.cases_total) : null;
   const banner = detail
@@ -536,7 +541,9 @@ function DatasetDetailView({
             <span className="min-w-0 flex-1 text-[13px] text-[var(--sf-text-2)]">
               Convert it to a JSONL file next to it to edit cases. The original stays.
             </span>
-            <button type="button" className={BTN} onClick={() => void convert()}>Convert to JSONL</button>
+            {mayDrive ? (
+              <button type="button" className={BTN} onClick={() => void convert()}>Convert to JSONL</button>
+            ) : null}
           </div>
         ) : null}
 

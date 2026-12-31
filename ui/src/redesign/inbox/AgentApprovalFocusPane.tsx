@@ -6,6 +6,7 @@ import { relativeTime } from "../../catalogJoin";
 import { Keycap } from "../Keycap";
 import type { GateFocusHotkeys } from "./GateFocusPane";
 import type { AgentApprovalItem } from "./needsQueue";
+import { useMay } from "../../access";
 
 const MONO = "font-['Geist_Mono',monospace]";
 
@@ -24,6 +25,7 @@ export function AgentApprovalFocusPane({
   onOpenSession: (agentId: string, sessionId: string) => void;
   onRegisterHotkeys?: (actions: GateFocusHotkeys | null) => void;
 }) {
+  const mayDrive = useMay("drive");
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agent = approval.agentName ?? approval.agentId;
@@ -104,7 +106,7 @@ export function AgentApprovalFocusPane({
       <footer className="flex shrink-0 items-center gap-2 border-t border-t-[#ffffff0f] px-8 py-4">
         <button
           type="button"
-          disabled={deciding}
+          disabled={!mayDrive || deciding}
           onClick={() => void decide("approve")}
           className="flex h-9 items-center gap-1.5 rounded-md bg-[var(--sf-text-1)] px-3.5 text-xs font-medium text-[var(--sf-ground)] disabled:opacity-60"
         >
@@ -114,7 +116,7 @@ export function AgentApprovalFocusPane({
         </button>
         <button
           type="button"
-          disabled={deciding}
+          disabled={!mayDrive || deciding}
           onClick={() => void decide("deny")}
           className="flex h-9 items-center gap-1.5 rounded-md border border-[var(--sf-hairline-strong)] px-3 text-xs text-[var(--sf-text-1)] disabled:opacity-60"
         >

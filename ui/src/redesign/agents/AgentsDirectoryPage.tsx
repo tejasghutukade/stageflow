@@ -26,6 +26,7 @@ import { createLatestGuard } from "../shell/latestOnly";
 import { OtherProjectsNote } from "../shell/OtherProjectsNote";
 import { useHiddenInOtherProjects } from "../shell/useHiddenInOtherProjects";
 import { Button, PageFooter } from "./ui";
+import { useMay } from "../../access";
 
 const GRID =
   "grid grid-cols-[minmax(0,1fr)_170px_200px_210px_120px_130px_120px_14px] items-center gap-4 px-4 min-w-[1200px]";
@@ -307,6 +308,7 @@ function DraftsSection({
 }
 
 export function AgentsDirectoryPage({ onNewAgent }: { onNewAgent: () => void }) {
+  const mayDrive = useMay("drive");
   useHostInfo();
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [drafts, setDrafts] = useState<Array<{ id: string; name: string; updatedAt: string; messages: number }>>([]);
@@ -413,9 +415,11 @@ export function AgentsDirectoryPage({ onNewAgent }: { onNewAgent: () => void }) 
         title="Agents"
         titleAddon={<span className={`${MONO} text-[13px] text-[var(--sf-text-2)]`}>{agents.length}</span>}
         actions={
-          <Button variant="primary" icon={<LuPlus aria-hidden />} onClick={onNewAgent}>
-            New agent
-          </Button>
+          mayDrive ? (
+            <Button variant="primary" icon={<LuPlus aria-hidden />} onClick={onNewAgent}>
+              New agent
+            </Button>
+          ) : null
         }
       />
 

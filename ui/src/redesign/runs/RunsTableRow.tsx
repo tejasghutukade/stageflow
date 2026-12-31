@@ -33,6 +33,7 @@ import {
   RUNS_COL_TOKENS,
   RUNS_ROW,
 } from "./runsTableLayout";
+import { useMay } from "../../access";
 
 export function RunsTableRow({
   run,
@@ -53,6 +54,7 @@ export function RunsTableRow({
   onRetry: () => void;
   retryBusy?: boolean;
 }) {
+  const mayDrive = useMay("drive");
   const displayStatus = runDisplayStatus(run);
   const signal = statusSignalFromRun(run);
   const secondLine = runsTaskSecondLine(run);
@@ -135,7 +137,7 @@ export function RunsTableRow({
               Answer
             </button>
           ) : null}
-          {showRetry ? (
+          {showRetry && mayDrive ? (
             <button
               type="button"
               className="flex h-8 items-center gap-2 rounded-lg border border-[#ffffff1a] bg-[var(--sf-raised)] px-3 font-sans text-[13px] font-medium text-[var(--sf-text-1)] disabled:opacity-50"

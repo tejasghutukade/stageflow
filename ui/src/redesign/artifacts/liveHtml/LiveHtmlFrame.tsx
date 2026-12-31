@@ -17,6 +17,7 @@ import { libraryCspSources, liveHtmlDocumentCsp } from "./cspPolicy";
 import { COLLAPSED_SHELL_HEIGHT_PX } from "./hostBridge";
 import { useSandboxOrigin } from "../sandbox/sandboxOrigin";
 import { useSandboxBridge } from "../sandbox/useSandboxBridge";
+import { useMay } from "../../../access";
 
 const LINK_NOTE_MS = 5_000;
 
@@ -146,6 +147,7 @@ function approvalView(record: ArtifactRecord): { view: ArtifactOriginView | null
 }
 
 function LiveHtmlMount(props: LiveHtmlFrameProps & { html: string; origin: string }) {
+  const mayDrive = useMay("drive");
   const [attempt, setAttempt] = useState(0);
   const [frameEpoch, setFrameEpoch] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -266,7 +268,7 @@ function LiveHtmlMount(props: LiveHtmlFrameProps & { html: string; origin: strin
           <button
             type="button"
             className="h-8 rounded-lg border border-[var(--sf-hairline-strong)] px-3 text-[13px] text-[var(--sf-text-1)] disabled:opacity-50"
-            disabled={busy}
+            disabled={!mayDrive || busy}
             onClick={() => void revoke()}
           >
             Revoke
@@ -333,6 +335,7 @@ function OriginBanner(props: {
   onApprove: () => void;
   onKeepBlocked: () => void;
 }) {
+  const mayDrive = useMay("drive");
   return (
     <section
       role="region"
@@ -363,7 +366,7 @@ function OriginBanner(props: {
         <button
           type="button"
           className="h-8 rounded-lg border border-[var(--sf-hairline-strong)] px-3 text-[13px] text-[var(--sf-text-1)] disabled:opacity-50"
-          disabled={props.busy || !props.hashKnown}
+          disabled={!mayDrive || props.busy || !props.hashKnown}
           onClick={props.onApprove}
         >
           {props.hashKnown ? "Approve these origins" : "Reload to approve"}

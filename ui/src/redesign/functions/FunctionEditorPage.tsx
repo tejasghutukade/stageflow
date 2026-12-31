@@ -33,6 +33,7 @@ import {
   nextFunctionGeneration,
   saveOrSurfaceConflict,
 } from "./functionsPageModel";
+import { useMay } from "../../access";
 
 type EditorDraft = {
   id: string;
@@ -239,6 +240,7 @@ export function FunctionEditorPage({
   loaded?: FunctionDetail;
   initialKind?: FunctionKind;
 }) {
+  const mayDrive = useMay("drive");
   const [detail, setDetail] = useState<FunctionDetail | null>(loaded ?? null);
   const [draft, setDraft] = useState<EditorDraft>(loaded ? draftFromDetail(loaded) : emptyDraft(initialKind));
   const [issues, setIssues] = useState<FunctionIssue[]>(loaded?.issues ?? []);
@@ -417,7 +419,7 @@ export function FunctionEditorPage({
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        void saveRef.current();
+        if (mayDrive) void saveRef.current();
       }
     };
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -429,7 +431,7 @@ export function FunctionEditorPage({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("beforeunload", onBeforeUnload);
     };
-  }, [dirty]);
+  }, [dirty, mayDrive]);
 
   async function duplicate() {
     if (!detail || !duplicateId?.trim()) return;

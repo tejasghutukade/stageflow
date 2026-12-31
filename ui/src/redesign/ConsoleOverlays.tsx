@@ -7,6 +7,7 @@ import {
 } from "./startRun/StartRunDialog";
 import { navigate, type Route } from "../routes";
 import { RunDialogRouteHost } from "./evals/run/RunDialogRouteHost";
+import { useMay } from "../access";
 
 export type ConsoleOverlaysProps = {
   route: Route;
@@ -25,6 +26,7 @@ export function ConsoleOverlays({
 }: ConsoleOverlaysProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [startRunOpen, setStartRunOpen] = useState(false);
+  const mayDrive = useMay("drive");
   const focusReturnRef = useRef<HTMLElement | null>(null);
   const returnPathRef = useRef("/inbox");
 
@@ -162,14 +164,14 @@ export function ConsoleOverlays({
         onOpenStartRun={openStartRun}
       />
       <StartRunDialog
-        open={startRunOpen}
+        open={startRunOpen && mayDrive}
         onClose={closeStartRun}
         onStarted={onStarted}
         initialTaskPath={initialTaskPath}
         initialPipelinePath={initialPipelinePath}
         initialProjectRoot={initialProjectRoot}
       />
-      <RunDialogRouteHost route={route} />
+      {mayDrive ? <RunDialogRouteHost route={route} /> : null}
     </>
   );
 }

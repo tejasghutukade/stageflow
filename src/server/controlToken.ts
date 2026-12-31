@@ -25,11 +25,15 @@ import { isLoopbackHostname, isLoopbackRemoteAddress } from "./allowedHosts.js";
 import { isEvalInternalPath } from "./evalInternalRoutes.js";
 import { matchLiveViewRoute } from "./liveViewPath.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import { insufficientScopeBody, scopeAllows, type ControlScope } from "../owner/access.js";
 
-export type ControlScope = "read" | "drive";
+export type { ControlScope } from "../owner/access.js";
+
+/** The kind of token that matched. `drive` is the full control token; `tokenAccessScope` gives what it allows. */
+export type TokenKind = "read" | "drive";
 
 export type BearerAuth = {
-  scope: ControlScope;
+  scope: TokenKind;
   caller_id: string;
 };
 
@@ -689,10 +693,31 @@ function isLiveViewRoute(pathname: string): boolean {
   return matchLiveViewRoute(pathname) !== null;
 }
 
+/** Connections, secrets and Host maintenance: nothing about them is readable or writable below `manage`. */
+const MANAGE_ROUTES: readonly RegExp[] = [
+  /^\/api\/connections(\/|$)/,
+  /^\/api\/email\/accounts(\/|$)/,
+  /^\/api\/mcp-secrets(\/|$)/,
+  /^\/api\/providers\/[^/]+\/(login|logout)(\/|$)/,
+  /^\/api\/(backup|archive|update|restore)(\/|$)/,
+];
+
+/** MCP servers, A2A callers, consumer identity, saved logins and Host settings: reading is `read`, changing is `manage`. */
+const MANAGE_CHANGES: readonly RegExp[] = [
+  /^\/api\/project-mcp(\/|$)/,
+  /^\/api\/a2a(\/|$)/,
+  /^\/api\/identity(\/|$)/,
+  /^\/api\/browser\/profiles(\/|$)/,
+  /^\/api\/settings$/,
+  /^\/api\/telemetry(\/|$)/,
+];
+
 export function requiredScopeFor(
   method: string,
   pathname: string,
 ): ControlScope | null {
+  // The token needed to open `/mcp`, as before: the read token cannot. An actor may still narrow a session to
+  // `read`, and each tool asks for its own scope (`mcpToolScope`).
   if (pathname === "/mcp") return "drive";
   if (!pathname.startsWith("/api/")) return null;
   if (isTriggerWebhookRoute(method, pathname)) return null;
@@ -700,14 +725,9 @@ export function requiredScopeFor(
   if (pathname.startsWith("/api/public/chat/")) return null;
   if (isLiveViewRoute(pathname)) return null;
   if (isEvalInternalPath(pathname)) return null;
-  if (
-    pathname === "/api/backup" || pathname.startsWith("/api/backup/") ||
-    pathname === "/api/archive" || pathname.startsWith("/api/archive/") ||
-    pathname === "/api/update" || pathname.startsWith("/api/update/")
-  ) {
-    return "drive";
-  }
+  if (MANAGE_ROUTES.some((route) => route.test(pathname))) return "manage";
   if (method === "GET" || method === "HEAD") return "read";
+  if (MANAGE_CHANGES.some((route) => route.test(pathname))) return "manage";
   return "drive";
 }
 
@@ -723,7 +743,7 @@ export function authenticateBearer(
   if (!match) return undefined;
   const hash = digest(match[1]!);
 
-  type Candidate = { scope: ControlScope; caller_id: string; digest: Buffer };
+  type Candidate = { scope: TokenKind; caller_id: string; digest: Buffer };
   const candidates: Candidate[] = [];
   if (tokens.driveDigest) {
     candidates.push({
@@ -756,12 +776,9 @@ export function authenticateBearer(
   return matched;
 }
 
-function scopeSatisfies(
-  granted: ControlScope,
-  required: ControlScope,
-): boolean {
-  if (required === "read") return granted === "read" || granted === "drive";
-  return granted === "drive";
+/** The control token and named tokens may do everything; the read token reads. */
+export function tokenAccessScope(kind: TokenKind): ControlScope {
+  return kind === "drive" ? "manage" : "read";
 }
 
 export type EnforceBearerResult =
@@ -787,8 +804,8 @@ export function enforceBearerAuth(
     res.end(payload);
     return { ok: false };
   }
-  if (!scopeSatisfies(granted.scope, required)) {
-    const payload = JSON.stringify(denied?.body ?? { error: "Forbidden" });
+  if (!scopeAllows(tokenAccessScope(granted.scope), required)) {
+    const payload = JSON.stringify({ ...insufficientScopeBody(required), ...denied?.body });
     res.writeHead(403, {
       "Content-Type": "application/json; charset=utf-8",
       "Content-Length": Buffer.byteLength(payload),

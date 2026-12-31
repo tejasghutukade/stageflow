@@ -28,6 +28,7 @@ import {
   type LiveViewTarget,
   type LiveViewTicketService,
 } from "../browser/liveViewTickets.js";
+import { callerMay, insufficientScopeBody } from "../owner/access.js";
 import { getRequestOwner } from "../owner/context.js";
 import { ownerScope } from "../owner/ownerScope.js";
 import { readStagePersistedBrowserEnv } from "../browser/stageBrowserEnv.js";
@@ -273,8 +274,13 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       send(res, 400, { error: 'mode must be "view" or "control"' });
       return;
     }
-    const auth = mode === "control" ? enforceBearerAuth(controlTokens, req, res, "drive") : base;
+    const needed = mode === "control" ? "drive" : "read";
+    const auth = mode === "control" ? enforceBearerAuth(controlTokens, req, res, needed) : base;
     if (!auth.ok) return;
+    if (!callerMay(needed)) {
+      send(res, 403, insufficientScopeBody(needed));
+      return;
+    }
 
     let detail;
     try {
@@ -714,6 +720,11 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
         return true;
       }
       const pathPrefix = `/api/runs/${rawRun}/stages/${rawStage}/live-view`;
+      // Sending anything to the page takes `drive`, whatever ticket the browser still holds.
+      if (method === "POST" && action !== "ticket" && !callerMay("drive")) {
+        send(res, 403, insufficientScopeBody("drive"));
+        return true;
+      }
       try {
         if (action === "ticket" && method === "POST") {
           await issueTicket(req, res, target);

@@ -73,7 +73,7 @@ An opted-in caller (`allow_run_stage: true`) has **shell on the Host** (the same
 
 ### Management API
 
-All routes are under `/api/a2a` on the Host. They use the same control tokens as the other Host API routes: `GET` needs the `read` scope, every other method needs `drive`. Errors are `{ "error": "<message>", "code": "<code>" }`. Bodies are JSON, up to 64 KiB.
+All routes are under `/api/a2a` on the Host. They use the same control tokens as the other Host API routes: `GET` needs the `read` scope, every other method needs `manage` (the control token and named tokens are `manage`). Errors are `{ "error": "<message>", "code": "<code>" }`. Bodies are JSON, up to 64 KiB.
 
 | Method and path | Request | Response |
 |---|---|---|

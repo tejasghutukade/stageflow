@@ -1,6 +1,7 @@
 import type { ChannelHost } from "../../channels/host.js";
 import type { ContactInfo } from "../../channels/types.js";
 import type { ConsumerAuthorization } from "../../identity/authorization.js";
+import { runWithoutAccess } from "../../owner/access.js";
 import { runWithOwner } from "../../owner/context.js";
 import { sameOwner, type OwnerScope } from "../../owner/ownerScope.js";
 import type { AgentChatController } from "../chatTurn.js";
@@ -133,10 +134,10 @@ export class OwnerCommunications {
       }
       const unit = this.makeUnit(owner, ownerRoots);
       this.units.set(id, unit);
-      await runWithOwner(owner, async () => {
+      await runWithoutAccess(() => runWithOwner(owner, async () => {
         unit.listeners?.start();
         if (this.options.listen) await unit.delivery.start();
-      }).catch((error: unknown) => this.options.logError(`agent channels failed to start for an owner: ${String(error)}`));
+      })).catch((error: unknown) => this.options.logError(`agent channels failed to start for an owner: ${String(error)}`));
     }
   }
 
@@ -229,7 +230,7 @@ export class OwnerCommunications {
   async deliver(owner: OwnerScope, message: AgentInboundMessage): Promise<InboundResponse> {
     const router = await this.routerFor(owner, message.connectionId);
     if (router === undefined) return { status: 404 };
-    return runWithOwner(owner, () => router.deliver(message));
+    return runWithoutAccess(() => runWithOwner(owner, () => router.deliver(message)));
   }
 
   /** Resume channel turns a restart cut off, in every owner's roots. */
@@ -238,7 +239,7 @@ export class OwnerCommunications {
     let resumed = 0;
     for (const unit of this.units.values()) {
       for (const router of unit.routers.values()) {
-        resumed += await runWithOwner(unit.owner, () => router.resumeInterrupted()).catch((error: unknown) => {
+        resumed += await runWithoutAccess(() => runWithOwner(unit.owner, () => router.resumeInterrupted())).catch((error: unknown) => {
           this.options.logError(`agent resume failed: ${String(error)}`);
           return 0;
         });

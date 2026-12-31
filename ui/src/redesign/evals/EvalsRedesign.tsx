@@ -30,6 +30,7 @@ import {
   saturatedGuidance,
   type EvalFilterTab,
 } from "./evalListModel";
+import { useMay } from "../../access";
 
 const MONO = "font-['Geist_Mono',monospace]";
 const HEAD = "text-xs text-[var(--sf-text-3)]";
@@ -45,6 +46,7 @@ function Key({ children }: { children: string }) {
 }
 
 export function EvalsRedesign({ stage, agent }: { stage?: string; agent?: string }) {
+  const mayDrive = useMay("drive");
   const [data, setData] = useState<EvalListResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -176,14 +178,16 @@ export function EvalsRedesign({ stage, agent }: { stage?: string; agent?: string
             >
               Datasets
             </button>
-            <button
-              type="button"
-              onClick={() => navigate(evalNewPath())}
-              className="flex h-8 items-center gap-2 rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] font-medium text-[var(--sf-ground)]"
-            >
-              <LuPlus className="size-3.5" aria-hidden />
-              New eval
-            </button>
+            {mayDrive ? (
+              <button
+                type="button"
+                onClick={() => navigate(evalNewPath())}
+                className="flex h-8 items-center gap-2 rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] font-medium text-[var(--sf-ground)]"
+              >
+                <LuPlus className="size-3.5" aria-hidden />
+                New eval
+              </button>
+            ) : null}
           </>
         }
       />

@@ -29,6 +29,7 @@ import {
   stageTokenTotals,
   stageWaitingMs,
 } from "./stageUsage";
+import { useMay } from "../../access";
 
 const MONO = "font-['Geist_Mono',monospace]";
 const SECTION_LABEL = "text-[11px] font-medium uppercase tracking-[0.88px] text-[#8b8f98]";
@@ -127,6 +128,7 @@ export function RunStageInspector({
   onOpenEnvelope?: (stageId: string) => void;
   artifactPath?: string | null;
 }) {
+  const mayDrive = useMay("drive");
   useHotkeys(
     [
       {
@@ -295,7 +297,7 @@ export function RunStageInspector({
       ) : null}
       <div className="flex flex-col gap-1 px-4 py-3">
         <span className={`${SECTION_LABEL} mb-1`}>Actions</span>
-        {showRetry ? (
+        {showRetry && mayDrive ? (
           <button
             type="button"
             className={ACTION_ROW}
@@ -310,7 +312,7 @@ export function RunStageInspector({
             ) : null}
           </button>
         ) : null}
-        {showResume ? (
+        {showResume && mayDrive ? (
           <button
             type="button"
             className={ACTION_ROW}
@@ -337,7 +339,7 @@ export function RunStageInspector({
             <span>Open artifact</span>
           </button>
         ) : null}
-        {showAbandon ? (
+        {showAbandon && mayDrive ? (
           <button
             type="button"
             className={ACTION_ROW}

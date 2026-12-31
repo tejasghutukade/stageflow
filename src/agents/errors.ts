@@ -21,6 +21,8 @@ export type AgentErrorCode =
   | "agent.approval_not_pending"
   | "agent.approval_expired"
   | "agent.approval_forbidden"
+  /** The caller's scope is below what this change or approval needs (always `manage`). */
+  | "agent.insufficient_scope"
   | "agent.unbound"
   | "agent.sender_not_allowed"
   | "agent.channel_open_with_tools"
@@ -57,6 +59,7 @@ const STATUS: Partial<Record<AgentErrorCode, number>> = {
   "agent.model_timeout": 504,
   "agent.model_not_found": 422,
   "agent.approval_forbidden": 403,
+  "agent.insufficient_scope": 403,
   "agent.sender_not_allowed": 403,
   "agent.channel_open_with_tools": 409,
 };

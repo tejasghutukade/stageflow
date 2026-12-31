@@ -18,6 +18,7 @@ import {
 } from "../../api";
 import { memoryPath, navigate } from "../../routes";
 import { CardsSection, CoverPanel, DeleteCardDialog, PAGE_LIMIT } from "./MemoryDetailParts";
+import { useMay } from "../../access";
 
 const MONO = "sf-mono";
 
@@ -43,6 +44,7 @@ function failureCode(error: unknown): string | undefined {
 }
 
 export function MemoriesPage({ memoryId, loaded }: { memoryId?: string; loaded?: MemoryPageLoaded }) {
+  const mayDrive = useMay("drive");
   const [memories, setMemories] = useState<MemorySummary[] | null>(null);
   const [detail, setDetail] = useState<MemoryDetail | null>(loaded?.detail ?? null);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -355,19 +357,19 @@ export function MemoriesPage({ memoryId, loaded }: { memoryId?: string; loaded?:
         if (selectedKey && cardBody !== null && !cardLoading && !cardEditing) {
           event.preventDefault();
           setCardDraft(cardBody);
-          setCardEditing(true);
+          if (mayDrive) setCardEditing(true);
           return;
         }
         if (!coverEditing && (!selectedKey || cardBody === null)) {
           event.preventDefault();
           setCoverDraft(detail.body);
-          setCoverEditing(true);
+          if (mayDrive) setCoverEditing(true);
         }
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cardBody, cardDraft, cardEditing, cardLoading, coverDraft, coverEditing, createOpen, deleteOpen, detail, filter, helpOpen, memories, memoryId, selectedKey, visible]);
+  }, [cardBody, cardDraft, cardEditing, cardLoading, coverDraft, coverEditing, createOpen, deleteOpen, detail, filter, helpOpen, mayDrive, memories, memoryId, selectedKey, visible]);
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-[var(--sf-ground)] text-[var(--sf-text-1)]" data-testid="memories-page">
@@ -380,14 +382,16 @@ export function MemoriesPage({ memoryId, loaded }: { memoryId?: string; loaded?:
               A filing cabinet your pipelines and agents keep reading — a cover page for the gist, cards for the details.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] font-medium text-[var(--sf-ground)]"
-          >
-            <LuPlus className="size-3.5" aria-hidden />
-            New memory
-          </button>
+          {mayDrive ? (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] font-medium text-[var(--sf-ground)]"
+            >
+              <LuPlus className="size-3.5" aria-hidden />
+              New memory
+            </button>
+          ) : null}
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
@@ -564,6 +568,7 @@ function MemoryRail({
 }
 
 function MemoryEmpty({ onCreate, onHelp }: { onCreate: () => void; onHelp: () => void }) {
+  const mayDrive = useMay("drive");
   return (
     <div className="flex min-w-0 flex-1 items-center justify-center px-7 py-10">
       <div className="flex w-[560px] max-w-full flex-col items-center gap-6">
@@ -577,14 +582,16 @@ function MemoryEmpty({ onCreate, onHelp }: { onCreate: () => void; onHelp: () =>
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onCreate}
-            className="flex h-8 items-center gap-1.5 rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] font-medium text-[var(--sf-ground)]"
-          >
-            <LuPlus className="size-3.5" aria-hidden />
-            Create your first memory
-          </button>
+          {mayDrive ? (
+            <button
+              type="button"
+              onClick={onCreate}
+              className="flex h-8 items-center gap-1.5 rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] font-medium text-[var(--sf-ground)]"
+            >
+              <LuPlus className="size-3.5" aria-hidden />
+              Create your first memory
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onHelp}

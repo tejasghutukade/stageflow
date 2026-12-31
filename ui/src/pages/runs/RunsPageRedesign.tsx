@@ -21,6 +21,7 @@ import {
   RunsTableRow,
 } from "../../redesign/runs/RunsTableRow";
 import { RUNS_COL_HEADER } from "../../redesign/runs/runsTableLayout";
+import { useMay } from "../../access";
 
 function flattenGroups(
   groups: ReturnType<typeof groupRunsForDisplay>,
@@ -55,6 +56,7 @@ export function RunsPageRedesign({
   onOpen: (runId: string) => void;
   onNew: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const { snapshot, error, loading } = useRunCatalog();
   const catalog = useRunCatalogHandle();
   const [filter, setFilter] = useState<RunsDisplayFilter>("all");
@@ -190,7 +192,7 @@ export function RunsPageRedesign({
       {
         key: "r",
         scope: "runs",
-        when: () => Boolean(selected?.failed_stage_id),
+        when: () => mayDrive && Boolean(selected?.failed_stage_id),
         handler: (e) => {
           e.preventDefault();
           if (selected) void retryRun(selected);
@@ -234,9 +236,11 @@ export function RunsPageRedesign({
             <button type="button" className="sf-btn sf-btn--secondary" disabled>
               Filter
             </button>
-            <button type="button" className="sf-btn sf-btn--primary" onClick={onNew}>
-              Start a run
-            </button>
+            {mayDrive ? (
+              <button type="button" className="sf-btn sf-btn--primary" onClick={onNew}>
+                Start a run
+              </button>
+            ) : null}
           </>
         }
       />

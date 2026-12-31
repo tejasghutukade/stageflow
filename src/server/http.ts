@@ -84,7 +84,8 @@ import { handleArtifactRoutes } from "./artifactRoutes.js";
 import { EmailTriggers } from "../email/triggers.js";
 import { bootstrapStageflowHost, type StageflowHostBootstrap, type StageflowHostOptions } from "./bootstrap.js";
 import { assertAllowedHttpAccess, isPublicChatApiPath, resolveAllowedHosts, type AllowedHosts } from "./allowedHosts.js";
-import { enforceBearerAuth, loadControlTokens, requiredScopeFor, type ControlTokens } from "./controlToken.js";
+import { enforceBearerAuth, loadControlTokens, requiredScopeFor, tokenAccessScope, type ControlTokens } from "./controlToken.js";
+import { insufficientScopeBody, narrowerScope, runWithAccess, runWithoutAccess, scopeAllows } from "../owner/access.js";
 import { createHttpHost, DEFAULT_PORT, json, type HttpHostEnvelope, type HttpHostRouteContext } from "./createHttpHost.js";
 import { handleApiHealth, type HostActivity } from "./healthSurfaces.js";
 import { installShutdownController, makeDrainableHostFromOptional, type ShutdownController } from "./shutdown.js";
@@ -219,6 +220,10 @@ async function serveStatic(
   res.writeHead(200, { "Content-Type": contentTypeFor(filePath) });
   res.end(data);
   return true;
+}
+
+function isUpdatePath(pathname: string): boolean {
+  return pathname === "/api/update" || pathname.startsWith("/api/update/");
 }
 
 function isCredentialMutatingApi(method: string, pathname: string): boolean {
@@ -425,7 +430,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
     hostTimers.agentSchedule.reconcile = (timer) => agentScheduleSource.reconcile(timer);
     hostTimers.agentSchedule.fire = (timer) => agentScheduleSource.fire(timer);
   }
-  void agentScheduleSource
+  void runWithoutAccess(() => agentScheduleSource
     ?.start(async (event) => {
       await runsGetCall(() =>
         agentHost!.chat.send({
@@ -439,7 +444,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
     .then(() => ownTimerDriver?.start())
     .catch((err: unknown) => {
       console.error(`agent schedule start failed: ${err instanceof Error ? err.message : String(err)}`);
-    });
+    }));
   const workshopPin = deps.workshopPin;
   const operatorHost =
     workshopOperatorHost ??
@@ -536,19 +541,25 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
             req,
             res,
             scope,
-            pathname === "/api/update" || pathname.startsWith("/api/update/")
-              ? { body: { code: "update_not_allowed", error: "Forbidden" } }
-              : undefined,
+            isUpdatePath(pathname) ? { body: { code: "update_not_allowed" } } : undefined,
           );
           if (!authResult.ok) return true;
           const auth = requestAuthFromBearer(authResult.auth, "rest");
-          const owner = await resolveRequestOwner(
+          const resolved = await resolveRequestOwner(
             boot.ownerResolver,
             { surface: "rest", callerId: auth?.caller_id ?? null, request: req },
             res,
           );
-          if (owner === undefined) return true;
-          return runWithRequestAuth(auth, () => runWithOwner(owner, () => handleOperatorRequest()));
+          if (resolved === undefined) return true;
+          const { owner, actor } = resolved;
+          const tokenScope = authResult.auth ? tokenAccessScope(authResult.auth.scope) : "manage";
+          const granted = narrowerScope(tokenScope, actor?.scope ?? "manage");
+          if (!scopeAllows(granted, scope)) {
+            json(res, 403, { ...insufficientScopeBody(scope), ...(isUpdatePath(pathname) ? { code: "update_not_allowed" } : {}) });
+            return true;
+          }
+          const access = { scope: granted, ...(actor ? { actor } : {}) };
+          return runWithRequestAuth(auth, () => runWithAccess(access, () => runWithOwner(owner, () => handleOperatorRequest())));
         }
       }
 
@@ -585,8 +596,14 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
         if (!agentHost) { json(res, 503, { code: "web_chat.unavailable" }); return true; }
         return await runWithOwner(deps.hostOwner, () => runsGetCall(() => agentHost.publicChat.handle(req, res, method, pathname)));
       }
-      const owner = await resolveRequestOwner(boot.ownerResolver, { surface: "rest", callerId: null, request: req }, res);
-      if (owner === undefined) return true;
+      const resolved = await resolveRequestOwner(boot.ownerResolver, { surface: "rest", callerId: null, request: req }, res);
+      if (resolved === undefined) return true;
+      const { owner, actor } = resolved;
+      // Live view checks its own token or ticket; the person behind the request still limits it. A webhook
+      // sender is not a person, so nothing else here is limited.
+      if (actor && isLiveViewPath(pathname)) {
+        return runWithAccess({ scope: actor.scope, actor }, () => runWithOwner(owner, () => handleOperatorRequest()));
+      }
       return runWithOwner(owner, () => handleOperatorRequest());
 
       async function handleOperatorRequest(): Promise<boolean> {

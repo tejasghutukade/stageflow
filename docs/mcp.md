@@ -36,13 +36,13 @@ Sessions enable run **resource subscribe** and `notifications/resources/updated`
 
 ### Backup, export, and restore
 
-Backup and whole-store restore stay on the HTTP API (drive token). Per-run export is available over MCP and HTTP; whole-instance export remains HTTP-only:
+Backup and whole-store restore stay on the HTTP API (`manage` scope). Per-run export is available over MCP and HTTP; whole-instance export remains HTTP-only:
 
-- `POST /api/backup` / `GET /api/backup/<name>` — drive scope (archives may contain credentials)
+- `POST /api/backup` / `GET /api/backup/<name>` — manage scope (archives may contain credentials)
 - MCP `get_run` with `view: export` / `GET /api/runs/<id>/export` — read scope (single-run `projectRun` + `run_manifest`)
 - `GET /api/runs/<id>/debug-bundle` — read scope (capped redacted post-mortem; CLI `sf debug-run`; no MCP tool)
 - `GET /api/export` — read scope (NDJSON whole-instance export)
-- `POST /api/restore` — drive scope; stages a restore and drains the Host
+- `POST /api/restore` — manage scope; stages a restore and drains the Host
 
 See [Docker and self-hosting](docker.md) and [CLI reference](cli-reference.md).
 
@@ -74,8 +74,8 @@ After a successful `POST /api/restore` is applied at boot, the staged archive un
 |-----|------|
 | `STAGEFLOW_ALLOWED_HOSTS` | Extra hostnames/IPs (optional `:port`). Unset → loopback only. Loopback always allowed. `*` rejected. |
 | `STAGEFLOW_REQUIRE_CONTROL_TOKEN` | `1` turns on generation of `$STAGEFLOW_HOME/control-token`. Same switch as `require_control_token: true` in `$STAGEFLOW_HOME/config.yaml`. Off by default. |
-| `STAGEFLOW_CONTROL_TOKEN` / `_FILE` | Bearer **drive** scope (implies read). `caller_id` **`default`**. Setting one turns bearer auth on. Required when bind is non-loopback, unless generation is on or `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1`. With both set, generation wins. |
-| `STAGEFLOW_CONTROL_TOKEN_<NAME>` / `_FILE` | Named **drive** token. `caller_id` is `<NAME>` lowercased. `NAME` must not be empty or `FILE` (so `_FILE` stays the default-token file pointer). |
+| `STAGEFLOW_CONTROL_TOKEN` / `_FILE` | Bearer **manage** scope (implies drive and read). `caller_id` **`default`**. Setting one turns bearer auth on. Required when bind is non-loopback, unless generation is on or `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1`. With both set, generation wins. |
+| `STAGEFLOW_CONTROL_TOKEN_<NAME>` / `_FILE` | Named **manage** token. `caller_id` is `<NAME>` lowercased. `NAME` must not be empty or `FILE` (so `_FILE` stays the default-token file pointer). |
 | `STAGEFLOW_READ_TOKEN` / `_FILE` | Bearer **read** scope only (`caller_id` **`default`**). Singular — there is no `READ_TOKEN_<NAME>`. |
 
 Send `Authorization: Bearer <token>` on protected requests. The Host digests the presented bearer once and compares it against **every** configured token digest (constant-time; no early-return oracle).
@@ -96,16 +96,53 @@ When a caller is at its quota but the Host still has global slots, the start is 
 
 CLI starts are unattributed (`surface: cli`, null `caller_id`). MCP/REST stamp `caller_id` from the authenticated bearer only — never from body, query, or tool args. `get_run` (omit `runId`) / `GET /api/runs?caller_id=` filter by stored attribution.
 
+### Scopes {#scopes}
+
+Since 0.73.76 a request has one of three scopes. Each includes the ones above it in this table.
+
+| Scope | Allows |
+|-------|--------|
+| `read` | See everything the owner has |
+| `drive` | Also create, edit and run, and answer gates |
+| `manage` | Also connections, secrets, MCP servers, A2A callers, consumer identity and Host settings |
+
+The control token and named tokens are `manage`; `STAGEFLOW_READ_TOKEN` is `read`. An embedded Host can name the person behind a request and narrow them further ([Who is asking](embedding-a-host.md#who-is-asking)). With no token configured, every request is `manage`.
+
 | Surface | Scope |
 |---------|-------|
 | `GET`/`HEAD` `/api/*` | `read` |
 | Mutating `/api/*` (`POST`/`PUT`/`PATCH`/`DELETE`) | `drive` |
-| `/mcp` (any method) | `drive` |
+| `/api/connections*`, `/api/email/accounts*`, `/api/mcp-secrets*`, `/api/backup*`, `/api/archive*`, `/api/update*`, `POST /api/restore`, provider login and logout, `/api/console-login/mint` (any method) | `manage` |
+| Mutating `/api/project-mcp*`, `/api/a2a/*`, `/api/identity*`, `/api/browser/profiles*`, `/api/settings`, `/api/telemetry*` | `manage` |
+| `/mcp` | A `manage` token, as before (the read token is refused). Each tool then needs its own scope |
 | `GET /api/health` | `read` (a missing bearer is 401). Open probes: `/livez`, `/readyz`, `/api/auth-hint`, `/api/console-login` |
-| A2A (`/a2a*`, agent card) | Unchanged (own per-caller tokens) |
+| A2A (`/a2a*`, agent card) | Own per-caller tokens |
 | Static console files | Ungated |
 
-Missing/malformed credentials → `401` + `WWW-Authenticate: Bearer`. Valid token, wrong scope → `403`. Host/Origin failures → `403` before bearer checks.
+Some requests need more than their route:
+
+- setting a webhook trigger's secret needs `manage`;
+- writing a project's `connections.yaml` or `a2a.yaml` through the catalog needs `manage`, and so does reading `connections.yaml`, through the catalog or a run's checkout (its diffs leave the file out);
+- live view: watching is `read`; taking control, input and navigation are `drive`.
+
+Over MCP, `tools/list` names only the tools the request may call. Calling another answers an error result `{ "error": "insufficient_scope", "code": "insufficient_scope", "required_scope": "drive", "status": 403 }`.
+
+| Scope | Tools |
+|-------|-------|
+| `read` | `get_started`, `list_catalog`, `validate`, `read_pipeline`, `get_run`, `run_stats`, `get_stage`, `run_files`, `wait_run`, `list_waiting`, `get_trigger`, `get_agent`, `get_agent_session`, `get_memory`, `get_eval`, `get_eval_run`, `get_eval_results`, `compare_eval_runs`, `get_eval_failures`, `get_function`, `get_artifact` |
+| `manage` | `get_connection`, `save_connection`, `test_connection`, `remove_connection`, `probe_project_mcp`, and `validate` with `kind: connection_recipient` |
+| `drive` | Every other tool |
+
+The Guide and project agents call these tools with the scope of the person who is talking to them. Scheduled turns, channel messages and public web chat have no person behind them and are not limited by one. What they may do is settled when the agent is written:
+
+- creating, saving, enabling or restoring an agent that is granted a `manage` tool, or that delegates to such an agent, needs `manage`. That includes `probe_project_mcp`, which the `discover` group holds. Turning it off or archiving it needs `drive`;
+- an agent with no such tool stays at `drive` for its Stageflow tool calls in turns no person started;
+- publishing a channel to a revision of an agent that holds `manage` tools needs `manage`, over HTTP and MCP. `sf publish` writes the local data directory as its operating system user and has no scope;
+- approving a paused `manage` tool needs `manage`, and so does approving `save_agent`, `set_agent_enabled`, `agent_chat` or `publish_channel` for an agent that holds `manage` tools. Denying needs `drive`.
+
+A scope limits what a request asks the Host to do. It is not a sandbox: someone with `drive` can author and run stages and agents that execute shell commands as the Host's operating system user, and that shell can read the Host's files.
+
+Missing/malformed credentials → `401` + `WWW-Authenticate: Bearer`. Valid token or actor, scope too low → `403` with `{ "error": "insufficient_scope", "code": "insufficient_scope", "required_scope": "<scope>" }` (`/api/update*` keeps `code: "update_not_allowed"`). Host/Origin failures → `403` before bearer checks. Audit records carry `actor_id` when an actor is known.
 
 For curl, scripts, and MCP client `headers`, export the drive token from the Host's file (the CLI reads the same path when the env vars are unset):
 
@@ -444,7 +481,7 @@ In a container, anything that is CLI-only means `docker exec`. A remote harness 
 | `sf skills install` | **`docker exec` / image bake only** for durable host skills. Prefer **run-scoped skills** on `start_run` (`skills` param) for harnesses. | Install copies into `.pi/skills` on disk (operator or derived-image path). Harnesses should ship skill bytes with the start call — not install into the container. Use `list_catalog` with `kind: skills` to inspect resolution (run \| checkout \| host). |
 | `sf eval engine install` | **`docker exec` / laptop only** (the Docker image bakes the engine in). | It runs `npm install` of a ~1.2 GB package into `$STAGEFLOW_HOME/eval-engine/`. A network call that installs software is not something a tool request should trigger. A missing engine makes `run_eval` fail `EVAL_ENGINE_UNAVAILABLE`. |
 | `sf a2a validate` / `list` / `add-caller` | **`docker exec` only** for file-based validate and `add-caller`. Read surface: `GET /api/a2a/status` (`read` scope). | These read or write the deployment file directly. |
-| `sf a2a enable` / `caller` / `publication` / `reload` | **Not MCP.** HTTP management API under `/api/a2a` (`read` for GET, `drive` otherwise), also reachable from the CLI. See [A2A — management API](a2a.md#management-api). | Changes apply live (no restart). A caller token is returned once, so it is a console/CLI action, not a tool result an agent harness would keep. |
+| `sf a2a enable` / `caller` / `publication` / `reload` | **Not MCP.** HTTP management API under `/api/a2a` (`read` for GET, `manage` otherwise), also reachable from the CLI. See [A2A — management API](a2a.md#management-api). | Changes apply live (no restart). A caller token is returned once, so it is a console/CLI action, not a tool result an agent harness would keep. |
 | Provider login — API key | **No MCP login tool.** Configure at Host boot via `STAGEFLOW_PROVIDER_<ID>_API_KEY` / `_FILE` ([Providers](providers.md#non-interactive-host-boot-credentials)). | Container path is env/file at boot (Slot 7), not an interactive MCP call. `list_catalog` with `kind: providers` remains read-only inspect. |
 | Provider login — OAuth | **`docker exec` only.** | Terminal- or browser-driven flow; no headless paste-code API. Once-per-deployment operator action. |
 | `sf export-run` / `sf debug-run` | **Remote when Host is up:** MCP `get_run` with `view: export` and HTTP `GET /api/runs/<id>/export` (read) for a single-run export. Debug bundle: HTTP `GET /api/runs/<id>/debug-bundle` (read) or CLI `sf debug-run` (no MCP tool). Whole-instance: `GET /api/export`. | CLI/`docker exec` remains available for scripts or when the Host is down. |

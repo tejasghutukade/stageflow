@@ -22,6 +22,7 @@ import {
 import { datasetIdOf } from "./runDialogModel";
 import { readCompareIntent } from "./runDialogStore";
 import { loadCases } from "./useRunDialogData";
+import { useMay } from "../../../access";
 
 type PollState = {
   run: EvalRunDetail | null;
@@ -185,6 +186,7 @@ export function EvalRunPage({
   repeat?: number;
   drawerTab?: "transcript";
 }) {
+  const mayDrive = useMay("drive");
   const { run, results, error, refresh } = useEvalRunPolling(evalId, runNumber);
   const cases = useCases(run);
   const [now, setNow] = useState(() => Date.now());
@@ -263,7 +265,7 @@ export function EvalRunPage({
             <StatusChip status={run.status} />
           </>
         }
-        actions={<StopButton busy={stopping} onClick={() => setConfirming(true)} />}
+        actions={mayDrive ? <StopButton busy={stopping} onClick={() => setConfirming(true)} /> : undefined}
       />
       {stopError ? (
         <p className="px-5 pt-3 text-xs text-[var(--sf-fail)]" role="alert">

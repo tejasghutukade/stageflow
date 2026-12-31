@@ -16,6 +16,7 @@ import {
   type SessionRow,
 } from "./overviewModel";
 import { agentSessionPath, runStreamPath } from "../../routes";
+import { useMay } from "../../access";
 
 const MONO = "font-['Geist_Mono',monospace]";
 
@@ -96,6 +97,7 @@ export type NeedsYouCardProps = {
 };
 
 export function NeedsYouCard({ rows, failed, busyKey, error, onDecide, onRetry }: NeedsYouCardProps) {
+  const mayDrive = useMay("drive");
   const clear = rows.length === 0 && failed.length === 0;
   return (
     <Card accent={rows.length > 0 ? "needs" : undefined} className="min-h-[200px] flex-1">
@@ -133,17 +135,21 @@ export function NeedsYouCard({ rows, failed, busyKey, error, onDecide, onRetry }
             </a>
           ) : (
             <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                className={`${BTN} bg-[#4cc38a1f] font-semibold text-[var(--sf-ok)]`}
-                disabled={busyKey === row.key}
-                onClick={() => onDecide(row, "approve")}
-              >
-                Accept
-              </button>
-              <button type="button" className={BTN_GHOST} disabled={busyKey === row.key} onClick={() => onDecide(row, "deny")}>
-                Reject
-              </button>
+              {mayDrive ? (
+                <button
+                  type="button"
+                  className={`${BTN} bg-[#4cc38a1f] font-semibold text-[var(--sf-ok)]`}
+                  disabled={busyKey === row.key}
+                  onClick={() => onDecide(row, "approve")}
+                >
+                  Accept
+                </button>
+              ) : null}
+              {mayDrive ? (
+                <button type="button" className={BTN_GHOST} disabled={busyKey === row.key} onClick={() => onDecide(row, "deny")}>
+                  Reject
+                </button>
+              ) : null}
               <a href={`#${agentSessionPath(row.agentId, row.sessionId)}`} className={BTN_GHOST}>
                 Open
               </a>
@@ -164,7 +170,7 @@ export function NeedsYouCard({ rows, failed, busyKey, error, onDecide, onRetry }
           <a href={`#${runStreamPath(row.runId)}`} className={BTN_GHOST}>
             Open
           </a>
-          {row.stageId ? (
+          {row.stageId && mayDrive ? (
             <button
               type="button"
               className={`${BTN} bg-[#f2645a1f] font-semibold text-[var(--sf-fail)]`}

@@ -1,4 +1,5 @@
 import { getRequestOwner } from "../owner/context.js";
+import { insufficientScopeBody } from "../owner/access.js";
 import { agentInboundPath } from "../agents/communications/inboundPath.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
@@ -433,6 +434,8 @@ export async function handleAgentRoutes(
         json(res, 400, { code: "agent.invalid", message: "Malformed path" });
       } else if (error instanceof HostNotAcceptingError) {
         json(res, error.status, { code: error.code, error: error.message });
+      } else if (isAgentError(error) && error.code === "agent.insufficient_scope") {
+        json(res, 403, insufficientScopeBody("manage"));
       } else if (isAgentError(error)) {
         json(res, error.httpStatus, {
           code: error.code,

@@ -3,6 +3,7 @@ import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
+import { callerMay, insufficientScopeBody } from "../owner/access.js";
 import { getRequestOwner, runWithOwner } from "../owner/context.js";
 import type { OwnerRoots } from "../agents/ownerRoots.js";
 import {
@@ -218,6 +219,10 @@ export async function handleTriggerRoutes(
       return true;
     }
     if (secretReq.secret !== undefined) {
+      if (!callerMay("manage")) {
+        json(res, 403, insufficientScopeBody("manage"));
+        return true;
+      }
       const withRef = eventWithStoreSecretRef(parsed.kind, parsed.event, parsed.id);
       if (!withRef.ok) {
         json(res, withRef.status, { error: withRef.error });
@@ -597,6 +602,10 @@ export async function handleTriggerRoutes(
       return true;
     }
     if (secretReq.secret !== undefined) {
+      if (!callerMay("manage")) {
+        json(res, 403, insufficientScopeBody("manage"));
+        return true;
+      }
       const withRef = eventWithStoreSecretRef(parsed.kind, parsed.event, id);
       if (!withRef.ok) {
         json(res, withRef.status, { error: withRef.error });

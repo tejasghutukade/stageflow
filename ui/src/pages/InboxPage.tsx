@@ -35,6 +35,8 @@ import {
 import { nextGateIndex } from "../redesign/inbox/inboxViews";
 import { useHotkeys } from "../redesign/keys";
 import { useStageRetry } from "../stageAction";
+import { ScopeGate } from "../ScopeGate";
+import { useMay } from "../access";
 
 const START_FRESH_CONFIRM =
   "Start a new run from the beginning? The failed run stays in history.";
@@ -54,6 +56,7 @@ export function InboxPage({
   onAgentApprovalDecided?: () => void;
   onOpenAgentSession?: (agentId: string, sessionId: string) => void;
 }) {
+  const mayDrive = useMay("drive");
   const catalog = useRunCatalogHandle();
   const { snapshot, error, loading } = useRunCatalog();
   const [tab, setTab] = useState<InboxTab>(() => parseInboxTabFromHash());
@@ -222,6 +225,7 @@ export function InboxPage({
         key: "r",
         scope: "inbox",
         when: () =>
+          mayDrive &&
           tab === "failed" &&
           Boolean(selectedRun?.failed_stage_id) &&
           !retryingStageIds.has(selectedRun!.failed_stage_id!),
@@ -249,7 +253,7 @@ export function InboxPage({
       {
         key: "1",
         scope: "inbox-gate",
-        when: () => Boolean(gateHotkeys && !gateHotkeys.locked),
+        when: () => Boolean(mayDrive && gateHotkeys && !gateHotkeys.locked),
         handler: (e) => {
           e.preventDefault();
           gateHotkeys?.accept();
@@ -259,7 +263,7 @@ export function InboxPage({
         key: "3",
         scope: "inbox-gate",
         when: () =>
-          Boolean(gateHotkeys && !gateHotkeys.locked && gateHotkeys.canReject),
+          Boolean(mayDrive && gateHotkeys && !gateHotkeys.locked && gateHotkeys.canReject),
         handler: (e) => {
           e.preventDefault();
           gateHotkeys?.reject();
@@ -345,40 +349,46 @@ export function InboxPage({
             loading={loading}
           />
           {tab === "needs" && selectedApproval ? (
-            <AgentApprovalFocusPane
-              approval={selectedApproval}
-              index={selectedIndex >= 0 ? selectedIndex : 0}
-              total={needs.length}
-              onDecided={() => {
-                selectionIndexRef.current = selectedIndex >= 0 ? selectedIndex : 0;
-                onAgentApprovalDecided?.();
-              }}
-              onOpenSession={(agentId, sessionId) => onOpenAgentSession?.(agentId, sessionId)}
-              onRegisterHotkeys={setGateHotkeys}
-            />
+            <ScopeGate need="drive">
+              <AgentApprovalFocusPane
+                approval={selectedApproval}
+                index={selectedIndex >= 0 ? selectedIndex : 0}
+                total={needs.length}
+                onDecided={() => {
+                  selectionIndexRef.current = selectedIndex >= 0 ? selectedIndex : 0;
+                  onAgentApprovalDecided?.();
+                }}
+                onOpenSession={(agentId, sessionId) => onOpenAgentSession?.(agentId, sessionId)}
+                onRegisterHotkeys={setGateHotkeys}
+              />
+            </ScopeGate>
           ) : null}
           {tab === "needs" && !selectedApproval ? (
-            <GateFocusPane
-              run={selectedRun}
-              index={selectedIndex >= 0 ? selectedIndex : 0}
-              total={needs.length}
-              onOpenRun={onOpen}
-              onRegisterHotkeys={setGateHotkeys}
-              onAnswered={() => {
-                selectionIndexRef.current = selectedIndex >= 0 ? selectedIndex : 0;
-              }}
-            />
+            <ScopeGate need="drive">
+              <GateFocusPane
+                run={selectedRun}
+                index={selectedIndex >= 0 ? selectedIndex : 0}
+                total={needs.length}
+                onOpenRun={onOpen}
+                onRegisterHotkeys={setGateHotkeys}
+                onAnswered={() => {
+                  selectionIndexRef.current = selectedIndex >= 0 ? selectedIndex : 0;
+                }}
+              />
+            </ScopeGate>
           ) : null}
           {tab === "failed" ? (
-            <FailedFocusPane
-              run={selectedRun}
-              onOpenRun={onOpen}
-              onRetry={(stageId) => void retry(stageId)}
-              onStartFresh={onStartFresh}
-              onDismiss={onDismissFailed}
-              retrying={retrying}
-              rerunning={rerunning}
-            />
+            <ScopeGate need="drive">
+              <FailedFocusPane
+                run={selectedRun}
+                onOpenRun={onOpen}
+                onRetry={(stageId) => void retry(stageId)}
+                onStartFresh={onStartFresh}
+                onDismiss={onDismissFailed}
+                retrying={retrying}
+                rerunning={rerunning}
+              />
+            </ScopeGate>
           ) : null}
           {tab === "done_today" ? <DoneFocusPane run={selectedRun} /> : null}
         </>
