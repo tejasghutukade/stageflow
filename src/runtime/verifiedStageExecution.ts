@@ -26,6 +26,8 @@ import {
   resolveStageCheckoutBaseline,
 } from "./completionCheckoutBaseline.js";
 import { createGitCheckoutCapability } from "./gitCheckoutCapability.js";
+import { buildEnv } from "../git/exec.js";
+import { isConfinedOwner, runWithOwner } from "../owner/context.js";
 import type { BrowserRunner } from "../browser/browserHost.js";
 import { readStagePersistedBrowserEnv } from "../browser/stageBrowserEnv.js";
 import { defaultBrowserRunner } from "../browser/browserTeardown.js";
@@ -103,6 +105,10 @@ export function verifyCommandExecutor(options: {
 function checkoutExecutor(checkoutRoot: string, id: string, owner: OwnerScope): ToolExecutor {
   return createLocalToolExecutor({
     workspace: { owner, id, root: checkoutRoot },
+    // Another owner's snapshot runs git as `runGit` does for them; git runs what the checkout's configuration names.
+    ...(isConfinedOwner(owner)
+      ? { spawnHook: (context) => ({ ...context, env: runWithOwner(owner, () => buildEnv()) }) }
+      : {}),
   });
 }
 

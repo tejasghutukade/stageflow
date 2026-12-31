@@ -1,6 +1,7 @@
 import { LuChevronRight, LuPlay } from "react-icons/lu";
 import { evalRunPath, navigate } from "../../routes";
 import type { EvalRowModel, EvalTone, TrendDot } from "./evalListModel";
+import { useMay } from "../../access";
 
 const MONO = "font-['Geist_Mono',monospace]";
 
@@ -60,6 +61,7 @@ export function EvalRow({
   onOpen: () => void;
   onRun: () => void;
 }) {
+  const mayDrive = useMay("drive");
   return (
     <div
       role="row"
@@ -155,7 +157,7 @@ export function EvalRow({
         <span className="whitespace-nowrap text-[13px] text-[var(--sf-text-1)]">{row.status.label}</span>
       </div>
       <span className="block w-[52px] shrink-0">
-        {row.canRun ? (
+        {row.canRun && mayDrive ? (
           <button
             type="button"
             aria-label={`Run ${row.id}`}

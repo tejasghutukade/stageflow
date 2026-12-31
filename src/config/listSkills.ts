@@ -1,6 +1,7 @@
 import { access, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { resolveBuiltinSkillFile } from "./builtinSkills.js";
+import { isCapabilityEnabled } from "../server/hostCapabilities.js";
 import {
   DefaultResourceLoader,
   SettingsManager,
@@ -112,6 +113,9 @@ async function openSkillCatalogLoader(
     cwd: options.cwd,
     agentDir: options.agentDir,
     settingsManager,
+    // An extension is code, and an MCP adapter starts command servers as it loads, before any entry rule
+    // applies. Skills, those of Pi packages included, are read from files either way.
+    noExtensions: !isCapabilityEnabled("local_tool_servers"),
   });
   await loader.reload();
   return loader;

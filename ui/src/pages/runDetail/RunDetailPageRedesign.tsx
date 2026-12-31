@@ -52,6 +52,8 @@ import { StageRunEvalBanner } from "../../redesign/evals/StageRunEvalBanner";
 import { RunCatalogSnapshotDialog } from "../../redesign/runs/RunCatalogSnapshotDialog";
 import { RunDetailPaneDivider } from "./RunDetailPaneDivider";
 import { useRunDetailWorkSplit } from "./runDetailPaneSplit";
+import { ScopeGate } from "../../ScopeGate";
+import { useMay } from "../../access";
 
 export function RunDetailPageRedesign({
   runId,
@@ -70,6 +72,7 @@ export function RunDetailPageRedesign({
   onOpenArtifact: (path: string) => void;
   onOpenEnvelope: (stageId: string) => void;
 }) {
+  const mayDrive = useMay("drive");
   const { snapshot } = useRunCatalog();
   const health = snapshot.health;
   const catalog = useRunCatalogHandle();
@@ -482,8 +485,8 @@ export function RunDetailPageRedesign({
                   history={verification}
                   error={verificationError}
                   recovering={manualRecoveryBusy}
-                  onRecover={(guidance) => void recoverStage(stage.stage_id, guidance)}
-                  onStop={() => void stopStageRecovery(stage.stage_id)}
+                  onRecover={mayDrive ? (guidance) => void recoverStage(stage.stage_id, guidance) : undefined}
+                  onStop={mayDrive ? () => void stopStageRecovery(stage.stage_id) : undefined}
                 />
               </div>
             ) : null}
@@ -539,11 +542,13 @@ export function RunDetailPageRedesign({
               }}
             />
             {workspace.showFeedbackDecide && workspace.feedbackDecide ? (
-              <FeedbackDecidePanel
-                runId={runId}
-                decide={workspace.feedbackDecide}
-                onSuccess={onStageActionSuccess}
-              />
+              <ScopeGate need="drive">
+                <FeedbackDecidePanel
+                  runId={runId}
+                  decide={workspace.feedbackDecide}
+                  onSuccess={onStageActionSuccess}
+                />
+              </ScopeGate>
             ) : null}
           </div>
         ) : null}

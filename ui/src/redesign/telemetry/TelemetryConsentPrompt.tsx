@@ -19,8 +19,10 @@ import {
   patchAfterTelemetrySubmit,
   telemetrySubmitOutcome,
 } from "./telemetryPromptDecision";
+import { useMay } from "../../access";
 
 export function TelemetryConsentPrompt() {
+  const mayManage = useMay("manage");
   const [gateOpen, setGateOpen] = useState(wasControlTokenRequired);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState(false);
@@ -63,7 +65,7 @@ export function TelemetryConsentPrompt() {
     };
   }, [gateOpen]);
 
-  const visible = !gateOpen &&
+  const visible = mayManage && !gateOpen &&
     shouldShowTelemetryPrompt({ loading, error: fetchError, state: consent, dismissed });
 
   const submit = useCallback(async (enabled: boolean) => {

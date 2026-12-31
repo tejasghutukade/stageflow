@@ -20,6 +20,7 @@ import { ArtifactViewContent } from "./ArtifactView";
 import type { StaticPreview } from "./renderers/previewModel";
 import type { LivePreviewInput } from "./livePreview";
 import type { LiveHtmlFrameProps } from "./liveHtml/LiveHtmlFrame";
+import { useMay } from "../../access";
 
 function MetaLine({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -409,6 +410,7 @@ export function ArtifactDetailPage({
   projectRoot?: string;
   version?: number;
 }) {
+  const mayDrive = useMay("drive");
   const model = useArtifactViewModel({ ownerKey, id, projectRoot, version });
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -455,7 +457,7 @@ export function ArtifactDetailPage({
       onOpenVersion={(next) => navigate(artifactDetailPath(ownerKey, id, projectRoot, next))}
       viewing={model.viewing}
       onViewLatest={() => navigate(artifactDetailPath(ownerKey, id, projectRoot))}
-      canDelete={record.origin === "published"}
+      canDelete={mayDrive && record.origin === "published"}
       onDelete={() => setConfirming(true)}
       confirmDelete={confirm}
       onCancelDelete={() => setConfirming(false)}
@@ -468,8 +470,8 @@ export function ArtifactDetailPage({
       refreshError={model.refreshError}
       updatedAgo={model.updatedAgo}
       autoNote={model.autoNote}
-      onRefresh={model.onRefresh}
-      onReviewOrigins={model.onReviewOrigins}
+      onRefresh={mayDrive ? model.onRefresh : undefined}
+      onReviewOrigins={mayDrive ? model.onReviewOrigins : undefined}
       livePreview={model.livePreview}
       liveHtml={model.liveHtml}
       onConfirmDelete={() => {

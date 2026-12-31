@@ -41,9 +41,13 @@ await host.close();
 | `stores.memories` | `MemoryStorePort`: memories (each one's cover, cards and the copy kept before the last write), per owner. The console, `/mcp`, catalog and draft validation, a run's stages (in the Host or in a stage worker) and agent sessions all use it. Must pass `defineMemoryStoreConformance`; `InMemoryMemoryStore` keeps them in memory, `createFileMemoryStore(home)` is the default | Folders under `$STAGEFLOW_HOME/memories`, another owner's under `$STAGEFLOW_HOME/memories/.owners/<owner id>` |
 | `stores.identity` | `{ store: IdentityStorePort, settings: IdentitySettingsStore }`: managed consumer identity's database (people, sessions, bindings; checked by `defineIdentityStoreConformance`, `MemoryIdentityStore`) and each owner's settings (on or off, engine, order API address; checked by `defineIdentitySettingsStoreConformance`, `MemoryIdentitySettingsStore`), for every owner. The Host reads every owner's settings at start, and a setup change answers once it is saved. The order API credential and signing key go to `secrets` | Per owner, a SQLite database and `settings.json` under `$STAGEFLOW_HOME` |
 | `stores.catalog` | `CatalogDefinitionStore`: live pipeline, task, trigger, eval and dataset files, per owner. Used when `pipelineDefinitions`, `taskDefinitions`, `triggerDefinitions` or `evalDefinitions` is `"store"`. Must keep a dataset of up to 50 MB. Must pass `defineCatalogDefinitionStoreConformance`; `MemoryCatalogDefinitionStore` keeps them in memory | SQLite on the run store, or memory with an injected run store that has none |
+| `stores.config` | `HostConfigStore`: channel connections, A2A configuration, the console's MCP servers and email accounts, per owner. See [Host configuration](#host-configuration) (since 0.73.73) | `connections.yaml`, `a2a.yaml`, `mcp/.mcp.json` and each project's `.stageflow/email-accounts.json` |
+| `stores.sends` | `SendLedgerStore`: what the Host has sent over channels and email, per owner, so nothing is sent twice. See [Sends and mailbox progress](#sends-and-mailbox-progress) (since 0.73.75) | Each project's `.stageflow/channel-sends.json` and `email-submissions.json` |
+| `stores.mailboxes` | `MailboxStore`: how far each mailbox was read and the received events that go with it, per owner (since 0.73.75) | Each project's `.stageflow/email-events.json` |
 | `blobs` | `BlobStore` that holds artifact content (namespace `artifacts`) and A2A artifact content (namespace `a2a-artifacts`). It must accept both namespaces (since 0.73.40) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
 | `secrets` | `SecretSource`: every secret the Host is given, for every owner. See [Secrets](#secrets) (since 0.73.70) | Files under `$STAGEFLOW_CREDENTIAL_HOME` and `$STAGEFLOW_HOME/secrets` |
 | `modelAccess` | `ModelAccess`, how the Host and its stages open model runtimes. See [Model access](#model-access) | The local implementation, with credentials under `$STAGEFLOW_CREDENTIAL_HOME` |
+| `builtinTools` | The built-in file and shell tools stages get. See [Built-in tools](#built-in-tools) | All of `read`, `bash`, `write`, `edit`, `grep`, `find`, `ls` |
 | `agent` | `StagePort` that runs the stage attempts whose loop runs in the Host | The Pi stage port, on `modelAccess`. Claude stages and `cursor/...` models never use it: they run in the stage worker |
 | `listen` | `{ host, port }` | `127.0.0.1` and port 3847. Port `0` picks a free port |
 | `rootDir` | Project root that runs default to | The project that contains `cwd` |
@@ -51,7 +55,7 @@ await host.close();
 | `allowedHosts` | Host-header allow list | Read from the environment, as `sf ui` does |
 | `controlTokens` | Bearer tokens the API and `/mcp` accept. With them, `/api/auth-hint` names no token file (`source: "operator"`), and the console's token prompt asks the user to get the token from the operator of this Host | Read from the environment and `$STAGEFLOW_HOME` |
 | `uiDistDir` | Built console assets | The package's `dist/ui` |
-| `resolveOwner` | Who owns each request and trigger. Not called for public web chat (`/api/public/chat/`), which runs as the owner of the agent its slug names. See [Several owners](#several-owners) | Every request belongs to the local owner |
+| `resolveOwner` | Who owns each request and trigger. Not called for public web chat (`/api/public/chat/`), which runs as the owner of the agent its slug names. It may also name the person asking and narrow what they may do ([Who is asking](#who-is-asking)). See [Several owners](#several-owners) | Every request belongs to the local owner |
 | `agentRoots` | `() => Promise<Array<{ owner, projectRoot }>>`: the project roots whose agents run on schedules and answer public web chat, with the owner of each. It replaces the default list. See [Agents of several owners](#agents-of-several-owners) | The Host owner's default agent root, then every owner's registered projects (`POST /api/projects`) |
 | `defaultProjectRoot` | `(owner) => string \| undefined`: the project root an owner other than the Host owner gets for agents, functions, channels and catalog writes when a request names no `project_root`. That owner then does not see the workspace catalog ([Catalog of several owners](#catalog-of-several-owners)). It is created if missing and registered for that owner on first use. See [Agents of several owners](#agents-of-several-owners) | Only the Host owner has a default root; another owner must name one, or is refused with `400 project_root_required` |
 | `functionDefinitions` | `"files"` or `"store"`: where function definitions live ([Where function definitions live](#where-function-definitions-live)). With `"store"`, the current revision in `stores.run.functions` is each function's definition, and the Host writes the `functions/` files from it | `"files"`: `functions/<id>.function.*` in its project root |
@@ -79,6 +83,16 @@ import { createHost, createPiStagePort } from "stageflow/host";
 const host = await createHost({ modelAccess, agent: createPiStagePort({ modelAccess }) });
 ```
 
+## Built-in tools
+
+Every stage gets `read`, `bash`, `write`, `edit`, `grep`, `find` and `ls` unless the Host names a shorter list (since 0.73.77):
+
+```ts
+const host = await createHost({ builtinTools: ["read", "grep", "find", "ls"] });
+```
+
+A tool left out is not registered for the session and not named in the stage prompt, on the Pi and Claude backends, in the Host and in the stage worker. An `agent` you pass receives the list as `StageRunInput.builtinTools`; the Pi and Claude ports honor it, and a port of your own has to. Stage tools (`emit_stage_envelope`, `write_stage_artifact`, `edit_stage_artifact` and the rest), MCP tools, functions and agent sessions are not affected. A `cursor/...` stage fails when any built-in tool is left out: Cursor runs its own file and shell tools, which this list cannot take away. A stage with a `browser:` fails when `bash` is left out, and a stage skill or system prompt that asks for a tool you removed has to be changed by its author. An unknown name makes `createHost` throw `CreateHostError`.
+
 ## Secrets
 
 By default the Host keeps the secrets it is given in files, so a Host whose disk is replaced loses them. Pass `secrets` to keep them in your own store:
@@ -100,15 +114,61 @@ The Host then reads and writes no secret file, for any owner. The source holds, 
 - `setMany` must be atomic: channel connections and the order API setup change several secrets at once and undo them together.
 - An error that is not a `SecretSourceError` reaches the Host as `SECRET_STORAGE_FAILED`. Its message is dropped, because it could hold a value or an address.
 - Unlike the files, your source may serve the `mcp` and `cursor` namespaces for every owner. Refuse an owner with `SECRET_OWNER_UNSUPPORTED`.
-- `env:` references in `connections.yaml` are read from the Host's environment as before, for the local owner only.
+- `env:` references in `connections.yaml` are read from the Host's environment as before, for the local owner only, and only while it is the Host owner ([Secrets of several owners](#secrets-of-several-owners)).
 - Secrets already in files are not copied into your source.
 - Do not serve one owner's consumer identity from two Hosts at once. The Hosts do not tell each other about an order API change, so one could send the new credential to the old address.
 
 Test your source with `defineSecretSourceConformance`. `MemorySecretSource` (`stageflow/kernel`) keeps secrets in memory, for tests. Provider credentials (`agent/auth.json`, `models.json`) are not secrets of this kind: pass `modelAccess`. MCP sign-in tokens stay in `agent/mcp-oauth-encrypted`.
 
+## Host configuration
+
+By default the Host keeps what was set up in it in files, so a Host whose disk is replaced loses it. Pass `stores.config` to keep it in your own store (since 0.73.73). Each value is the text the file holds, so formats and limits are the same. A store keeps one text per owner and key:
+
+| Key | What the text is | File when left out |
+|-----|------------------|--------------------|
+| `connections` | Channel connections (`connections.yaml`) | `$STAGEFLOW_HOME/connections.yaml`, the project's, or `STAGEFLOW_CONNECTIONS_FILE`; another owner's `owners/<digest>/connections.yaml` |
+| `a2a` | A2A configuration (`a2a.yaml`) | The project's, `$STAGEFLOW_HOME/a2a.yaml` or `STAGEFLOW_A2A_CONFIG`; another owner's `owners/<digest>/a2a.yaml` |
+| `mcp` | Console MCP servers (`.mcp.json`) | `$STAGEFLOW_HOME/mcp/.mcp.json`; another owner's `owners/<digest>/mcp/.mcp.json` |
+| `email-accounts:<project key>` | One project's email accounts | `.stageflow/email-accounts.json` in the project. Kept for the Host owner |
+
+- `get` answers the text or `undefined`. `put(owner, key, text, { expected })` takes the text the caller last read (`undefined` when there was none) and throws `HostConfigStoreError("HOST_CONFIG_CONFLICT")` when it changed, so the comparison and the write must be one atomic step. `delete` removes a text.
+- An error that is not a `HostConfigStoreError` reaches the Host as `HOST_CONFIG_STORAGE_FAILED`, and its message is dropped.
+- With a store given, the files above are neither read nor written, project-root `connections.yaml` and `a2a.yaml` included, for every owner. Files already on disk are not copied into the store.
+- The texts name secrets and hold none. Pass `secrets` too, or the values they name stay on disk ([Secrets](#secrets)).
+- A project key is derived from the project's absolute path, and the email accounts text names that path, so a redeployed Host finds its accounts when its `rootDir` is the same.
+- A relative `project_root` in an A2A publication is resolved against the Host's `rootDir`. Publications saved through the API hold absolute paths.
+- A running Host keeps what it has read of the connections, A2A configuration and email accounts, and reads them again after its own changes. A change made to the store by something else, a second Host on it included, is not picked up until the Host restarts (MCP servers are read on each use).
+
+Test your store with `defineHostConfigStoreConformance` from `stageflow/conformance`. `MemoryHostConfigStore` (`stageflow/kernel`) keeps the texts in memory, for tests.
+
+## Sends and mailbox progress
+
+Before a channel message or an email goes out, the Host records that it is about to send it, so a resumed stage or a retried tool call never sends twice. It also records how far each mailbox was read. By default both are files in the project, so a Host whose disk is replaced can send a message again, or repeat or miss mail. Pass `stores.sends` and `stores.mailboxes` to keep them in your own stores (since 0.73.75).
+
+```ts
+const host = await createHost({ stores: { ...stores, sends: mySendLedger, mailboxes: myMailboxes } });
+```
+
+`SendLedgerStore` serves channels and email. A record is keyed by owner, `kind` (`channel` or `email`), `scope` (the project root), `accountId` (the email account or channel connection) and `operationKey`. It holds a hash of the message and the provider's receipt, never the message text.
+
+- `reserve(owner, key, reservation)` inserts a pending record, or answers the one the key has, however old. It must be one atomic step: of callers with the same key, one gets `reserved: true`. The message goes out only after it has resolved with that. If it fails, nothing is sent and the tool gets `CHANNEL_STORAGE_FAILED` or `EMAIL_STORAGE_FAILED`. Throw `SendLedgerStoreError("SEND_LEDGER_FULL")` to refuse a new key. The Host then calls `prune` and asks once more, so a full store need not remove its expired records inside `reserve`; a second refusal is `*_RESOURCE_LIMIT`.
+- Keep `reservedBy` and `createdAt` as given: who reserved the record and when.
+- `settle(owner, key, operationId, outcome)` replaces the record's state, receipt and error. An email with a sent copy is settled twice.
+- `list` answers the records of one owner, kind and scope. `prune(owner, of, before)` removes the finished records reserved before `before`; `sendRecordPrunable` says which those are. A pending or unknown send, or one whose sent copy is, is never removed.
+- A record that is still pending when the same send is asked for again, and that this Host is not sending at that moment, is `CHANNEL_SEND_OUTCOME_UNKNOWN` or `EMAIL_SEND_OUTCOME_UNKNOWN`. It is never resent, whichever Host reserved it.
+
+`MailboxStore` keeps one text per owner and scope (the project root), as `email-events.json` holds it: folder progress and the received events, saved together. `put(owner, scope, text, { expected })` takes the text the caller last read (`undefined` when there was none) and throws `MailboxStoreError("MAILBOX_CONFLICT")` when it changed, so the comparison and the write must be one atomic step. After a failed write the Host reads the store again.
+
+- An error that is not a `SendLedgerStoreError` or `MailboxStoreError` is treated as a storage failure, and its message is dropped.
+- With a store given, the files it replaces are neither read nor written. Files already on disk are not copied into the store: a Host moved to empty stores no longer knows what it sent before, and starts each mailbox at its newest message.
+- A scope is the project's absolute path, so a redeployed Host finds its records when its `rootDir` is the same. Channel sends of an owner other than the Host owner are scoped to that owner's folder under `$STAGEFLOW_HOME`, so keep `$STAGEFLOW_HOME` at the same path too.
+- These stores make sends safe across a replaced disk. They do not make two Hosts on the same stores supported.
+
+Test your stores with `defineSendLedgerStoreConformance` and `defineMailboxStoreConformance` from `stageflow/conformance`. `MemorySendLedgerStore` and `MemoryMailboxStore` (`stageflow/kernel`) keep them in memory, for tests.
+
 ## The stage worker
 
-Claude stages (`agent: claude`), Cursor models (`cursor/...`) and every stage under the deprecated `STAGEFLOW_STAGE_EXECUTION=process` run in the stage worker, a child process that opens the SQLite store under `$STAGEFLOW_HOME` and the local credentials itself. It would not see your stores or your model access. So when you inject any store, `blobs`, `secrets` or `modelAccess` (since 0.73.41; `secrets` since 0.73.70):
+Claude stages (`agent: claude`), Cursor models (`cursor/...`) and every stage under the deprecated `STAGEFLOW_STAGE_EXECUTION=process` run in the stage worker, a child process that opens the SQLite store under `$STAGEFLOW_HOME` and the local credentials itself. It would not see your stores or your model access. So when you inject any store (`stores.config`, `stores.sends` and `stores.mailboxes` included), `blobs`, `secrets` or `modelAccess` (since 0.73.41; `secrets` since 0.73.70):
 
 - `createHost` throws `CreateHostError` if `STAGEFLOW_STAGE_EXECUTION=process` is set, in `process.env` or in `env`.
 - The Host reports `agent_backend:claude` and `model_provider:cursor` as unavailable (`reason: "not_configured"`), so a pipeline with a Claude or Cursor stage fails validation with `stage.capability_unavailable`, and a stage that reaches launch anyway fails with the same code. A pipeline that sets `agent: pi` under a manifest `agent: claude` runs its stages on the Pi port, on your model access.
@@ -301,7 +361,48 @@ Every owner shares the pipeline catalog the Host serves, settings and retention 
 
 Memories are kept per owner: the local owner's under `$STAGEFLOW_HOME/memories/<id>`, any other owner's under `$STAGEFLOW_HOME/memories/.owners/<owner id>/<id>`. An owner lists, reads, writes and attaches (from a pipeline or an agent) only its own; two owners may each have a memory with the same id. On an embedded Host whose Host owner is not the local owner, memories made before they were kept per owner stay with the local owner. Saved browser logins (`/api/browser/profiles`) are the request owner's, the same scope that owner's stages use. A Host that must not offer browser sessions sets `STAGEFLOW_DISABLED_CAPABILITIES=browser_sessions` ([Host capabilities](host-capabilities.md)).
 
-Credentials are not shared. Model access, channel connections, trigger secrets, console MCP servers and the Cursor key are read as the owner of the run or request. The local model access serves the local owner only (`MODEL_ACCESS_OWNER_UNSUPPORTED`): for another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. Without `secrets`, the local secret store keeps the local owner's channel and identity secrets in `$STAGEFLOW_CREDENTIAL_HOME`, and every other owner's in `$STAGEFLOW_CREDENTIAL_HOME/owners/<digest of the owner id>/`; it refuses console MCP secrets and the Cursor key for any other owner (`SECRET_OWNER_UNSUPPORTED`). Every owner shares the console MCP servers and fills them with its own secrets, so only the Host owner may save, import or remove one (`403 host_owner_only`); any other owner uses its project's `.mcp.json`. Channels are kept per owner ([Channels of several owners](#channels-of-several-owners)).
+Credentials are not shared. Model access, channel connections, trigger secrets, console MCP servers and the Cursor key are read as the owner of the run or request. The local model access serves the local owner only (`MODEL_ACCESS_OWNER_UNSUPPORTED`): for another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. Without `secrets`, the local secret store keeps the local owner's channel and identity secrets in `$STAGEFLOW_CREDENTIAL_HOME`, and every other owner's in `$STAGEFLOW_CREDENTIAL_HOME/owners/<digest of the owner id>/`; it refuses console MCP secrets and the Cursor key for any other owner (`SECRET_OWNER_UNSUPPORTED`). Console MCP servers are kept per owner ([MCP servers of several owners](#mcp-servers-of-several-owners)). Channels are kept per owner ([Channels of several owners](#channels-of-several-owners)).
+
+### Who is asking
+
+Since 0.73.76 `resolveOwner` may also say which person a request is, and what they may do:
+
+```ts
+const resolveOwner: OwnerResolver = async ({ surface, request }) => {
+  if (surface === "system" || surface === "trigger") return ownerScope("shared");
+  const session = await sessionFor(request);
+  if (session === undefined) return undefined;
+  return {
+    owner: ownerScope(session.teamId),
+    actor: { id: session.userId, name: session.userName, scope: session.role === "viewer" ? "read" : "drive" },
+  };
+};
+```
+
+- The scopes are `read`, `drive` and `manage` ([what each allows](mcp.md#scopes)). The request gets the lower of the control token's scope and the actor's: an actor only narrows. A plain owner keeps the token's scope.
+- An actor without an `id`, or with any other `scope`, refuses the request (`401 owner_required`).
+- To give a person read-only MCP access, send their requests with the control token and answer an actor with `scope: "read"`. The read token itself cannot open `/mcp`.
+- The server enforces it on every API route and MCP tool: `403 insufficient_scope`, naming the scope needed. `GET /api/host-info` answers `access: { scope, actor? }`, and the console hides or disables what the person cannot do. Hiding is cosmetic.
+- The person's `id` is `actor_id` in the audit record. Operator chat (the Guide) and project agents call Stageflow tools with the person's scope. Live view input needs `drive`; answer the actor on those requests too, which carry the view's cookie and no bearer token.
+- Triggers, schedules, channel messages and resumed runs have no actor and are not limited by one. So writing or approving an agent that holds `manage` tools needs `manage` ([MCP: Scopes](mcp.md#scopes)). An actor answered on the `trigger`, `schedule` or `system` surface is ignored. On the `a2a` surface a `read` actor may read tasks and not send.
+- Scopes come on top of what already holds each owner to its own runs, files, secrets and Host-owner-only routes. They widen nothing.
+
+### Secrets of several owners
+
+Since 0.73.74 only the Host owner's work (the owner `resolveOwner` returns for `surface: "system"`) uses the Host's secrets: the Host process environment, the `STAGEFLOW_STAGE_ENV_ALLOW` and `STAGEFLOW_STAGE_ENV_PASSTHROUGH` names, and the Host's secret files. This covers stages, agents and their sessions, functions, channels and triggers, however the work starts, including calls to `host.manager` outside a request.
+
+Another owner gets only what the secret source holds for that owner:
+
+- A stage's `secrets:` can name only the owner's console secrets (the `mcp` namespace), which fill its MCP servers and are never put in the stage environment. Any other name is `stage.unknown_secret`. The built-in secret files keep console secrets for the local owner only, so pass `secrets` to give other owners their own.
+- Stages and agent shells get the fixed stage allowlist (`PATH`, locale, proxy and certificate settings, and the like) and no other Host variable. An agent shell's `HOME` is a folder of the owner's own under `$STAGEFLOW_HOME/owners`.
+- Function `env` bindings are missing, so a required one fails with `missing_binding`.
+- `env:` references in channel connections and plain `secretRef` names in triggers resolve to nothing. Use `store:` references.
+- A Cursor model's stage worker gets the key the secret source holds for the owner (the `cursor` namespace), never the Host's `CURSOR_API_KEY` or `CURSOR_API_KEY_FILE`. The built-in file keeps that key for the local owner only, and a Host with injected stores, `secrets` or `modelAccess` has no stage worker ([The stage worker](#the-stage-worker)).
+- Every git command run for the owner gets the fixed stage allowlist in place of the Host's environment, and no Host `HOME`, token, askpass, credential helper or git configuration. Filters and hooks that the Host's git configuration names do not run, and repository-bound runs, skill installs and issue imports reach public repositories only.
+
+Model calls the Host process makes itself (agent turns, and stages that run in the Host) use the Host's model access for every owner. A `cursor/...` agent or Workshop session takes the key the secret source holds for the owner, never the Host's `CURSOR_API_KEY` or `CURSOR_API_KEY_FILE`. A Host with one owner sees no change.
+
+**A stage's shell is not a sandbox.** These rules decide what Stageflow hands to an owner's work, not what a process can reach. `read` and `bash` run as the Host's operating system user, so they can read the Host process's environment (on Linux, through `/proc`) and any file that user can read, the Host's secret files included. Keep other owners' stages and agents away from them with a container or another operating system boundary.
 
 ### Catalog of several owners
 
@@ -320,6 +421,20 @@ For every other owner:
 - **Roots are compared as the filesystem spells them**, so a link, or another letter case on a case-insensitive filesystem, names the same root.
 
 The Host decides which owner registers which root: an owner sees and runs what is in every root it registered. `defaultProjectRoot` is waited for up to two seconds. An owner it fails or times out for gets no default root and does not see the workspace catalog until it answers.
+
+### MCP servers of several owners
+
+Since 0.73.73 each owner has its own console MCP servers: in the console, over `/mcp`, for agents and in stages. The local owner keeps `$STAGEFLOW_HOME/mcp/.mcp.json`. Every other owner, a Host owner that is not the local owner included, starts with none and never sees or runs another's.
+
+- Saving a literal token needs a `secrets` source that keeps console MCP secrets for that owner; the secret files keep them for the local owner only.
+- Only the Host owner may save, import, probe or run a server that starts a command on the Host or reads its environment: a `command` entry, a `requestHeadersCommand`, a value that starts with `!`, or `$env:` / `{env:}` in a URL or header. This covers console servers and project `.mcp.json` entries (`403 host_owner_only`; a stage fails with `capability_disabled`). Every other owner uses URL servers: `url`, `headers` and, in a project `.mcp.json`, the tool filters. A token goes in a header. A save or import that names `env`, `bearerTokenEnv`, `bearer_token_env_var` or `env_http_headers` is refused (`403 host_owner_only`), and one that names `bearerToken`, `bearerTokenStore`, `auth` or `oauth` is refused with `400 unsupported_auth` (`false` is accepted); a run ignores these settings in a project `.mcp.json`.
+- A `${NAME}` placeholder in such an owner's server is filled from that owner's console secrets only (a stage still declares the name in `secrets:`), never from `STAGEFLOW_MCP_ENV_ALLOW`, the Host's environment or a stage's environment. `${NAME:-default}` takes its default when the owner has no such secret. The one exception is `${STAGEFLOW_STAGE_ARTIFACTS_DIR}`.
+- MCP sign-ins (OAuth) are the local owner's: every other owner gets `403 local_owner_only` and `not_authenticated`, and its servers connect with the headers they declare and no stored sign-in. A server that needs no sign-in (open, or keyed by a header) runs as it does for the local owner; one that needs a sign-in fails to connect.
+- Each owner's cached tool list is its own, also when two owners use the same server name.
+
+### Email of several owners
+
+Since 0.73.73 email accounts are the Host owner's: the accounts of the Host's project, their triggers, dispatches, events and submissions. Every `/api/email/` route answers any other owner `403 host_owner_only`, and a stage of another owner that names an email account fails with `EMAIL_UNAUTHORIZED`. A Host with one owner sees no change.
 
 ### Channels of several owners
 
@@ -352,18 +467,17 @@ How a platform authenticates a tenant and maps it to an owner is the resolver's 
 
 ## What still uses disk
 
-When every store is injected, the Host opens no SQLite database and writes nothing under `rootDir`. Some things still live outside the stores:
+When every store is injected, the Host opens no SQLite database and writes nothing under `rootDir`. Without `stores.config`, connections, A2A configuration, console MCP servers and email accounts are files ([Host configuration](#host-configuration)). Some things still live outside the stores:
 
 - Run workspaces, where stages read and write files: the run store's `getWorkspaceDir`.
 - Host configuration, the control token, telemetry consent and the data directory lock under `$STAGEFLOW_HOME`, and provider credentials under `$STAGEFLOW_CREDENTIAL_HOME` unless you pass `modelAccess`. With an injected `stores.run` the Host takes no data directory lock, so you must not start two Hosts on the same stores.
 - Browser sessions and profile locks, which are shared by every Host on the machine. A Host with an injected `stores.run` does not reclaim profile locks or close leftover browser sessions at start: it cannot see another Host's runs, so it would take a local Host's live session for an orphan. Only a Host on the local run store does that cleanup.
+- Channel and email send records and mailbox progress, in each project's `.stageflow/`, unless you pass `stores.sends` and `stores.mailboxes` ([Sends and mailbox progress](#sends-and-mailbox-progress)).
 - Email trigger rules, which are kept in memory when `stores.run` is not SQLite, so they do not survive a restart.
 - Agents' Pi session files under `$STAGEFLOW_HOME/agents/pi-sessions`, only on a Host without `stores.agents`: they are a transcript, and a session is always rebuilt from the agent store's messages, so a Host with an injected agent store writes none. With `modelAccess`, agents need no `auth.json`; without it, an agent whose model provider Stageflow does not know needs a usable `auth.json` under `$STAGEFLOW_CREDENTIAL_HOME`.
 - Consumer identity keeps its settings and database under `$STAGEFLOW_HOME/identity`, and another owner's under `$STAGEFLOW_HOME/owners/<digest>/identity`, unless you pass `stores.identity`. Its order API credential and signing key are in the Host's secret files unless you pass `secrets`.
 - Secrets: `channel-secrets.json`, `identity-secrets.json` and `agent/cursor-api-key` under `$STAGEFLOW_CREDENTIAL_HOME` (another owner's under its `owners/<digest>/`) and `$STAGEFLOW_HOME/secrets/mcp-secrets.json`, unless you pass `secrets` ([Secrets](#secrets)). MCP sign-in tokens and their key stay on disk either way.
-- Console MCP servers, in `$STAGEFLOW_HOME/mcp/.mcp.json`. It names secrets and never holds one.
-- Other owners' A2A configuration, under `$STAGEFLOW_HOME/owners/<digest>/a2a.yaml`.
-- Other owners' channel connections, under `$STAGEFLOW_HOME/owners/<digest>/connections.yaml` ([Channels of several owners](#channels-of-several-owners)).
+- Console MCP servers, A2A configuration, channel connections and email accounts, unless you pass `stores.config` ([Host configuration](#host-configuration)). Another owner's are under `$STAGEFLOW_HOME/owners/<digest>/`.
 - Memories, under `$STAGEFLOW_HOME/memories`, per owner ([Several owners](#several-owners)), unless you pass `stores.memories`.
 - Pipelines, tasks, triggers, evals and datasets, in their project roots, unless their options keep them in `stores.catalog` ([Where catalog definitions live](#where-catalog-definitions-live)).
 
@@ -372,6 +486,8 @@ The artifact search index needs the SQLite connection and is off when `stores.ru
 ## Limits
 
 - Hosts in one process share where artifact content lives. A `createHost` whose `blobs` differs from a running Host's, including one that leaves `blobs` out while another passed one, throws `CreateHostError` until the other Host is closed. Hosts given the same `BlobStore` run side by side.
+- Hosts in one process share where Host configuration lives (`stores.config`), under the same rule.
+- Hosts in one process share where send records and mailbox progress live (`stores.sends`, `stores.mailboxes`), under the same rule.
 - Hosts in one process share where secrets live, under the same rule: a `createHost` whose `secrets` differs from a running Host's throws `CreateHostError`.
 - A Host on injected stores, blobs, `secrets` or `modelAccess` turns off Claude and Cursor stages for every Host in the process. See [The stage worker](#the-stage-worker).
 - `createHost` installs the same `SIGTERM` and `SIGINT` handling as `sf ui`, and removes it on `close()`.

@@ -41,6 +41,7 @@ import {
   LuWorkflow,
 } from "react-icons/lu";
 import { artifactDetailPath } from "../routes";
+import { useMay } from "../access";
 
 export type CommandPaletteProps = {
   open: boolean;
@@ -89,6 +90,8 @@ function paletteRunRef(runId: string): string {
   return short.startsWith("run_") ? short : `run_${short}`;
 }
 
+const PALETTE_WRITE_IDS: ReadonlySet<string> = new Set(["action-start-run", "action-retry-failed", "nav-evals-new"]);
+
 export function CommandPalette({
   open,
   onClose,
@@ -96,6 +99,7 @@ export function CommandPalette({
   onNavigate,
   onOpenStartRun,
 }: CommandPaletteProps) {
+  const mayDrive = useMay("drive");
   const { snapshot } = useRunCatalog();
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -226,8 +230,11 @@ export function CommandPalette({
   );
 
   const visibleItems = useMemo(
-    () => (typeFilter === "all" ? items : items.filter((item) => item.group === typeFilter)),
-    [items, typeFilter],
+    () =>
+      items.filter(
+        (item) => (typeFilter === "all" || item.group === typeFilter) && (mayDrive || !PALETTE_WRITE_IDS.has(item.id)),
+      ),
+    [items, typeFilter, mayDrive],
   );
   const groups = useMemo(() => groupPaletteItems(visibleItems), [visibleItems]);
 

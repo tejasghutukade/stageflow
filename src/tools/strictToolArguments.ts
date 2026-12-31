@@ -96,6 +96,8 @@ export function withStrictArguments<T extends AnyTool>(tool: T): T {
 export function withStrictToolRegistration(pi: ExtensionAPI): ExtensionAPI {
   return Object.create(pi, {
     registerTool: {
+      // A caller may wrap the result in a Proxy, which cannot override a fixed property.
+      configurable: true,
       value: (tool: ToolDefinition) => pi.registerTool(withStrictArguments(tool)),
     },
   }) as ExtensionAPI;

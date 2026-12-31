@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.74.0] - 2026-12-30
+## [0.74.0] - 2026-12-31
 
 ### Changed
 - Pi (`@earendil-works/pi-ai`, `pi-coding-agent`, `pi-tui`) moves from 0.99.2 to 1.12.0 and `pi-mcp-adapter` from 2.38.0 to 7.0.1. Stages, agents, tools, sign-ins and paused runs work as before, except as listed here.
@@ -18,7 +18,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server `url` that redirects to another host is no longer followed. Put the final address in the catalog. A redirect from `http` to `https` on the same host still works.
 - MCP sign-in now sends the browser back to `127.0.0.1` instead of `localhost`. Servers already signed in stay signed in.
 - MCP tool names over 64 characters reach the model shortened, because most providers refuse longer ones. Keep the full name in `mcp`, `tools.mcp` and `approvals`.
+- `approveTools: "destructive"` on an MCP server now takes effect, for every owner: a stage or agent cannot call that server's tools unless the server marks them read-only or not destructive. A value that is not `true`, `false`, `"destructive"` or a list blocks all its tools. Both had no effect before.
 - The system prompt ends with one more line from Pi that names the model.
+
+## [0.73.78] - 2026-12-31
+
+### Fixed
+- With the Host capability `local_tool_servers` off, URL MCP entries that run a command or read the Host's environment are refused for every owner, the Host owner included, on save, import, Check, in stages and in agents, and environment-reading fields are dropped at run time. `${NAME}` placeholders keep working; in `bearerToken`, `oauth` and `caFile` they are now filled by the same scope rules as `headers`, so a name outside those rules fails as unresolved. Nothing changes with the capability on. See [Host capabilities](docs/host-capabilities.md#mcp-entries-with-local_tool_servers-off).
+- Stage workers now receive `STAGEFLOW_DISABLED_CAPABILITIES`, so a switched-off capability also holds inside them.
+- With `local_tool_servers` off, listing and resolving skills loads no Pi extension, so an MCP adapter named in Pi settings no longer starts command servers there. Skills, those of Pi packages included, are still listed.
+
+## [0.73.77] - 2026-12-31
+
+### Added
+- `edit_stage_artifact`: a stage can change part of an artifact this attempt wrote, with the same paths as `write_stage_artifact` and the same input as `edit`, on the Host, in a checkout, in a container and on the Claude backend. The rest of the file is left as it is. ([#372](https://github.com/tejasghutukade/stageflow/issues/372))
+- `createHost({ builtinTools })` limits the built-in tools (`read`, `bash`, `write`, `edit`, `grep`, `find`, `ls`) the Host's stages get, in the Host and in the stage worker. A tool left out is not registered or named in the stage prompt. A browser stage needs `bash`. A `cursor/...` stage fails when any tool is left out, because Cursor runs its own file and shell tools. Default: all of them.
+
+### Changed
+- The stage prompt says which folder the built-in tools work in and that artifacts are changed only with the artifact tools.
+- The `draft-with-approval` starter revises its draft with `edit_stage_artifact`. Starters already copied into a workspace are not rewritten.
+
+### Fixed
+- `read` or `edit` on the bare name of one of the attempt's artifacts now says it is an artifact and names the right tool, instead of only `ENOENT`. ([#372](https://github.com/tejasghutukade/stageflow/issues/372))
+
+## [0.73.76] - 2026-12-31
+
+### Added
+- Scopes per request: `read` (see everything the owner has), `drive` (also create, edit, run and answer gates) and `manage` (also connections, secrets, MCP servers, A2A callers, consumer identity and Host settings). An embedded Host's `resolveOwner` may answer `{ owner, actor: { id, name?, scope } }`; the actor only narrows what the control token allows. The server refuses with `403 insufficient_scope`, MCP lists only the tools the request may call, audit records carry `actor_id`, the Guide and agents act with the person's scope, and `GET /api/host-info` tells the console, which hides or disables the rest. Writing, enabling, publishing or approving an agent that holds `manage` tools needs `manage`, and agents without them stay at `drive` in turns no person started. See [MCP: Scopes](docs/mcp.md#scopes) and [Embedding a Host: Who is asking](docs/embedding-a-host.md#who-is-asking). ([#365](https://github.com/tejasghutukade/stageflow/issues/365))
+
+### Changed
+- The control token and named tokens are `manage`; they keep the access they had.
+- **The read token (`STAGEFLOW_READ_TOKEN`) can no longer read connections**: `GET /api/connections*`, `GET /api/email/accounts*`, `GET /api/mcp-secrets` and a project's `connections.yaml` need `manage`. It is still refused on `/mcp`.
+- `403` for a token or actor below a route's scope answers `{ "error": "insufficient_scope", "code": "insufficient_scope", "required_scope" }` instead of `{ "error": "Forbidden" }` (`/api/update*` keeps `code: "update_not_allowed"`).
+- TypeScript: `OwnerResolver` may now return `{ owner, actor }`. A caller that invokes a resolver itself has to handle both shapes.
+
+## [0.73.75] - 2026-12-31
+
+### Added
+- `createHost({ stores: { sends, mailboxes } })`: an embedded Host can keep what it has sent over channels and email, and how far each mailbox was read, in its own stores, so a Host whose disk is replaced does not send a message again, or repeat or miss mail. `SendLedgerStore` (both kinds of send, keyed by owner, kind, scope, account or connection and operation key) and `MailboxStore`, with `MemorySendLedgerStore` and `MemoryMailboxStore` in `stageflow/kernel` and `defineSendLedgerStoreConformance` and `defineMailboxStoreConformance` in `stageflow/conformance`. A message goes out only after its record is reserved, and a record left pending reads as an unknown outcome and is never resent. Without them the local files are unchanged. A Host with either store has no stage worker, as with any injected store. ([#362](https://github.com/tejasghutukade/stageflow/issues/362))
+
+## [0.73.74] - 2026-12-30
+
+### Changed
+- **Breaking on an embedded Host serving several owners:** only the Host owner's work uses the Host's secrets. For every other owner (stages, agents, functions, channels, triggers and task imports):
+  - a stage's `secrets:` can name only that owner's console secrets, which fill its MCP servers. A Host environment secret (`GITHUB_TOKEN`, `GH_TOKEN`, `NPM_TOKEN`, `NODE_AUTH_TOKEN`, `STAGEFLOW_SECRET_REGISTRY` names) or file credential fails as `stage.unknown_secret`;
+  - stages and agent shells get the fixed stage environment only, without `STAGEFLOW_STAGE_ENV_ALLOW` or `STAGEFLOW_STAGE_ENV_PASSTHROUGH` names, and an agent shell gets a `HOME` of the owner's own;
+  - function `env` bindings, `env:` connection references and plain trigger `secretRef` names read nothing from the Host's environment (use `store:` references);
+  - a Cursor model's stage worker, agent session or Workshop session gets only the key the secret source holds for the owner, never the Host's `CURSOR_API_KEY` or `CURSOR_API_KEY_FILE`. The built-in file holds that key for the local owner only, so another owner's Cursor stages and sessions fail without one;
+  - every git command run for them gets the fixed stage environment and no Host `HOME` or git configuration (filters, hooks, credential helpers), and repository clones and fetches, skill clones and issue imports use no Host token, so they reach public repositories only.
+
+  Model calls the Host process makes itself still use the Host's model access for every owner. A stage's shell is not a sandbox: it runs as the Host's operating system user and can read the Host process's environment and files.
+
+  The Host owner and single-owner installs see no change. See [Embedding a Host: Secrets of several owners](docs/embedding-a-host.md#secrets-of-several-owners). ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
+## [0.73.73] - 2026-12-30
+
+### Added
+- `createHost({ stores: { config } })`: keep channel connections, A2A configuration, console MCP servers and email accounts in your own store, so a Host whose disk is replaced keeps them. `stageflow/kernel` exports `HostConfigStore`, `HostConfigKey`, `HostConfigStoreError` and `MemoryHostConfigStore`; `stageflow/conformance` has `defineHostConfigStoreConformance`. The values are the texts the files hold. With a store given, none of those files is read or written, project-root `connections.yaml` and `a2a.yaml` included. Without one, the files and their formats are unchanged. See [Embedding a Host: Host configuration](docs/embedding-a-host.md#host-configuration). ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
+### Changed
+- Console MCP servers are kept per owner, in the console, over MCP and in stages. **Breaking on an embedded Host with any owner other than the local owner, even a single one** (its old list is not copied): only the local owner keeps `$STAGEFLOW_HOME/mcp/.mcp.json`. Every other owner, a Host owner that is not the local owner included, starts with an empty list in `$STAGEFLOW_HOME/owners/<digest>/mcp/.mcp.json`, and saves and removes its own URL servers. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- **Breaking on such a Host:** only the Host owner may save, import, probe or run an MCP server that starts a command on the Host or reads its environment, whether the entry is saved from the console or in a project's `.mcp.json`. Every other owner uses URL servers with their own headers. A save or import of theirs that names Host variables (`env`, `bearerTokenEnv`) or a sign-in setting (`bearerToken`, `auth`, `oauth`) is refused (`403 host_owner_only`, `400 unsupported_auth`). This also applies to a run started with `host.manager.startRun` for such an owner. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- **Breaking on such a Host:** `${NAME}` in another owner's MCP server is filled from that owner's console secrets only, never from `STAGEFLOW_MCP_ENV_ALLOW`, the Host's environment or the stage's environment. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- **Breaking on an embedded Host with any owner other than the local owner:** MCP sign-ins (OAuth) are the local owner's. Another owner gets `403 local_owner_only` and `not_authenticated`, connects without a stored sign-in, and sends a token in a header instead. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- **Breaking on such a Host:** email accounts are the Host owner's. Every `/api/email` route answers another owner `403 host_owner_only`, and a stage of another owner that names an account fails with `EMAIL_UNAUTHORIZED`. A Host with one owner sees no change. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
+### Fixed
+- Another owner's URL MCP server that needs no sign-in runs in a stage. An owner the secret files keep no console MCP secrets for has none, instead of failing to resolve its MCP servers. Agent Author's connection list is the request owner's. Each owner's cached MCP tool list is its own, and `includeTools`, `excludeTools` and `approveTools` written with prefixed tool names or globs apply to every owner's server alike. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- A connections configuration that does not load fails a stage that runs in the stage worker, whether or not the stage uses a channel. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
 
 ## [0.73.72] - 2026-12-30
 

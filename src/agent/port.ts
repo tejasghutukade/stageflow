@@ -1,4 +1,5 @@
 import { Cause, Effect, Exit } from "effect";
+import type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 import { runEffect } from "../effect/runEffect.js";
 import type { StageEnvelope, TerminalEnvelope } from "../types/envelope.js";
 import type { CompletionContract } from "../types/completion.js";
@@ -76,6 +77,11 @@ export type StageRunInput = {
    */
   projectRoot?: string;
   stage: LoadedStageConfig;
+  /**
+   * The built-in file and shell tools the Host lets this stage use; left out means all of them. One left out is not
+   * registered or named in the prompt. Set by `withStageBuiltinTools`.
+   */
+  builtinTools?: readonly StageBuiltinToolName[];
   /** Runtime instance id (`work~2`). Defaults to `stage.id` when omitted. */
   stageId?: string;
   /** Owning pipeline run, when the Host has one. Used to pin function tools. */
@@ -174,6 +180,18 @@ export interface StageHandle {
 export interface StagePort {
   openStage(input: StageRunInput): StageHandle;
   runStage(input: StageRunInput): Promise<StageRunResult>;
+}
+
+/** A port whose every stage gets only these built-in tools. Undefined leaves the port as it is. */
+export function withStageBuiltinTools(
+  port: StagePort,
+  builtinTools: readonly StageBuiltinToolName[] | undefined,
+): StagePort {
+  if (builtinTools === undefined) return port;
+  return {
+    openStage: (input) => port.openStage({ ...input, builtinTools }),
+    runStage: (input) => port.runStage({ ...input, builtinTools }),
+  };
 }
 
 /** Thin non-HITL wrapper: open → next; unexpected wait fails closed. */

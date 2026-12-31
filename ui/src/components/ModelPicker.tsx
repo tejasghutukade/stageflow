@@ -4,6 +4,7 @@ import { LuCheck, LuChevronDown, LuCpu, LuRefreshCw, LuSearch, LuTriangleAlert }
 import { filterModelGroups, formatContextWindow, isKnownModel, modelTail, withoutDisabledFamilies } from "../modelCatalog/modelCatalog";
 import { capabilityAvailable, useHostInfo } from "../hostInfo";
 import { useModelCatalog } from "../modelCatalog/useModelCatalog";
+import { useMay } from "../access";
 
 const MONO = "font-['Geist_Mono',monospace]";
 
@@ -52,6 +53,7 @@ export function ModelPicker({
   triggerRef,
   className = "",
 }: ModelPickerProps) {
+  const mayDrive = useMay("drive");
   const { status, catalog, error: loadError, refreshing, refresh } = useModelCatalog();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -191,16 +193,18 @@ export function ModelPicker({
               placeholder="Search or type provider/model"
               className={`h-9 min-w-0 flex-1 bg-transparent ${MONO} text-xs text-[var(--sf-text-1)] outline-none placeholder:text-[var(--sf-text-3)]`}
             />
-            <button
-              type="button"
-              aria-label="Refresh models from providers"
-              title="Ask connected providers for their current models"
-              disabled={refreshing}
-              onClick={() => void refresh()}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--sf-text-3)] hover:bg-[var(--sf-raised)] hover:text-[var(--sf-text-1)] disabled:opacity-50"
-            >
-              <LuRefreshCw aria-hidden className={`size-3 ${refreshing ? "animate-spin" : ""}`} />
-            </button>
+            {mayDrive ? (
+              <button
+                type="button"
+                aria-label="Refresh models from providers"
+                title="Ask connected providers for their current models"
+                disabled={refreshing}
+                onClick={() => void refresh()}
+                className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--sf-text-3)] hover:bg-[var(--sf-raised)] hover:text-[var(--sf-text-1)] disabled:opacity-50"
+              >
+                <LuRefreshCw aria-hidden className={`size-3 ${refreshing ? "animate-spin" : ""}`} />
+              </button>
+            ) : null}
           </div>
 
           <div id={listId} role="listbox" aria-label={ariaLabel} className="min-h-0 flex-1 overflow-auto py-1">

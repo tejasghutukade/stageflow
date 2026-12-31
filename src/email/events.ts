@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { createHash } from "node:crypto";
+import { mailboxStore } from "../sends/storeSelection.js";
 import { EmailAccounts, type EmailAccount } from "./accounts.js";
+import { FileMailboxStore } from "./fileMailboxStore.js";
+import type { MailboxStore } from "./mailboxStore.js";
 import { decodeRef } from "./messages.js";
 import { EmailError, type EmailErrorCode, type EmailMessageSummary, type EmailReceivedEvent } from "./port.js";
 
@@ -39,14 +40,20 @@ type Saved = {
   faults?: Record<string, WatcherHealth>; messageFaults?: MessageFault[]; lastAccepted?: Record<string, Progress>;
   resets?: Record<string, NonNullable<WatcherHealth["reset"]>>;
 };
-/** Internal fault-injection seam. Production uses real timers and atomic file writes. */
+/** Internal fault-injection seam. Production uses real timers. */
 type RecoveryDependencies = { random?: () => number; beforePersist?: () => void; afterPersist?: () => void };
 
-/** Single host writer. A pending event blocks folder progress until its consumer accepts it. */
+/** A pending event blocks folder progress until its consumer accepts it. */
 export class EmailEvents {
-  private readonly file: string;
-  private saved: Saved;
-  private durable: Saved;
+  private readonly store: MailboxStore;
+  private saved: Saved = emptySaved();
+  private durable: Saved = emptySaved();
+  /** The stored text `durable` came from. */
+  private text: string | undefined;
+  private loaded = false;
+  /** Writes run one at a time. A failed one rolls memory back and fails those waiting behind it. */
+  private writes: Promise<void> = Promise.resolve();
+  private failures = 0;
   private readonly watchers = new Map<string, Watcher>();
   private emit?: (event: EmailReceivedEvent) => Promise<void>;
   private unsubscribe?: () => void;
@@ -56,10 +63,27 @@ export class EmailEvents {
     private readonly open: (account: EmailAccount, folder: string, signal: () => void) => Promise<ReceiveMailbox>,
     private readonly dependencies: RecoveryDependencies = {},
   ) {
-    this.file = path.join(accounts.scope, ".stageflow", "email-events.json");
-    this.saved = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : { version: 1, progress: {}, records: [] };
-    if (this.saved.version !== 1 || !this.saved.progress || !Array.isArray(this.saved.records)) throw new EmailError("EMAIL_INVALID_INPUT");
-    this.durable = structuredClone(this.saved);
+    this.store = mailboxStore(accounts.owner);
+    // The local file is read now, so `list` answers before `start`.
+    if (this.store instanceof FileMailboxStore) this.apply(this.store.read(accounts.owner, accounts.scope));
+  }
+  /** Reads the saved progress once, for a caller that only reads. */
+  async load(): Promise<void> {
+    if (!this.loaded) await this.reload();
+  }
+  private async reload(): Promise<void> {
+    let text: string | undefined;
+    try { text = await this.store.get(this.accounts.owner, this.accounts.scope); }
+    catch { throw new EmailError("EMAIL_STORAGE_FAILED", true); }
+    this.apply(text);
+  }
+  private apply(text: string | undefined): void {
+    const saved: Saved = text === undefined ? emptySaved() : JSON.parse(text);
+    if (saved.version !== 1 || !saved.progress || !Array.isArray(saved.records)) throw new EmailError("EMAIL_INVALID_INPUT");
+    this.saved = saved;
+    this.durable = structuredClone(saved);
+    this.text = text;
+    this.loaded = true;
   }
   list(): ReceivedRecord[] { return structuredClone(this.saved.records); }
   health(): WatcherHealth[] {
@@ -78,8 +102,10 @@ export class EmailEvents {
       for (const watcher of this.watchers.values()) if (watcher.account.accountId === accountId) this.cancel(watcher);
       this.changes = this.changes.then(() => this.replace(accountId));
     });
-    this.changes = Promise.all(this.accounts.list().map(account => this.replace(account.accountId))).then(() => {});
-    await this.changes;
+    const started = this.reload().then(async () => { await Promise.all(this.accounts.list().map(account => this.replace(account.accountId))); });
+    this.changes = started.catch(() => {});
+    try { await started; }
+    catch (error) { this.unsubscribe?.(); this.unsubscribe = undefined; this.emit = undefined; throw error; }
   }
   async stop(): Promise<void> {
     this.unsubscribe?.(); this.unsubscribe = undefined;
@@ -127,16 +153,17 @@ export class EmailEvents {
             watcher.connection.watch?.();
             watcher.attempts = 0;
             watcher.health = { accountId: watcher.account.accountId, folder: watcher.folder, state: "watching" };
-            if (this.saved.faults?.[key]) { delete this.saved.faults[key]; this.persist(); }
+            if (this.saved.faults?.[key]) { delete this.saved.faults[key]; await this.persist(); }
+            if (watcher.cancelled) break;
             clearTimeout(watcher.timer);
             watcher.timer = setTimeout(() => this.signal(key, watcher), watcher.account.pollingIntervalMs);
             watcher.timer.unref();
-          } catch (error) { this.fail(key, watcher, error); }
+          } catch (error) { await this.fail(key, watcher, error); }
         }
       } finally { watcher.scheduled = false; }
     });
   }
-  private fail(key: string, watcher: Watcher, error: unknown): void {
+  private async fail(key: string, watcher: Watcher, error: unknown): Promise<void> {
     if (watcher.cancelled) return;
     const fault = error instanceof EmailError ? error : new EmailError("EMAIL_CONNECTION_FAILED", true);
     const retryable = fault.retryable && !["EMAIL_AUTH_FAILED", "EMAIL_TOKEN_EXPIRED"].includes(fault.code);
@@ -153,10 +180,11 @@ export class EmailEvents {
     // Set the recovery state before close: synchronous close signals cannot queue a retry.
     watcher.connection?.close(); watcher.connection = undefined;
     this.saved.faults ??= {};
-    this.saved.faults[key] = structuredClone(watcher.health);
-    try { this.persist(); }
+    const health = watcher.health;
+    this.saved.faults[key] = structuredClone(health);
+    try { await this.persist(); }
     catch {
-      watcher.health.storageError = { code: "EMAIL_STORAGE_FAILED", retryable: true };
+      health.storageError = { code: "EMAIL_STORAGE_FAILED", retryable: true };
     }
   }
   private async reconcile(key: string, watcher: Watcher): Promise<void> {
@@ -176,7 +204,7 @@ export class EmailEvents {
         }
       }
       this.saved.progress[key] = { generation: snapshot.generation, uid: snapshot.high };
-      this.persist();
+      await this.persist();
       return;
     }
     const pending = this.folderRecords(watcher).filter(value => value.state === "pending")
@@ -186,16 +214,16 @@ export class EmailEvents {
       const reference = decodeRef(watcher.account, record.event.message.ref);
       if (reference.generation !== progress.generation) {
         record.state = "faulted"; record.error = { code: "EMAIL_STALE_REFERENCE", retryable: false }; record.acceptedAt = new Date().toISOString();
-        this.persist(); continue;
+        await this.persist(); continue;
       }
-      await this.deliver(key, watcher, record, reference.uid);
-      progress.uid = Math.max(progress.uid, reference.uid); this.persist();
+      if (!await this.deliver(key, watcher, record, reference.uid)) return;
+      progress.uid = Math.max(progress.uid, reference.uid); await this.persist();
     }
     while (progress.uid < snapshot.high) {
       if (watcher.cancelled) return;
       const first = await connection.next(progress.uid + 1, snapshot.high);
       if (watcher.cancelled) return;
-      if (first === undefined) { progress.uid = snapshot.high; this.persist(); break; }
+      if (first === undefined) { progress.uid = snapshot.high; await this.persist(); break; }
       if (!Number.isSafeInteger(first) || first <= progress.uid || first > snapshot.high) throw new EmailError("EMAIL_RESOURCE_LIMIT");
       const upper = Math.min(snapshot.high, first + 99);
       const messages = await connection.read(first, upper);
@@ -208,7 +236,7 @@ export class EmailEvents {
           this.saved.messageFaults ??= [];
           if (!this.saved.messageFaults.some(value => value.accountId === watcher.account.accountId && value.folder === watcher.folder && value.generation === snapshot.generation && value.uid === uid)) {
             this.saved.messageFaults.push({ accountId: watcher.account.accountId, folder: watcher.folder, generation: snapshot.generation, uid, code: outcome.fault, detectedAt: new Date().toISOString() });
-            this.persist();
+            await this.persist();
           }
         } else {
           const eventId = receivedEventId(this.accounts.scope, watcher.account.accountId, watcher.folder, snapshot.generation, uid);
@@ -217,21 +245,23 @@ export class EmailEvents {
             if (this.saved.records.filter(value => value.state === "pending").length >= 10000) throw new EmailError("EMAIL_RESOURCE_LIMIT");
             const message = outcome.message;
             record = { state: "pending", event: { type: "email.received", version: 1, eventId, accountId: watcher.account.accountId, message, receivedAt: message.receivedAt, detectedAt: new Date().toISOString() } };
-            this.saved.records.push(record); this.persist();
+            this.saved.records.push(record); await this.persist();
           }
-          if (record.state === "pending") await this.deliver(key, watcher, record, uid);
+          if (record.state === "pending" && !await this.deliver(key, watcher, record, uid)) return;
         }
-        progress.uid = uid; this.persist();
+        progress.uid = uid; await this.persist();
       }
       if (watcher.cancelled) return;
-      progress.uid = upper; this.persist();
+      progress.uid = upper; await this.persist();
     }
   }
   private folderRecords(watcher: Watcher): ReceivedRecord[] {
     return this.saved.records.filter(value => value.event.accountId === watcher.account.accountId && value.event.message.ref.mailbox === watcher.folder);
   }
-  private async deliver(key: string, watcher: Watcher, record: ReceivedRecord, uid: number): Promise<void> {
-    this.persist();
+  /** False when the watcher was cancelled before the consumer was asked: the event stays pending. */
+  private async deliver(key: string, watcher: Watcher, record: ReceivedRecord, uid: number): Promise<boolean> {
+    await this.persist();
+    if (watcher.cancelled || !this.emit) return false;
     try { await this.emit!(structuredClone(record.event)); }
     catch { throw new EmailError("EMAIL_EVENT_ACCEPTANCE_FAILED", true); }
     record.state = "accepted";
@@ -239,26 +269,41 @@ export class EmailEvents {
     this.saved.lastAccepted ??= {};
     this.saved.lastAccepted[key] = { generation: decodeRef(watcher.account, record.event.message.ref).generation, uid };
     // Persist acceptance before checkpoint advancement. A restart uses the stable event ID.
-    this.saved.records = [...this.saved.records.filter(value => value !== record), record];
-    this.persist();
+    this.saved.records = [...this.saved.records.filter(value => value.event.eventId !== record.event.eventId), record];
+    await this.persist();
+    return true;
   }
-  private persist(): void {
-    const cutoff = Date.now() - 30 * 86400000;
-    const completed = this.saved.records.filter(value => value.state !== "pending" && Date.parse(value.acceptedAt!) >= cutoff)
-      .sort((a, b) => Date.parse(a.acceptedAt!) - Date.parse(b.acceptedAt!)).slice(-1000);
-    this.saved.records = [...this.saved.records.filter(value => value.state === "pending"), ...completed];
-    this.saved.messageFaults = this.saved.messageFaults?.filter(value => Date.parse(value.detectedAt) >= cutoff).slice(-1000);
-    try {
-      this.dependencies.beforePersist?.();
-      mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      const temporary = `${this.file}.${randomUUID()}.tmp`;
-      writeFileSync(temporary, JSON.stringify(this.saved), { mode: 0o600 });
-      renameSync(temporary, this.file);
-    } catch {
-      this.saved = structuredClone(this.durable);
-      throw new EmailError("EMAIL_STORAGE_FAILED", true);
-    }
-    this.durable = structuredClone(this.saved);
-    this.dependencies.afterPersist?.();
+  private persist(): Promise<void> {
+    const failures = this.failures;
+    const write = this.writes.then(async () => {
+      if (failures !== this.failures) throw new EmailError("EMAIL_STORAGE_FAILED", true);
+      const cutoff = Date.now() - 30 * 86400000;
+      const completed = this.saved.records.filter(value => value.state !== "pending" && Date.parse(value.acceptedAt!) >= cutoff)
+        .sort((a, b) => Date.parse(a.acceptedAt!) - Date.parse(b.acceptedAt!)).slice(-1000);
+      this.saved.records = [...this.saved.records.filter(value => value.state === "pending"), ...completed];
+      this.saved.messageFaults = this.saved.messageFaults?.filter(value => Date.parse(value.detectedAt) >= cutoff).slice(-1000);
+      try {
+        this.dependencies.beforePersist?.();
+        const snapshot = structuredClone(this.saved);
+        const text = JSON.stringify(snapshot);
+        await this.store.put(this.accounts.owner, this.accounts.scope, text, { expected: this.text });
+        this.durable = snapshot;
+        this.text = text;
+      } catch {
+        this.failures++;
+        // The write may have happened, or another writer's did: take what the store holds now.
+        try { await this.reload(); } catch { this.saved = structuredClone(this.durable); }
+        // A write asked for during that read changed the state just replaced, so it fails too.
+        this.failures++;
+        throw new EmailError("EMAIL_STORAGE_FAILED", true);
+      }
+      this.dependencies.afterPersist?.();
+    });
+    this.writes = write.catch(() => {});
+    return write;
   }
+}
+
+function emptySaved(): Saved {
+  return { version: 1, progress: {}, records: [] };
 }

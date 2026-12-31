@@ -17,7 +17,7 @@ describe("host email account management", () => {
     const fixture = await mailServer("imap");
     process.env.SF_FIXTURE_MAIL_SECRET = "fixture-secret";
     const connection = { host: "127.0.0.1", port: fixture.port, username: "user", tls: "none", auth: { type: "password", secretRef: "env:SF_FIXTURE_MAIL_SECRET" } };
-    new EmailAccounts(root).create({ displayName: "Inbox", address: "agent@example.com", imap: connection, smtp: connection, allowInsecureLocalDevelopment: true });
+    await (await new EmailAccounts(root).open()).create({ displayName: "Inbox", address: "agent@example.com", imap: connection, smtp: connection, allowInsecureLocalDevelopment: true });
     const host = await startUiServer({ cwd: root, rootDir: root, port: 0, agent: scriptedFakeAgent({}), uiDistDir: path.join(root, "no-ui") });
     try {
       expect(fixture.sockets.size).toBe(1);
@@ -35,7 +35,7 @@ describe("host email account management", () => {
   });
   it("preserves named unsupported fields in an HTTP operation error", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-email-http-errors-"));
-    const accounts = new EmailAccounts(root);
+    const accounts = await new EmailAccounts(root).open();
     const adapter = new InMemoryEmailAdapter(accounts);
     // The account-test route uses the same normalized error response as other host operations.
     vi.spyOn(adapter, "testAccount").mockRejectedValue(new EmailError("EMAIL_SEARCH_UNSUPPORTED", false, ["text", "hasAttachments"]));

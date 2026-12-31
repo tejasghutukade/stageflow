@@ -1,3 +1,7 @@
+import path from "node:path";
+import { isConfinedOwner } from "../owner/context.js";
+import { globalStageflowHome } from "../project/globalHome.js";
+import { STAGE_ENV_ALLOWLIST } from "../runtime/stageEnvironment.js";
 import { execFile, execFileSync } from "node:child_process";
 import {
   classifyGitFailure,
@@ -26,11 +30,35 @@ export type RunGitResult = {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BUFFER = 16 * 1024 * 1024;
 
-function buildEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/**
+ * The environment a git command runs with. For an owner other than the Host owner, every command gets the fixed stage
+ * allowlist in place of the Host's environment, and no token, askpass, credential helper, `.netrc` or git
+ * configuration of the Host's: filters and hooks git runs see none of them either.
+ */
+export function buildEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (!isConfinedOwner()) return { ...process.env, ...extra, GIT_TERMINAL_PROMPT: "0" };
+  const allowed = Object.fromEntries(STAGE_ENV_ALLOWLIST.map((name) => [name, process.env[name]]));
+  return { ...allowed, ...extra, ...anonymousGitEnv(), GIT_TERMINAL_PROMPT: "0" };
+}
+
+function anonymousGitEnv(): NodeJS.ProcessEnv {
+  // Never created: git and curl find no configuration or `.netrc` under it.
+  const home = path.join(globalStageflowHome(), "git-anonymous");
   return {
-    ...process.env,
-    ...extra,
-    GIT_TERMINAL_PROMPT: "0",
+    HOME: home,
+    XDG_CONFIG_HOME: home,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_PARAMETERS: "",
+    GIT_CONFIG_COUNT: "0",
+    GIT_ASKPASS: "",
+    SSH_ASKPASS: "",
+    SSH_AUTH_SOCK: "",
+    GIT_SSH_COMMAND: "ssh -F /dev/null -o IdentityFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes",
+    GITHUB_TOKEN: "",
+    GH_TOKEN: "",
+    GITHUB_TOKEN_FILE: "",
+    GH_TOKEN_FILE: "",
   };
 }
 

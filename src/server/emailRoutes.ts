@@ -42,6 +42,7 @@ export async function handleEmailRoutes(
   triggers?: EmailTriggers,
 ): Promise<void> {
   try {
+    await accounts.open();
     const method = req.method ?? "GET";
     if (triggers) {
       if (["/api/email/replay/preview", "/api/email/replay/execute"].includes(pathname) && method === "POST") {
@@ -69,13 +70,14 @@ export async function handleEmailRoutes(
       }
     }
     if (["/api/email/events", "/api/email/watchers"].includes(pathname) && method === "GET") {
-      const adapter = mailbox as EmailMailbox & { events?: { list(): unknown[]; health(): unknown[] } };
+      const adapter = mailbox as EmailMailbox & { events?: { load(): Promise<void>; list(): unknown[]; health(): unknown[] } };
+      await adapter.events?.load();
       json(res, 200, pathname.endsWith("events") ? { events: adapter.events?.list() ?? [] } : { watchers: adapter.events?.health() ?? [] });
       return;
     }
     if (pathname === "/api/email/submissions" && method === "GET") {
-      const adapter = mailbox as EmailMailbox & { submissions?: { list(): unknown[] } };
-      json(res, 200, { submissions: adapter.submissions?.list() ?? [] });
+      const adapter = mailbox as EmailMailbox & { submissions?: { list(): Promise<unknown[]> } };
+      json(res, 200, { submissions: await adapter.submissions?.list() ?? [] });
       return;
     }
     const match = pathname.match(/^\/api\/email\/accounts\/([^/]+)(?:\/(test|health))?$/);
@@ -84,7 +86,7 @@ export async function handleEmailRoutes(
       return;
     }
     if (pathname === "/api/email/accounts" && method === "POST") {
-      json(res, 201, accounts.create(await body(req)));
+      json(res, 201, await accounts.create(await body(req)));
       return;
     }
     if (match) {
@@ -94,11 +96,11 @@ export async function handleEmailRoutes(
         return;
       }
       if (!match[2] && method === "PATCH") {
-        json(res, 200, accounts.update(accountId, await body(req)));
+        json(res, 200, await accounts.update(accountId, await body(req)));
         return;
       }
       if (!match[2] && method === "DELETE") {
-        accounts.remove(accountId);
+        await accounts.remove(accountId);
         json(res, 200, { removed: true });
         return;
       }

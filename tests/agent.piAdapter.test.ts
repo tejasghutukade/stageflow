@@ -504,7 +504,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
         resolvedMcpServers: { github: { url: "https://mcp.example.invalid/mcp" } },
       }),
     );
-    expect(attachSpy).toHaveBeenCalledWith(expect.any(Object), { lifecycle: "eager" });
+    expect(attachSpy).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({ lifecycle: "eager" }));
   });
 
   it("fails the stage when the adapter registers mcpScript", async () => {
@@ -541,7 +541,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     );
 
     expect(warmSpy).toHaveBeenCalledTimes(1);
-    expect(warmSpy).toHaveBeenCalledWith(snapshot, { cwd: expect.any(String) });
+    expect(warmSpy).toHaveBeenCalledWith(snapshot, expect.objectContaining({ cwd: expect.any(String) }));
     expect(lastSessionTools()).toEqual([...expectedSealedTools, MCP_TOOL_NAME]);
   });
 

@@ -12,6 +12,7 @@ import {
 import { grantNameForMcpTool, isShortenedMcpToolName, type ShortenedMcpTools } from "../config/mcpToolCache.js";
 import type { IndependenceLevel } from "../types/stage.js";
 import { STAGEFLOW_PI_MCP_EXTENSION_NAME } from "./piIsolatedMcp.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { warmIsolatedMcpMetadata } from "./piIsolatedMcpProbe.js";
 import { createSealedResourceLoader } from "./piSessionFactory.js";
 import { createPiSettingsManager } from "./piSettings.js";
@@ -102,7 +103,7 @@ export type PiSessionAssemblyOptions = {
   };
   additionalExtensionPaths?: string[];
   additionalSkillPaths?: string[];
-  warmMcp?: { servers: Parameters<typeof warmIsolatedMcpMetadata>[0]; cwd: string };
+  warmMcp?: { servers: Parameters<typeof warmIsolatedMcpMetadata>[0]; cwd: string; owner?: OwnerScope };
 };
 
 export type PiSessionAssemblyFailure =
@@ -162,7 +163,10 @@ export async function assemblePiSessionLoader(
   await loader.reload();
   if (options.warmMcp !== undefined && mcpToolMetadataMissing(loader)) {
     try {
-      await warmIsolatedMcpMetadata(options.warmMcp.servers, { cwd: options.warmMcp.cwd });
+      await warmIsolatedMcpMetadata(options.warmMcp.servers, {
+        cwd: options.warmMcp.cwd,
+        ...(options.warmMcp.owner !== undefined ? { owner: options.warmMcp.owner } : {}),
+      });
     } catch (error) {
       return { ok: false, failure: { kind: "mcp_warm_failed", error } };
     }

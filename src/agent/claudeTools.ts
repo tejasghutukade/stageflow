@@ -39,6 +39,8 @@ import {
   createWriteStageArtifactTool,
   type WriteStageArtifactOptions,
 } from "../tools/writeStageArtifact.js";
+import { createEditStageArtifactTool } from "../tools/editStageArtifact.js";
+import { stageBuiltinToolNames, type StageBuiltinToolName } from "../tools/stageToolNames.js";
 import { createPublishArtifactTool, type PublishArtifactToolOptions } from "../tools/publishArtifact.js";
 import {
   ASK_OPERATOR_KINDS,
@@ -75,6 +77,7 @@ import {
 export const STAGEFLOW_MCP_SERVER_NAME = "stageflow";
 export const EMIT_STAGE_ENVELOPE_TOOL_NAME = `mcp__${STAGEFLOW_MCP_SERVER_NAME}__emit_stage_envelope`;
 export const WRITE_STAGE_ARTIFACT_TOOL_NAME = `mcp__${STAGEFLOW_MCP_SERVER_NAME}__write_stage_artifact`;
+export const EDIT_STAGE_ARTIFACT_TOOL_NAME = `mcp__${STAGEFLOW_MCP_SERVER_NAME}__edit_stage_artifact`;
 export const ASK_OPERATOR_TOOL_NAME = `mcp__${STAGEFLOW_MCP_SERVER_NAME}__ask_operator`;
 export const SANDBOX_BASH_TOOL_NAME = `mcp__${STAGEFLOW_MCP_SERVER_NAME}__sandbox_bash`;
 export const SANDBOX_READ_TOOL_NAME = `mcp__${STAGEFLOW_MCP_SERVER_NAME}__sandbox_read`;
@@ -170,6 +173,11 @@ export const writeStageArtifactShape = {
   content: z.string(),
 };
 
+export const editStageArtifactShape = {
+  path: z.string().min(1),
+  edits: z.array(z.object({ oldText: z.string(), newText: z.string() })),
+};
+
 const publishArtifactShape = {
   id: z.string().min(1),
   kind: z.enum(["static.markdown", "static.image", "static.table", "static.text", "static.html", "live.declarative", "live.html"]),
@@ -214,6 +222,8 @@ export type SandboxBashOptions = {
   execute?: SandboxExecFn;
   /** Env the shell gets inside the sandbox (a remote browser's settings); see `sandboxBrowserEnv`. */
   shellEnv?: Record<string, string>;
+  /** Replaces the error of `sandbox_read` / `sandbox_edit` for a path with no file. */
+  missingFileHint?: (path: string) => Promise<string | undefined>;
 };
 
 export type WorkspaceSearchOptions = {
@@ -332,6 +342,12 @@ function sandboxFileError(err: unknown, label: string) {
   };
 }
 
+async function sandboxPathError(options: SandboxBashOptions, err: unknown, label: string, requested: string) {
+  const missing = /No such file/.test(err instanceof Error ? err.message : String(err));
+  const hint = missing ? await options.missingFileHint?.(requested) : undefined;
+  return sandboxFileError(hint ?? err, label);
+}
+
 function buildSandboxReadTool(options: SandboxBashOptions) {
   return tool(
     "sandbox_read",
@@ -344,7 +360,7 @@ function buildSandboxReadTool(options: SandboxBashOptions) {
           content: [{ type: "text" as const, text: sliceSandboxLines(text, args.offset, args.limit) }],
         };
       } catch (err) {
-        return sandboxFileError(err, "sandbox_read");
+        return sandboxPathError(options, err, "sandbox_read", args.file_path);
       }
     },
   );
@@ -513,7 +529,7 @@ function buildSandboxEditTool(options: SandboxBashOptions) {
         ]);
         return { content: [{ type: "text" as const, text: `Successfully edited ${args.file_path}` }] };
       } catch (err) {
-        return sandboxFileError(err, "sandbox_edit");
+        return sandboxPathError(options, err, "sandbox_edit", args.file_path);
       }
     },
   );
@@ -534,6 +550,8 @@ export function buildStageflowMcpServer(options: {
   publishArtifact?: PublishArtifactToolOptions;
   sandboxBash?: SandboxBashOptions;
   workspaceSearch?: WorkspaceSearchOptions;
+  /** The built-in tools the Host allows; left out means all. */
+  builtinTools?: readonly StageBuiltinToolName[];
 }): McpServerConfig {
   const emitDef = createEmitStageEnvelopeTool(
     options.capture,
@@ -567,7 +585,15 @@ export function buildStageflowMcpServer(options: {
       toCallToolResult(await artifactDef.execute("claude-tool-call", args)),
   );
 
-  const tools: Array<SdkMcpToolDefinition<any>> = [emitTool, artifactTool];
+  const editDef = createEditStageArtifactTool(options.writeStageArtifact);
+  const editTool = tool(
+    editDef.name,
+    editDef.description,
+    editStageArtifactShape,
+    async (args) => toCallToolResult(await editDef.execute("claude-tool-call", args)),
+  ) as unknown as SdkMcpToolDefinition<any>;
+
+  const tools: Array<SdkMcpToolDefinition<any>> = [emitTool, artifactTool, editTool];
   if (options.publishArtifact) {
     const publishDef = createPublishArtifactTool(options.publishArtifact);
     tools.push(
@@ -584,22 +610,29 @@ export function buildStageflowMcpServer(options: {
       buildAskOperatorTool(options.askOperator.capture, options.askOperator.allowedKinds),
     );
   }
-  if (options.sandboxBash) {
-    tools.push(
-      buildSandboxReadTool(options.sandboxBash),
-      buildSandboxWriteTool(options.sandboxBash),
-      buildSandboxEditTool(options.sandboxBash),
-      buildSandboxBashTool(options.sandboxBash),
-      buildSandboxGrepTool(options.sandboxBash),
-      buildSandboxFindTool(options.sandboxBash),
-      buildSandboxLsTool(options.sandboxBash),
+  const allowed = new Set<string>(stageBuiltinToolNames(options.builtinTools));
+  const builtins: Array<[StageBuiltinToolName, () => SdkMcpToolDefinition<any>]> = [];
+  const sandbox = options.sandboxBash;
+  const search = options.workspaceSearch;
+  if (sandbox) {
+    builtins.push(
+      ["read", () => buildSandboxReadTool(sandbox)],
+      ["write", () => buildSandboxWriteTool(sandbox)],
+      ["edit", () => buildSandboxEditTool(sandbox)],
+      ["bash", () => buildSandboxBashTool(sandbox)],
+      ["grep", () => buildSandboxGrepTool(sandbox)],
+      ["find", () => buildSandboxFindTool(sandbox)],
+      ["ls", () => buildSandboxLsTool(sandbox)],
     );
-  } else if (options.workspaceSearch) {
-    tools.push(
-      buildHostGrepTool(options.workspaceSearch.cwd),
-      buildHostFindTool(options.workspaceSearch.cwd),
-      buildHostLsTool(options.workspaceSearch.cwd),
+  } else if (search) {
+    builtins.push(
+      ["grep", () => buildHostGrepTool(search.cwd)],
+      ["find", () => buildHostFindTool(search.cwd)],
+      ["ls", () => buildHostLsTool(search.cwd)],
     );
+  }
+  for (const [name, build] of builtins) {
+    if (allowed.has(name)) tools.push(build());
   }
 
   return createSdkMcpServer({

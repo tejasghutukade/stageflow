@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { LuBookOpen, LuClock, LuLock, LuPencil, LuRotateCcw, LuSave, LuSearch, LuTrash2, LuTriangleAlert, LuX } from "react-icons/lu";
 import { lineDiff } from "./lineDiff";
+import { useMay } from "../../access";
 
 const MONO = "sf-mono";
 const GHOST_BTN = "flex h-7 items-center gap-1.5 rounded-md border border-[var(--sf-hairline-strong)] px-2.5 text-xs font-medium leading-[1.33333]";
@@ -122,6 +123,7 @@ export function CoverPanel({
   onShowPrevious: (value: boolean) => void;
   onSubmit: (event: FormEvent) => void;
 }) {
+  const mayDrive = useMay("drive");
   const diffing = showPrevious && previous !== null && !editing;
   return (
     <form
@@ -153,14 +155,16 @@ export function CoverPanel({
         ) : (
           <span key="cover-reading" className="flex items-center gap-1.5">
             {previous !== null ? <VersionToggle previous={showPrevious} onChange={onShowPrevious} /> : null}
-            <button
-              type="button"
-              onClick={(event) => { event.preventDefault(); onEdit(); }}
-              className={`${GHOST_BTN} text-[var(--sf-text-1)]`}
-            >
-              <LuPencil className="size-3" aria-hidden />
-              Edit cover
-            </button>
+            {mayDrive ? (
+              <button
+                type="button"
+                onClick={(event) => { event.preventDefault(); onEdit(); }}
+                className={`${GHOST_BTN} text-[var(--sf-text-1)]`}
+              >
+                <LuPencil className="size-3" aria-hidden />
+                Edit cover
+              </button>
+            ) : null}
           </span>
         )}
       </div>
@@ -230,6 +234,7 @@ export function CardsSection({
   onRestore: () => void;
   onDelete: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const query = filter.trim().toLowerCase();
   const shown = query ? keys.filter((key) => key.toLowerCase().includes(query)) : keys;
   const diffing = showPrevious && previous !== null && !editing;
@@ -315,20 +320,26 @@ export function CardsSection({
                 <span key="card-reading" className="flex items-center gap-1.5">
                   {previous !== null ? <VersionToggle previous={showPrevious} onChange={onShowPrevious} /> : null}
                   {diffing ? (
-                    <button type="button" disabled={saving} onClick={onRestore} className={`${GHOST_BTN} text-[var(--sf-text-1)] disabled:opacity-40`}>
-                      <LuRotateCcw className="size-3" aria-hidden />
-                      Restore this copy
-                    </button>
+                    mayDrive ? (
+                      <button type="button" disabled={saving} onClick={onRestore} className={`${GHOST_BTN} text-[var(--sf-text-1)] disabled:opacity-40`}>
+                        <LuRotateCcw className="size-3" aria-hidden />
+                        Restore this copy
+                      </button>
+                    ) : null
                   ) : (
                     <>
-                      <button type="button" disabled={loading} onClick={onEdit} className={`${GHOST_BTN} text-[var(--sf-text-1)] disabled:opacity-40`}>
-                        <LuPencil className="size-3" aria-hidden />
-                        Edit
-                      </button>
-                      <button type="button" disabled={saving} onClick={onDelete} className={`${GHOST_BTN} text-[var(--sf-fail)] disabled:opacity-40`}>
-                        <LuTrash2 className="size-3" aria-hidden />
-                        Delete
-                      </button>
+                      {mayDrive ? (
+                        <button type="button" disabled={loading} onClick={onEdit} className={`${GHOST_BTN} text-[var(--sf-text-1)] disabled:opacity-40`}>
+                          <LuPencil className="size-3" aria-hidden />
+                          Edit
+                        </button>
+                      ) : null}
+                      {mayDrive ? (
+                        <button type="button" disabled={saving} onClick={onDelete} className={`${GHOST_BTN} text-[var(--sf-fail)] disabled:opacity-40`}>
+                          <LuTrash2 className="size-3" aria-hidden />
+                          Delete
+                        </button>
+                      ) : null}
                     </>
                   )}
                 </span>

@@ -75,6 +75,13 @@ describe("attachIsolatedMcp", () => {
     expect(createMcpAdapter).not.toHaveBeenCalled();
   });
 
+  it("does not let an entry ask for the Host's model provider key", async () => {
+    createMcpAdapter.mockClear();
+    await attachIsolatedMcp(githubSnapshot({ auth: { provider: "anthropic" } }));
+    const [{ config }] = createMcpAdapter.mock.calls[0] as unknown as [{ config: { mcpServers: Record<string, object> } }];
+    expect(config.mcpServers.github).not.toHaveProperty("auth");
+  });
+
   it("first non-empty attach calls createMcpAdapter once with isolated config", async () => {
     createMcpAdapter.mockClear();
     const snapshot = {

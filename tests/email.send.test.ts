@@ -1,3 +1,4 @@
+import { EmailError } from "../src/email/port.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -23,9 +24,9 @@ afterEach(async () => { for (const close of cleanups.splice(0)) await close(); f
 async function setup(kind: "local" | "memory", options: Parameters<typeof mailServer>[1] = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-send-")); roots.push(root);
   const server = await mailServer("smtp", options); cleanups.push(() => server.close());
-  const accounts = new EmailAccounts(root);
+  const accounts = await new EmailAccounts(root).open();
   const connection = { host: "127.0.0.1", port: server.port, username: "user", tls: "none" as const, auth: { type: "password" as const, secretRef: "env:MAIL_SECRET" } };
-  const account = accounts.create({ displayName: "Agent", address: "agent@example.com", senderAliases: ["alias@example.com"],
+  const account = await accounts.create({ displayName: "Agent", address: "agent@example.com", senderAliases: ["alias@example.com"],
     imap: connection, smtp: connection, allowInsecureLocalDevelopment: true, connectionTimeoutMs: 500 });
   const adapter = kind === "local" ? new LocalEmailAdapter(accounts, { MAIL_SECRET: "fixture-secret" }) : new InMemoryEmailAdapter(accounts);
   cleanups.push(() => adapter.stop());
@@ -85,14 +86,20 @@ describe("SMTP outcomes and stage configuration", () => {
   });
   it("revalidates account configuration before a queued SMTP submission", async () => {
     const { accounts, adapter, input, server } = await setup("local");
+    // Enabled when the send is accepted, disabled by the time it is submitted.
+    const read = accounts.get.bind(accounts);
+    let reads = 0;
+    vi.spyOn(accounts, "get").mockImplementation((id) => {
+      if (reads++ > 0) throw new EmailError("EMAIL_ACCOUNT_DISABLED");
+      return read(id);
+    });
     const pending = adapter.send(input);
     const outcome = expect(pending).rejects.toMatchObject({ code: "EMAIL_ACCOUNT_DISABLED" });
-    accounts.update(input.accountId, { enabled: false });
     await outcome; expect(server.commands).toEqual([]);
   });
   it("uses private child IPC with frozen host permissions and no mailbox credentials", async () => {
     const { root, accounts, account, input, server } = await setup("local");
-    const host = createEmailHost(root);
+    const host = createEmailHost(root); await host.accounts.open();
     cleanups.push(() => host.stop());
     const previous = process.env.MAIL_SECRET;
     process.env.MAIL_SECRET = "fixture-secret";
@@ -112,7 +119,7 @@ describe("SMTP outcomes and stage configuration", () => {
   it("provides scoped email through the existing in-process stage bootstrap", async () => {
     const { root, account, input, server } = await setup("local");
     const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
-    const email = createEmailHost(root);
+    const email = createEmailHost(root); await email.accounts.open();
     cleanups.push(() => email.stop());
     await mkdir(path.join(root, "pipelines")); await mkdir(path.join(root, "stages"));
     await writeFile(path.join(root, "pipelines", "notify.pipeline.yaml"), "id: notify\nstages:\n  - id: notify\n    uses: ../stages/notify.yaml\n    entry: true\n");
@@ -134,8 +141,8 @@ describe("SMTP outcomes and stage configuration", () => {
   });
   it("recreates the host adapter after same-scope shutdown", async () => {
     const { root } = await setup("local");
-    const first = createEmailHost(root); await first.stop();
-    const second = createEmailHost(root); cleanups.push(() => second.stop());
+    const first = createEmailHost(root); await first.accounts.open(); await first.stop();
+    const second = createEmailHost(root); await second.accounts.open(); cleanups.push(() => second.stop());
     expect(second.mailbox).not.toBe(first.mailbox); expect(second.accounts.list()).toHaveLength(1);
   });
   it("reports partial and total recipient rejection, and does not leak Bcc in MIME", async () => {
@@ -159,7 +166,7 @@ describe("SMTP outcomes and stage configuration", () => {
       const sending = adapter.send(input);
       const outcome = expect(sending).rejects.toMatchObject({ code: "EMAIL_SEND_OUTCOME_UNKNOWN" });
       await expect.poll(() => server.messages.length).toBe(1);
-      if (action === "disable") accounts.update(input.accountId, { enabled: false }); else await adapter.stop();
+      if (action === "disable") await accounts.update(input.accountId, { enabled: false }); else await adapter.stop();
       await outcome; await expect.poll(() => server.sockets.size).toBe(0);
     }
   });

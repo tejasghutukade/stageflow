@@ -10,7 +10,8 @@ import type { IdentityStorePort } from "../identity/storePort.js";
 import type { IdentitySettingsStore } from "../identity/runtime.js";
 import type { AuthorSessionStorePort } from "../agents/authorSessionStore.js";
 import type { MemoryStorePort } from "../memory/store.js";
-import type { StagePort } from "../agent/port.js";
+import { withStageBuiltinTools, type StagePort } from "../agent/port.js";
+import { STAGE_BUILTIN_TOOL_NAMES, type StageBuiltinToolName } from "../tools/stageToolNames.js";
 import type { AgentStorePort } from "../agents/storePort.js";
 import { createPiStagePort } from "../agent/resolveStagePort.js";
 import { readOpenRouterMaxTokens } from "../config/hostConfig.js";
@@ -19,7 +20,12 @@ import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { BlobStore } from "../blobs/blobStore.js";
 import type { EmailTriggerStorePort } from "../email/triggerStorePort.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
+import { claimHostConfigStore, HOST_CONFIG_STORE_CONFLICT } from "../config/hostConfigSelection.js";
+import type { HostConfigStore } from "../config/hostConfigStore.js";
 import type { CatalogDefinitionStore } from "../catalog/definitionStore.js";
+import type { MailboxStore } from "../email/mailboxStore.js";
+import type { SendLedgerStore } from "../sends/sendLedgerStore.js";
+import { claimSendStores, SEND_STORES_CONFLICT } from "../sends/storeSelection.js";
 import type { RunEventStore } from "../engine/eventStore.js";
 import type { InboundEventStore } from "../inbound/inboundEventStore.js";
 import type { ModelAccess } from "../models/modelAccess.js";
@@ -39,8 +45,10 @@ import { claimSecretSource, SECRET_SOURCE_CONFLICT } from "../secrets/hostSecret
 import type { SecretSource } from "../secrets/secretSource.js";
 import type { TimerStore } from "../timers/timerStore.js";
 
-export type { OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
+export type { OwnerAnswer, OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
+export type { Actor, ControlScope } from "../owner/access.js";
 export { createPiStagePort, type PiStagePortOptions } from "../agent/resolveStagePort.js";
+export type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 
 /** The kernel stores a Host runs on. Each one left out is the local implementation. */
 export type HostStores = {
@@ -96,6 +104,26 @@ export type HostStores = {
    * injected run store that has none. Must pass `defineCatalogDefinitionStoreConformance`.
    */
   catalog?: CatalogDefinitionStore;
+  /**
+   * Channel connections, A2A configuration, the console's MCP servers and email accounts, per owner. Default: today's
+   * files (`connections.yaml`, `a2a.yaml`, `mcp/.mcp.json`, `.stageflow/email-accounts.json`). With one given, none
+   * of those files is read or written, project-root `connections.yaml` and `a2a.yaml` included. Secrets they name go
+   * to `secrets`. Must pass `defineHostConfigStoreConformance`. Hosts running in one process must agree on it.
+   */
+  config?: HostConfigStore;
+  /**
+   * What the Host has sent over channels and email, per owner, so a resumed stage or a retried tool call never sends
+   * twice. Default: each project's `.stageflow/channel-sends.json` and `email-submissions.json`. With one given,
+   * neither file is read or written. Must pass `defineSendLedgerStoreConformance`. Hosts running in one process must
+   * agree on it.
+   */
+  sends?: SendLedgerStore;
+  /**
+   * How far each mailbox was read and the received events that go with it, per owner. Default: the project's
+   * `.stageflow/email-events.json`. Must pass `defineMailboxStoreConformance`. Hosts running in one process must agree
+   * on it.
+   */
+  mailboxes?: MailboxStore;
 };
 
 export type CreateHostOptions = {
@@ -118,6 +146,13 @@ export type CreateHostOptions = {
    * under `$STAGEFLOW_CREDENTIAL_HOME`. With `agent` given, build it with `createPiStagePort({ modelAccess })`.
    */
   modelAccess?: ModelAccess;
+  /**
+   * The built-in file and shell tools this Host's stages get, out of `read`, `bash`, `write`, `edit`, `grep`, `find`
+   * and `ls`. One left out is not registered or named in the stage prompt, on either backend and in the stage worker.
+   * Stage tools such as `write_stage_artifact` are unaffected. A browser stage needs `bash`, and a `cursor/...` stage fails
+   * when any tool is left out. Default: all of them.
+   */
+  builtinTools?: readonly StageBuiltinToolName[];
   /**
    * Runs the stage attempts whose loop runs in the Host. Default: the Pi stage port on `modelAccess`. Claude stages
    * and `cursor/...` models never use it: they run in the stage worker.
@@ -252,16 +287,24 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       `${STAGE_EXECUTION_ENV}=process runs every stage in the stage worker, which opens local stores and credentials; it cannot be used with injected stores, blobs, secrets or modelAccess`,
     );
   }
+  const unknownTool = options.builtinTools?.find((name) => !STAGE_BUILTIN_TOOL_NAMES.includes(name));
+  if (unknownTool !== undefined) {
+    throw new CreateHostError(
+      `builtinTools: unknown tool "${unknownTool}"; the built-in tools are ${STAGE_BUILTIN_TOOL_NAMES.join(", ")}`,
+    );
+  }
   const cwd = options.cwd ?? process.cwd();
   // Only Pi stages run their loop in the Host: a Claude or Cursor stage goes to the stage worker whatever the manifest
   // selects, so the Host's own port is always Pi, even under a global `agent: claude` that a pipeline overrides.
   const openRouterMaxTokens = readOpenRouterMaxTokens(env);
-  const agent =
+  const agent = withStageBuiltinTools(
     options.agent ??
-    createPiStagePort({
-      ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
-      openRouterMaxTokens,
-    });
+      createPiStagePort({
+        ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
+        openRouterMaxTokens,
+      }),
+    options.builtinTools,
+  );
   let uninstallBlobs: () => void;
   try {
     uninstallBlobs = claimArtifactBlobStore(options.blobs);
@@ -277,9 +320,30 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
     if (error instanceof Error && error.message === SECRET_SOURCE_CONFLICT) throw new CreateHostError(error.message);
     throw error;
   }
+  let uninstallConfig: () => void;
+  try {
+    uninstallConfig = claimHostConfigStore(stores.config);
+  } catch (error) {
+    uninstallSecrets();
+    uninstallBlobs();
+    if (error instanceof Error && error.message === HOST_CONFIG_STORE_CONFLICT) throw new CreateHostError(error.message);
+    throw error;
+  }
+  let uninstallSends: () => void;
+  try {
+    uninstallSends = claimSendStores({ sends: stores.sends, mailboxes: stores.mailboxes });
+  } catch (error) {
+    uninstallConfig();
+    uninstallSecrets();
+    uninstallBlobs();
+    if (error instanceof Error && error.message === SEND_STORES_CONFLICT) throw new CreateHostError(error.message);
+    throw error;
+  }
   const releaseWorker = workerBlocked ? claimStageWorkerUnavailable() : () => {};
   const uninstall = () => {
     releaseWorker();
+    uninstallSends();
+    uninstallConfig();
     uninstallSecrets();
     uninstallBlobs();
   };
@@ -287,6 +351,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
   try {
     started = await startUiServer({
       agent,
+      ...(options.builtinTools !== undefined ? { builtinTools: options.builtinTools } : {}),
       cwd,
       env,
       host: options.listen?.host ?? "127.0.0.1",

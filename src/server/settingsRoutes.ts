@@ -11,6 +11,7 @@ import type { ModelCatalog } from "../models/catalog.js";
 import { resolveHostInfo } from "./hostInfo.js";
 import { capabilityDisabledBody, isCapabilityEnabled, resolveHostCapabilities, type HostCapabilityWiring } from "./hostCapabilities.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json } from "./routeSupport.js";
+import { requestAccess } from "../owner/access.js";
 
 const MAX_SLOT_COUNT = 64;
 
@@ -41,7 +42,12 @@ export async function handleSettingsRoutes(
   }
 
   if (method === "GET" && pathname === "/api/host-info") {
-    json(res, 200, { ...resolveHostInfo(), capabilities: resolveHostCapabilities(process.env, wiring) });
+    const { scope, actor } = requestAccess();
+    json(res, 200, {
+      ...resolveHostInfo(),
+      capabilities: resolveHostCapabilities(process.env, wiring),
+      access: { scope, ...(actor ? { actor: { id: actor.id, ...(actor.name !== undefined ? { name: actor.name } : {}) } } : {}) },
+    });
     return true;
   }
 

@@ -45,8 +45,8 @@ describe("OwnerChannelServices", () => {
     const { services } = await setup();
     await runWithOwner(ALICE, () => services.create(box("alice-token")));
     await runWithOwner(BOB, () => services.create(box("bob-token")));
-    expect(services.list().connections.map((c) => c.id)).toEqual(["local-box"]);
-    expect(runWithOwner(ALICE, () => services.list()).connections.map((c) => c.id)).toEqual(["box"]);
+    expect((await services.list()).connections.map((c) => c.id)).toEqual(["local-box"]);
+    expect((await runWithOwner(ALICE, () => services.list())).connections.map((c) => c.id)).toEqual(["box"]);
     expect((await services.hostFor(ALICE)!.registry.resolve("box")).secrets.token).toBe("alice-token");
     expect((await services.hostFor(BOB)!.registry.resolve("box")).secrets.token).toBe("bob-token");
     expect(await readFile(ownerConnectionsFile(ALICE), "utf8")).not.toContain("alice-token");

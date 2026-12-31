@@ -16,7 +16,11 @@ export type HostCapability = {
   reason?: "disabled_by_host" | "not_configured";
 };
 
+/** The caller's scope on this Host, and who they are when the Host knows. */
+export type HostAccess = { scope: "read" | "drive" | "manage"; actor?: { id: string; name?: string } };
+
 export type HostInfo = {
+  access?: HostAccess;
   hosted: boolean;
   managed: boolean;
   publicUrl: string | null;

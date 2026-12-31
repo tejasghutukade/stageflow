@@ -9,6 +9,7 @@ import {
   isMcpHostFailure,
   MCP_HOST_FAILURE_STATUS,
   mcpEnvAllowNames,
+  normaliseSnippet,
   parsePastedMcpJson,
   readHostMcpServers,
   removeHostMcpServer,
@@ -18,6 +19,13 @@ import {
   setMcpSecret,
   type HostMcpError,
 } from "../config/mcpHostCatalog.js";
+import {
+  hostOwnerOnlyMessage,
+  hostOwnerOnlyReason,
+  hostOwnerOnlySaveReason,
+  noLocalToolsSaveReason,
+  unsupportedAuthField,
+} from "../config/mcpRemoteOnly.js";
 import { maskEntry } from "../config/mcpRedaction.js";
 import { listCachedMcpTools } from "../config/mcpToolCache.js";
 import {
@@ -35,8 +43,7 @@ import {
   StageMcpError,
 } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
-import { getRequestOwner } from "../owner/context.js";
-import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
+import { getRequestOwner, isConfinedOwner } from "../owner/context.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { hostSecretSource } from "../secrets/hostSecretSource.js";
@@ -48,8 +55,6 @@ export type ProjectMcpRoutesCtx = {
   projectRoot: string;
   readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   json: (res: ServerResponse, status: number, body: unknown) => void;
-  /** The only owner that may change the console's servers, which every owner shares. */
-  hostOwner: OwnerScope;
   secretSource?: import("../secrets/secretSource.js").SecretSource;
 };
 
@@ -122,15 +127,39 @@ async function handleRoutes(
   const { projectRoot, json, readJsonBody, secretSource } = ctx;
   const home = globalStageflowHome();
 
-  /**
-   * Every owner resolves the same console servers, each with its own secrets. One owner changing a server's address
-   * would be sent another owner's token.
-   */
-  const refusedToOtherOwner = (): boolean => {
-    if (sameOwner(getRequestOwner(), ctx.hostOwner)) return false;
+  /** Sends the refusal when `entry` is one only the Host's owner may use and the request's owner is another. */
+  const refusedEntry = (name: string, entry: unknown): boolean => {
+    if (!isConfinedOwner() || entry === null || typeof entry !== "object") return false;
+    const reason = hostOwnerOnlyReason(entry as Record<string, unknown>);
+    if (reason === undefined) return false;
+    json(res, 403, { error: hostOwnerOnlyMessage(name, reason), code: "host_owner_only" });
+    return true;
+  };
+  /** Sends the refusal when another owner than the Host's saves something this Host would not run or keep for it. */
+  const refusedSave = (name: string, raw: unknown): boolean => {
+    if (!isConfinedOwner() || raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const entry = normaliseSnippet(raw as Record<string, unknown>);
+    const reason = hostOwnerOnlySaveReason(entry);
+    if (reason !== undefined) {
+      json(res, 403, { error: hostOwnerOnlyMessage(name, reason), code: "host_owner_only" });
+      return true;
+    }
+    const field = unsupportedAuthField(entry);
+    if (field === undefined) return false;
+    json(res, 400, {
+      error: `MCP server "${name}" uses "${field}", which this Host does not keep for your owner. Remove it and send the token in headers: {"Authorization": "Bearer <token>"}.`,
+      code: "unsupported_auth",
+    });
+    return true;
+  };
+  /** Sends the refusal when `local_tool_servers` is off and a URL entry runs a command or reads the environment. */
+  const refusedWithoutLocalTools = (name: string, raw: unknown): boolean => {
+    if (isCapabilityEnabled("local_tool_servers") || raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const reason = noLocalToolsSaveReason(normaliseSnippet(raw as Record<string, unknown>));
+    if (reason === undefined) return false;
     json(res, 403, {
-      error: "Only the Host's owner can change console MCP servers. Add the server to your project's .mcp.json instead.",
-      code: "host_owner_only",
+      ...capabilityDisabledBody("local_tool_servers"),
+      error: `MCP server "${name}" ${reason}, and this Host does not offer local_tool_servers`,
     });
     return true;
   };
@@ -172,7 +201,6 @@ async function handleRoutes(
   }
 
   if (method === "POST" && pathname === "/api/project-mcp/import") {
-    if (refusedToOtherOwner()) return true;
     const body = await bodyObject();
     if (!body) return true;
     try {
@@ -181,6 +209,8 @@ async function handleRoutes(
         json(res, 403, capabilityDisabledBody("local_tool_servers"));
         return true;
       }
+      if (Object.entries(entries).some(([name, entry]) => refusedWithoutLocalTools(name, entry))) return true;
+      if (Object.entries(entries).some(([name, entry]) => refusedSave(name, entry))) return true;
       const added: string[] = [];
       const secretsStored: string[] = [];
       const errors: Array<{ name: string; error: string }> = [];
@@ -211,7 +241,7 @@ async function handleRoutes(
       for (const v of requiredVars(entry)) usedBy.set(v, [...(usedBy.get(v) ?? []), server]);
     }
     const stored = new Set(await listedMcpSecretNames(home, secretSource));
-    const allowed = new Set(mcpEnvAllowNames());
+    const allowed = new Set(isConfinedOwner() ? [] : mcpEnvAllowNames());
     json(res, 200, {
       secrets: [...stored].map((name) => ({ name, usedBy: usedBy.get(name) ?? [] })),
       // Placeholders servers reference; `set` = a stored console secret, or an allow-listed
@@ -306,13 +336,12 @@ async function handleRoutes(
   if (serverMatch && method === "GET") {
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
-    const config = readHostMcpServers()[name];
+    const config = (await readHostMcpServers())[name];
     if (config) json(res, 200, { name, origin: "console", config: maskEntry(config) });
     else json(res, 404, { error: "Only servers saved from the console can be read back", code: "not_found" });
     return true;
   }
   if (serverMatch && method === "PUT") {
-    if (refusedToOtherOwner()) return true;
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
     const body = await bodyObject();
@@ -322,6 +351,7 @@ async function handleRoutes(
       return true;
     }
     try {
+      if (refusedWithoutLocalTools(name, body.config) || refusedSave(name, body.config)) return true;
       json(res, 200, await saveHostMcpServer(name, body.config, home, secretSource));
     } catch (err) {
       if (!hostFailure(err)) throw err;
@@ -329,12 +359,11 @@ async function handleRoutes(
     return true;
   }
   if (serverMatch && method === "DELETE") {
-    if (refusedToOtherOwner()) return true;
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
-    if (Object.hasOwn(readHostMcpServers(), name)) {
+    if (Object.hasOwn(await readHostMcpServers(), name)) {
       await revokeMcpOAuthGrant(name);
-      removeHostMcpServer(name);
+      await removeHostMcpServer(name);
       json(res, 200, { name });
       return true;
     }
@@ -357,6 +386,8 @@ async function handleRoutes(
       json(res, 403, capabilityDisabledBody("local_tool_servers"));
       return true;
     }
+    const catalog = await loadMcpCatalog(projectRoot, { scope: { kind: "validate" } }).catch(() => undefined);
+    if (refusedEntry(name, catalog?.servers[name])) return true;
     const result = await probeProjectMcpServer({
       projectRoot,
       name,

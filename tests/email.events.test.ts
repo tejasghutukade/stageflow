@@ -17,9 +17,9 @@ async function setup(kind: "memory" | "local", idle = true, faults: { stallSelec
   const root = await mkdtemp(path.join(tmpdir(), "sf-email-events-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const server = await mailServer("imap", { idle, ...faults, mailboxMessages: [record(7)] }); cleanups.push(() => server.close());
-  const accounts = new EmailAccounts(root);
+  const accounts = await new EmailAccounts(root).open();
   const connection = { host: "127.0.0.1", port: server.port, username: "user", tls: "none", auth: { type: "password", secretRef: "env:MAIL_SECRET" } };
-  const account = accounts.create({ displayName: "Inbox", address: "agent@example.com", imap: connection, smtp: connection, allowInsecureLocalDevelopment: true, pollingIntervalMs: 1000, connectionTimeoutMs: 2000 });
+  const account = await accounts.create({ displayName: "Inbox", address: "agent@example.com", imap: connection, smtp: connection, allowInsecureLocalDevelopment: true, pollingIntervalMs: 1000, connectionTimeoutMs: 2000 });
   const adapter = kind === "memory" ? new InMemoryEmailAdapter(accounts) : new LocalEmailAdapter(accounts, { MAIL_SECRET: "fixture-secret" });
   if (adapter instanceof InMemoryEmailAdapter) adapter.seedMailbox(account.accountId, server.mailbox.messages);
   cleanups.push(() => adapter.stop());
@@ -100,20 +100,20 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} incoming even
     const { adapter, accounts, account, arrive } = await setup(kind);
     const received: EmailReceivedEvent[] = [];
     await adapter.start(async event => { received.push(event); });
-    accounts.update(account.accountId, { enabled: false });
+    await accounts.update(account.accountId, { enabled: false });
     await expect.poll(() => adapter.events.health().length).toBe(0);
     arrive(8);
     expect(received).toEqual([]);
-    accounts.update(account.accountId, { enabled: true });
+    await accounts.update(account.accountId, { enabled: true });
     await expect.poll(() => received.length).toBe(1);
   });
   it("keeps folder and account watchers separate and isolates faults", async () => {
     const { adapter, accounts, account, server, arrive } = await setup(kind);
     server.mailboxes.set("Archive", { generation: "2", messages: [record(4)] });
     if (adapter instanceof InMemoryEmailAdapter) adapter.seedMailbox(account.accountId, [record(4)], "Archive", "2");
-    accounts.update(account.accountId, { folders: ["INBOX", "Archive"] });
+    await accounts.update(account.accountId, { folders: ["INBOX", "Archive"] });
     const { accountId: _id, scope: _scope, ...config } = account;
-    accounts.create({ ...config, imap: { ...config.imap, auth: { type: "password", secretRef: "env:ABSENT" } } });
+    await accounts.create({ ...config, imap: { ...config.imap, auth: { type: "password", secretRef: "env:ABSENT" } } });
     const received: EmailReceivedEvent[] = [];
     await adapter.start(async event => { received.push(event); });
     expect(adapter.events.health().filter(value => value.accountId === account.accountId)).toEqual([
@@ -126,7 +126,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} incoming even
     await expect.poll(() => received.length).toBe(2);
     expect(new Set(received.map(event => event.message.ref.mailbox))).toEqual(new Set(["INBOX", "Archive"]));
     if (kind === "local") expect(adapter.events.health().some(value => value.state === "failed")).toBe(true);
-    accounts.remove(account.accountId);
+    await accounts.remove(account.accountId);
     await expect.poll(() => adapter.events.health().filter(value => value.accountId === account.accountId).length).toBe(0);
   });
   it("recovers a pending event with the same identity after adapter restart", async () => {
@@ -136,7 +136,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} incoming even
     await expect.poll(() => adapter.events.list().length).toBe(1);
     const eventId = adapter.events.list()[0].event.eventId;
     await adapter.stop();
-    const next = kind === "memory" ? new InMemoryEmailAdapter(new EmailAccounts(root)) : new LocalEmailAdapter(accounts, { MAIL_SECRET: "fixture-secret" });
+    const next = kind === "memory" ? new InMemoryEmailAdapter(await new EmailAccounts(root).open()) : new LocalEmailAdapter(accounts, { MAIL_SECRET: "fixture-secret" });
     if (next instanceof InMemoryEmailAdapter) next.seedMailbox(account.accountId, server.mailbox.messages);
     cleanups.push(() => next.stop());
     const received: EmailReceivedEvent[] = [];
@@ -189,7 +189,7 @@ it("reconnects a real dropped IMAP connection and finds retained arrivals", asyn
 
 it("pauses an expired local token without making provider requests", async () => {
   const { adapter, accounts, account, server } = await setup("local");
-  accounts.update(account.accountId, { imap: { ...account.imap, auth: { type: "oauth2", secretRef: "env:MAIL_SECRET", expiresAt: "2020-01-01T00:00:00Z" } } });
+  await accounts.update(account.accountId, { imap: { ...account.imap, auth: { type: "oauth2", secretRef: "env:MAIL_SECRET", expiresAt: "2020-01-01T00:00:00Z" } } });
   await adapter.start(async () => {});
   expect(adapter.events.health()[0]).toMatchObject({ state: "failed", error: { code: "EMAIL_TOKEN_EXPIRED", retryable: false } });
   vi.useFakeTimers(); await vi.advanceTimersByTimeAsync(60000);
@@ -206,7 +206,7 @@ it("pauses local provider authentication rejection until settings change", async
   vi.useFakeTimers(); await vi.advanceTimersByTimeAsync(60000);
   expect(server.commands.filter(value => value === "AUTHENTICATE")).toHaveLength(attempts);
   vi.useRealTimers(); server.faults.rejectAuth = false;
-  accounts.update(account.accountId, { displayName: "Credentials changed" });
+  await accounts.update(account.accountId, { displayName: "Credentials changed" });
   await expect.poll(() => adapter.events.health()[0].state).toBe("watching");
 });
 

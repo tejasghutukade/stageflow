@@ -1,3 +1,4 @@
+import { isConfinedOwner } from "../owner/context.js";
 import { Effect } from "effect";
 import { toUntypedFailure } from "../effect/errorTag.js";
 import { KeyedMutex } from "../effect/keyedMutex.js";
@@ -195,7 +196,8 @@ async function ensureBareCacheWork(
 
       await configureBareOriginFetch(cachePath, callOpts);
 
-      if (isFullCommitSha(ref)) {
+      // The mirror is shared, so another owner must show the remote lets it read the repository anonymously.
+      if (isFullCommitSha(ref) && !isConfinedOwner()) {
         const present = await catFileCommit(cachePath, ref, callOpts);
         if (present) {
           await pruneNonStageflowLocalHeads(cachePath, callOpts);

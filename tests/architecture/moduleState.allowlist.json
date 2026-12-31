@@ -63,6 +63,11 @@
   "src/config/catalogPolicy.ts": {
     "policies": "host-constant"
   },
+  "src/config/hostConfigSelection.ts": {
+    "guarded": "host-constant",
+    "holders": "host-constant",
+    "injected": "host-constant"
+  },
   "src/config/hostLoginMcp.ts": {
     "byAttempt": "run-keyed"
   },
@@ -160,6 +165,11 @@
     "upstream": "test-only"
   },
   "src/secrets/hostSecretSource.ts": {
+    "guarded": "host-constant",
+    "holders": "host-constant",
+    "injected": "host-constant"
+  },
+  "src/sends/storeSelection.ts": {
     "guarded": "host-constant",
     "holders": "host-constant",
     "injected": "host-constant"

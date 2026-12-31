@@ -30,7 +30,7 @@ describe("ChannelSends", () => {
     const second = await ledger.send(id(), submit);
     expect(calls).toBe(1);
     expect(second).toEqual(first);
-    expect(ledger.list()[0]?.state).toBe("submitted");
+    expect((await ledger.list())[0]?.state).toBe("submitted");
   });
 
   it("shares one in-flight send between concurrent identical requests", async () => {
@@ -63,7 +63,7 @@ describe("ChannelSends", () => {
     expect(await code(ledger.send(id(), submit))).toBe("CHANNEL_AUTH_FAILED");
     expect(await code(ledger.send(id(), submit))).toBe("CHANNEL_AUTH_FAILED");
     expect(calls).toBe(1);
-    expect(ledger.list()[0]).toMatchObject({ state: "failed", error: { code: "CHANNEL_AUTH_FAILED", retryable: false } });
+    expect((await ledger.list())[0]).toMatchObject({ state: "failed", error: { code: "CHANNEL_AUTH_FAILED", retryable: false } });
   });
 
   it("treats an ambiguous failure, including a non-channel error, as unknown and never resends", async () => {
@@ -73,7 +73,7 @@ describe("ChannelSends", () => {
     expect(await code(ledger.send(id("k1"), submit))).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
     expect(await code(ledger.send(id("k1"), submit))).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
     expect(calls).toBe(1);
-    expect(ledger.list()[0]?.state).toBe("unknown");
+    expect((await ledger.list())[0]?.state).toBe("unknown");
   });
 
   it("rewrites a provider error to carry only the code", async () => {
@@ -89,7 +89,7 @@ describe("ChannelSends", () => {
     void ledger.send(id("crash"), () => new Promise(() => undefined));
     await new Promise(r => setTimeout(r, 10));
     const reopened = new ChannelSends(root);
-    expect(reopened.list().map(r => [r.operationKey, r.state])).toEqual([["done", "submitted"], ["crash", "unknown"]]);
+    expect((await reopened.list()).map(r => [r.operationKey, r.state])).toEqual([["done", "submitted"], ["crash", "unknown"]]);
     expect(await code(reopened.send(id("crash"), async () => receipt()))).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
     expect((await reopened.send(id("done"), async () => { throw new Error("must not run"); })).providerMessageId).toBe("m1");
     expect((await stat(file)).mode & 0o777).toBe(0o600);
@@ -119,6 +119,6 @@ describe("ChannelSends", () => {
     ]));
     const ledger = new ChannelSends(root);
     await ledger.send(id("fresh"), async () => receipt());
-    expect(ledger.list().map(r => r.operationKey).sort()).toEqual(["fresh", "old-unknown"]);
+    expect((await ledger.list()).map(r => r.operationKey).sort()).toEqual(["fresh", "old-unknown"]);
   });
 });

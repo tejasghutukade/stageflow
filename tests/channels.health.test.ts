@@ -21,7 +21,7 @@ async function setup(extra = "") {
   roots.push(root);
   await writeFile(path.join(root, "connections.yaml"), `version: 1\nconnections:\n  - id: ops\n    provider: fake\n    config: { inbox: a@b.test }\n    secrets: { token: env:CH_TEST_TOKEN }\n${extra}`);
   const provider = fakeChannelProvider();
-  const registry = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, providers: [provider] });
+  const registry = await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: root, providers: [provider] });
   return { provider, registry };
 }
 const failure = (): ConnectionHealth => ({ state: "failed", checkedAt: new Date().toISOString(), error: { code: "CHANNEL_CONNECTION_FAILED", retryable: true } });

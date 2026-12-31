@@ -1,9 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import path from "node:path";
 import { parseDocument } from "yaml";
 import { z } from "zod";
-import { storeRootFor } from "../runstore/paths.js";
+import { agentProjectKey } from "../agents/projectKey.js";
+import { hostConfigStore } from "../config/hostConfigSelection.js";
+import { isHostConfigConflict, type HostConfigKey } from "../config/hostConfigStore.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import { requestOwnerOrLocal } from "../config/fileHostConfigStore.js";
 import { EmailError, type EmailAccountStatus } from "./port.js";
 import { attachmentLimitsSchema } from "./attachments.js";
 
@@ -128,83 +132,186 @@ function startupAccounts(file: string, scope: string, secrets: EmailSecretBag): 
   } finally { closeSync(descriptor); }
 }
 
-/** Host-owned configuration. Reads return copies; mutations replace the file atomically. */
+/**
+ * One project's accounts, as the Host's configuration keeps them (by default `.stageflow/email-accounts.json`).
+ * `open` reads them; reads then return copies, and each change is saved over the text it was made from.
+ */
 export class EmailAccounts {
   readonly scope: string;
   readonly secrets: EmailSecretBag;
-  private readonly file: string;
+  readonly owner: OwnerScope;
   private state: AccountState;
+  /** The saved text `state` came from. */
+  private text: string | undefined;
+  private opened = false;
+  private opening: Promise<void> | undefined;
+  private changes: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<(accountId: string) => void>();
 
-  constructor(cwd: string, secrets: EmailSecretBag = createMemorySecretBag()) {
+  constructor(cwd: string, secrets: EmailSecretBag = createMemorySecretBag(), owner: OwnerScope = requestOwnerOrLocal()) {
     this.scope = path.resolve(cwd);
     this.secrets = secrets;
-    this.file = path.join(storeRootFor(cwd), "email-accounts.json");
-    this.state = { version: 1, scope: this.scope, accounts: [], health: {} };
-    if (existsSync(this.file)) {
-      try {
-        const saved = JSON.parse(readFileSync(this.file, "utf8")) as AccountState;
-        if (saved.version !== 1 || saved.scope !== this.scope || !Array.isArray(saved.accounts)) {
-          throw new Error();
-        }
-        this.state = { ...saved, accounts: saved.accounts.map(({ accountId, scope, ...input }) => {
-          if (typeof accountId !== "string" || scope !== this.scope) throw new Error();
-          return { ...parseAccount(input), accountId, scope };
-        }) };
-        const ids = this.state.accounts.map(account => account.accountId);
-        const managed = saved.yamlManagedAccountIds ?? [];
-        if (new Set(ids).size !== ids.length || !Array.isArray(managed) || new Set(managed).size !== managed.length
-          || managed.some(id => typeof id !== "string" || !ids.includes(id))) throw new Error();
-      } catch {
-        throw new EmailError("EMAIL_INVALID_INPUT");
-      }
+    this.owner = owner;
+    this.state = this.empty();
+  }
+
+  /** Reads the saved accounts and `email.yaml` once. A read that fails is tried again by the next call. */
+  async open(): Promise<this> {
+    if (!this.opened) {
+      this.opening ??= this.load().finally(() => { this.opening = undefined; });
+      await this.opening;
     }
-    this.syncStartupAccounts(startupAccounts(path.join(this.scope, "email.yaml"), this.scope, this.secrets));
+    return this;
+  }
+
+  private empty(): AccountState {
+    return { version: 1, scope: this.scope, accounts: [], health: {} };
+  }
+
+  private get config() {
+    return hostConfigStore({ cwd: this.scope, hostOwner: this.owner });
+  }
+
+  private get key(): HostConfigKey {
+    return `email-accounts:${agentProjectKey(this.scope)}`;
+  }
+
+  private async load(): Promise<void> {
+    await this.read();
+    const configured = startupAccounts(path.join(this.scope, "email.yaml"), this.scope, this.secrets);
+    await this.change(() => this.syncStartupAccounts(configured));
+    this.opened = true;
+  }
+
+  private async read(): Promise<void> {
+    let text: string | undefined;
+    try {
+      text = await this.config.get(this.owner, this.key);
+    } catch {
+      throw new EmailError("EMAIL_STORAGE_FAILED");
+    }
+    this.state = text === undefined ? this.empty() : this.parse(text);
+    this.text = text;
+  }
+
+  private parse(text: string): AccountState {
+    try {
+      const saved = JSON.parse(text) as AccountState;
+      if (saved.version !== 1 || saved.scope !== this.scope || !Array.isArray(saved.accounts)) {
+        throw new Error();
+      }
+      const state = { ...saved, accounts: saved.accounts.map(({ accountId, scope, ...input }) => {
+        if (typeof accountId !== "string" || scope !== this.scope) throw new Error();
+        return { ...parseAccount(input), accountId, scope };
+      }) };
+      const ids = state.accounts.map(account => account.accountId);
+      const managed = saved.yamlManagedAccountIds ?? [];
+      if (new Set(ids).size !== ids.length || !Array.isArray(managed) || new Set(managed).size !== managed.length
+        || managed.some(id => typeof id !== "string" || !ids.includes(id))) throw new Error();
+      return state;
+    } catch {
+      throw new EmailError("EMAIL_INVALID_INPUT");
+    }
+  }
+
+  /**
+   * Saves what `apply` makes of the current state, one change at a time. `apply` must not mutate the state; when the
+   * saved text changed underneath, it is read again and `apply` runs on that. Undefined means nothing to save.
+   */
+  private change(apply: () => AccountState | undefined, fresh = false): Promise<void> {
+    const run = this.changes.then(async () => {
+      if (fresh) await this.read();
+      for (let attempt = 1; ; attempt += 1) {
+        const next = apply();
+        if (!next) return;
+        const text = `${JSON.stringify(next, null, 2)}\n`;
+        try {
+          await this.persist(text);
+        } catch (error) {
+          if (!isHostConfigConflict(error)) throw new EmailError("EMAIL_STORAGE_FAILED");
+          if (attempt >= 3) throw new EmailError("EMAIL_OPERATION_CONFLICT");
+          await this.read();
+          continue;
+        }
+        this.state = next;
+        this.text = text;
+        return;
+      }
+    });
+    this.changes = run.catch(() => undefined);
+    return run;
+  }
+
+  private persist(text: string): Promise<void> {
+    return this.config.put(this.owner, this.key, text, { expected: this.text });
+  }
+
+  private ensureOpen(): void {
+    if (!this.opened) throw new EmailError("EMAIL_STORAGE_FAILED");
   }
 
   list(): EmailAccount[] {
+    this.ensureOpen();
     return structuredClone(this.state.accounts);
   }
   get(accountId: string, requireEnabled = true): EmailAccount {
-    const account = this.state.accounts.find(a => a.accountId === accountId && a.scope === this.scope);
-    if (!account) throw new EmailError("EMAIL_ACCOUNT_NOT_FOUND");
+    this.ensureOpen();
+    const account = this.find(accountId);
     if (requireEnabled && !account.enabled) throw new EmailError("EMAIL_ACCOUNT_DISABLED");
     return structuredClone(account);
   }
-  create(input: unknown): EmailAccount {
+  private find(accountId: string): EmailAccount {
+    const account = this.state.accounts.find(a => a.accountId === accountId && a.scope === this.scope);
+    if (!account) throw new EmailError("EMAIL_ACCOUNT_NOT_FOUND");
+    return account;
+  }
+  async create(input: unknown): Promise<EmailAccount> {
+    await this.open();
     const account = { ...parseAccount(input), accountId: randomUUID(), scope: this.scope };
-    this.state.accounts.push(account);
-    this.persist();
+    await this.change(() => ({ ...this.state, accounts: [...this.state.accounts, account] }));
     this.notify(account.accountId);
     return structuredClone(account);
   }
-  update(accountId: string, patch: unknown): EmailAccount {
-    this.requireHttpAccount(accountId);
-    const { accountId: _id, scope: _scope, ...current } = this.get(accountId, false);
-    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new EmailError("EMAIL_INVALID_INPUT");
-    const account = { ...parseAccount({ ...current, ...patch }), accountId, scope: this.scope };
-    this.state.accounts = this.state.accounts.map(a => a.accountId === accountId ? account : a);
-    delete this.state.health[accountId];
-    this.persist();
+  async update(accountId: string, patch: unknown): Promise<EmailAccount> {
+    await this.open();
+    let account: EmailAccount | undefined;
+    await this.change(() => {
+      this.requireHttpAccount(accountId);
+      const { accountId: _id, scope: _scope, ...current } = this.find(accountId);
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new EmailError("EMAIL_INVALID_INPUT");
+      const replaced = { ...parseAccount({ ...current, ...patch }), accountId, scope: this.scope };
+      account = replaced;
+      return { ...this.state, accounts: this.state.accounts.map(a => a.accountId === accountId ? replaced : a), health: this.healthWithout([accountId]) };
+    });
     this.notify(accountId);
-    return structuredClone(account);
+    return structuredClone(account!);
   }
-  remove(accountId: string): void {
-    this.requireHttpAccount(accountId);
-    this.get(accountId, false);
-    this.state.accounts = this.state.accounts.filter(a => a.accountId !== accountId);
-    delete this.state.health[accountId];
-    this.persist();
+  async remove(accountId: string): Promise<void> {
+    await this.open();
+    await this.change(() => {
+      this.requireHttpAccount(accountId);
+      this.find(accountId);
+      return { ...this.state, accounts: this.state.accounts.filter(a => a.accountId !== accountId), health: this.healthWithout([accountId]) };
+    });
     this.notify(accountId);
   }
   health(accountId: string): EmailAccountStatus | undefined {
     this.get(accountId, false);
     return structuredClone(this.state.health[accountId]);
   }
-  recordHealth(status: EmailAccountStatus): void {
-    this.get(status.accountId);
-    this.state.health[status.accountId] = structuredClone(status);
-    this.persist();
+  /**
+   * Saves a check's result, unless a newer one is saved. `checked` is the account as it was checked: when the saved
+   * one is no longer that, nothing is saved and this throws.
+   */
+  async recordHealth(status: EmailAccountStatus, checked?: EmailAccount): Promise<void> {
+    await this.open();
+    await this.change(() => {
+      const current = this.get(status.accountId);
+      if (checked !== undefined && JSON.stringify(current) !== JSON.stringify(checked)) throw new EmailError("EMAIL_CONNECTION_FAILED", true);
+      const saved = this.state.health[status.accountId];
+      if (saved !== undefined && Date.parse(saved.checkedAt) > Date.parse(status.checkedAt)) return undefined;
+      return { ...this.state, health: { ...this.state.health, [status.accountId]: structuredClone(status) } };
+    }, true);
   }
   onChange(listener: (accountId: string) => void): () => void {
     this.listeners.add(listener);
@@ -213,10 +320,14 @@ export class EmailAccounts {
   private notify(accountId: string): void {
     for (const listener of this.listeners) listener(accountId);
   }
+  private healthWithout(accountIds: readonly string[]): AccountState["health"] {
+    return Object.fromEntries(Object.entries(this.state.health).filter(([id]) => !accountIds.includes(id)));
+  }
   private requireHttpAccount(accountId: string): void {
     if (this.state.yamlManagedAccountIds?.includes(accountId)) throw new EmailError("EMAIL_OPERATION_CONFLICT");
   }
-  private syncStartupAccounts(configured: EmailAccount[]): void {
+  /** The state after `email.yaml`'s accounts are applied, or undefined when they change nothing. */
+  private syncStartupAccounts(configured: EmailAccount[]): AccountState | undefined {
     const managed = new Set(this.state.yamlManagedAccountIds ?? []);
     for (const account of configured) {
       if (!managed.has(account.accountId) && this.state.accounts.some(saved => saved.accountId === account.accountId)) {
@@ -234,23 +345,8 @@ export class EmailAccounts {
     });
     for (const account of declared.values()) { accounts.push(account); changed.add(account.accountId); }
     for (const account of configured) managed.add(account.accountId);
-    if (!changed.size) return;
-    const next = { ...this.state, accounts, health: { ...this.state.health }, yamlManagedAccountIds: [...managed] };
-    for (const accountId of changed) delete next.health[accountId];
-    try { this.persist(next); }
-    catch { throw new EmailError("EMAIL_STORAGE_FAILED"); }
-    this.state = next;
-  }
-  private persist(state = this.state): void {
-    mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const temporary = `${this.file}.${randomUUID()}.tmp`;
-    try {
-      writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-      renameSync(temporary, this.file);
-    } catch (error) {
-      try { unlinkSync(temporary); } catch { /* A failed write might not create a temporary file. */ }
-      throw error;
-    }
+    if (!changed.size) return undefined;
+    return { ...this.state, accounts, health: this.healthWithout([...changed]), yamlManagedAccountIds: [...managed] };
   }
 }
 

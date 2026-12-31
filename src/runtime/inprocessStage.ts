@@ -1,3 +1,4 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { isCursorModelRef } from "../agent/cursorProvider.js";
 import { asAgentBackendId, type AgentBackendId } from "../agent/agentBackend.js";
 import { resolveStageBackend } from "../agent/resolveStagePort.js";
@@ -26,7 +27,7 @@ import type { DerivedBindingKind } from "./repositoryMaterialize.js";
 import {
   CAPABILITY_UNAVAILABLE_FINDING,
   capabilityUnavailableMessage,
-  localToolServerRefused,
+  refusedLocalToolUse,
   unavailableStageCapability,
 } from "../server/hostCapabilities.js";
 
@@ -65,8 +66,9 @@ export async function stageCapabilityFailure(input: {
   projectRoot: string;
 }): Promise<string | undefined> {
   for (const name of input.stage.mcp ?? []) {
-    if (await localToolServerRefused(input.projectRoot, name)) {
-      return `${CAPABILITY_UNAVAILABLE_FINDING}: Stage "${input.stageId}" uses MCP server "${name}", which starts a local command, and this Host does not offer local_tool_servers`;
+    const use = await refusedLocalToolUse(input.projectRoot, name);
+    if (use !== undefined) {
+      return `${CAPABILITY_UNAVAILABLE_FINDING}: Stage "${input.stageId}" uses MCP server "${name}", which ${use}, and this Host does not offer local_tool_servers`;
     }
   }
   const manifest = await loadStageflowManifestOutcome(input.projectRoot).catch(() => undefined);
@@ -97,6 +99,7 @@ export async function stageRunsInWorker(
  */
 export function buildInprocessStageEnv(input: {
   hostEnv: NodeJS.ProcessEnv;
+  owner: OwnerScope;
   grants?: ResolvedStageGrants;
   attemptHome?: string;
   browserEnv?: Record<string, string>;
@@ -104,6 +107,7 @@ export function buildInprocessStageEnv(input: {
 }): { env: Record<string, string>; warnings: string[] } {
   const built = buildStageEnvironment({
     hostEnv: input.hostEnv,
+    owner: input.owner,
     cacheVars: ensureStageCacheDirs(),
     ...(input.grants !== undefined ? { grants: input.grants } : {}),
     ...(input.attemptHome !== undefined ? { attemptHome: input.attemptHome } : {}),
@@ -126,6 +130,7 @@ export function buildInprocessStageEnv(input: {
 
 /** The curated environment for a resumed attempt in `inprocess` mode: its secrets, home and browser env, built like a fresh attempt's. */
 export async function prepareInprocessResumeEnv(input: {
+  owner: OwnerScope;
   store: RunStore;
   runId: string;
   stageId: string;
@@ -144,6 +149,7 @@ export async function prepareInprocessResumeEnv(input: {
     attempt: input.attempt,
     secrets: stage.secrets,
     hostEnv: process.env,
+    owner: input.owner,
     logContext: { run_id: runId, stage_id: stageId },
   });
   try {
@@ -183,6 +189,7 @@ export async function prepareInprocessResumeEnv(input: {
     });
     const { env } = buildInprocessStageEnv({
       hostEnv: process.env,
+      owner: input.owner,
       grants: prep.grants,
       attemptHome: prep.attemptHome,
       ...(browserEnv !== undefined ? { browserEnv } : {}),

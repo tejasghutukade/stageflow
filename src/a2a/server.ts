@@ -1,3 +1,4 @@
+import { a2aFileDocument, type A2aConfigDocument } from "./configDocument.js";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage as HttpIncomingMessage, ServerResponse } from "node:http";
@@ -24,7 +25,7 @@ import type { RunManager } from "../runtime/runManager.js";
 import { PACKAGE_VERSION } from "../package-meta.js";
 import { A2aApplicationError } from "./contracts.js";
 import { scrubA2aPaths } from "./errorText.js";
-import { isA2aConfigTurnedOff, loadPublicationRegistry, type PublicationRegistry } from "./registry.js";
+import { isA2aConfigTurnedOff, parsePublicationRegistry, type PublicationRegistry } from "./registry.js";
 import { createA2aInvocations, type A2aInvocations, type PublicTask } from "./service.js";
 import type { OwnerResolver } from "../owner/resolve.js";
 import type { A2aStorage } from "./storage.js";
@@ -267,7 +268,7 @@ export type A2aHost = {
    * time. A failed load keeps the registry in use, records the failure in `status.lastReload` and
    * leaves `status.state` alone. Works from the disabled and configuration-error states too.
    */
-  reload(configPath?: string): Promise<A2aReloadResult>;
+  reload(config?: string | A2aConfigDocument): Promise<A2aReloadResult>;
   /** The registry now in use, or undefined while A2A is not enabled. */
   registry(): PublicationRegistry | undefined;
   /** True when the store still holds tasks for this caller id (retained until retention removes them). */
@@ -280,7 +281,8 @@ export type A2aHost = {
 
 export async function createA2aHost(
   runtime: A2aRuntime,
-  configPath?: string,
+  /** A file, or one owner's document in the Host's configuration. */
+  config?: string | A2aConfigDocument,
   env: NodeJS.ProcessEnv = process.env,
   secrets?: SecretReader,
   /** Where this endpoint is served below the Host's origin; `handle` takes paths with it removed. */
@@ -291,6 +293,9 @@ export async function createA2aHost(
   let sweep: NodeJS.Timeout | undefined;
   let queue: Promise<unknown> = Promise.resolve();
   const status: A2aHost["status"] = { state: "disabled" };
+  const documentOf = (value: string | A2aConfigDocument): A2aConfigDocument =>
+    typeof value === "string" ? a2aFileDocument(value) : value;
+  let current = config === undefined ? undefined : documentOf(config);
 
   const scrub = (err: unknown, target: string | undefined): string =>
     scrubA2aPaths(err instanceof Error ? err.message : String(err), [
@@ -298,22 +303,30 @@ export async function createA2aHost(
     ]);
 
   const describe = (loaded: PublicationRegistry): void => {
-    status.configPath = loaded.configPath;
+    if (loaded.configPath === undefined) delete status.configPath;
+    else status.configPath = loaded.configPath;
     status.publicUrl = loaded.publicUrl;
     status.agentCardUrl = loaded.publicUrl + "/.well-known/agent-card.json";
     status.callers = loaded.callers().length;
     status.publications = loaded.summaries().length;
   };
 
-  async function load(target: string): Promise<void> {
-    if (await isA2aConfigTurnedOff(target)) {
+  async function load(document: A2aConfigDocument): Promise<void> {
+    const file = document.file();
+    const text = await document.read();
+    if (text === undefined) {
+      throw new Error(file === undefined ? "No A2A configuration to load" : `ENOENT: no such file or directory, open '${file}'`);
+    }
+    const configPath = file === undefined ? undefined : await realpath(file);
+    if (isA2aConfigTurnedOff(text)) {
       registry = undefined;
       status.state = "disabled";
-      status.configPath = await realpath(target);
+      if (configPath !== undefined) status.configPath = configPath;
       for (const key of ["error", "publicUrl", "agentCardUrl", "callers", "publications"] as const) delete status[key];
       return;
     }
-    const loaded = await loadPublicationRegistry(target, env, secrets, basePath);
+    const source = { configPath, baseDir: configPath === undefined ? document.baseDir() : path.dirname(configPath) };
+    const loaded = await parsePublicationRegistry(text, source, env, secrets, basePath);
     if (invocations) {
       invocations.setRegistry(loaded);
     } else {
@@ -335,24 +348,27 @@ export async function createA2aHost(
     describe(loaded);
   }
 
-  if (configPath) {
-    status.configPath = configPath;
+  if (current) {
+    const file = current.file();
+    if (file !== undefined) status.configPath = file;
     try {
-      await load(configPath);
+      // A document that holds nothing and names no file is A2A not turned on.
+      if (file !== undefined || (await current.read()) !== undefined) await load(current);
     } catch (err) {
-      const message = scrub(err, configPath);
+      const message = scrub(err, file);
       status.state = "configuration_error";
       status.error = { code: "a2a_configuration_error", message };
       console.error(`stageflow: A2A configuration error: ${message}`);
     }
   }
 
-  async function runReload(target: string | undefined): Promise<A2aReloadResult> {
+  async function runReload(target: string | A2aConfigDocument | undefined): Promise<A2aReloadResult> {
     const at = new Date().toISOString();
-    const file = target ?? status.configPath;
+    if (target !== undefined) current = documentOf(target);
+    const file = current?.file() ?? status.configPath;
     try {
-      if (!file) throw new Error("No A2A configuration file to load");
-      await load(file);
+      if (!current) throw new Error("No A2A configuration file to load");
+      await load(current);
       status.lastReload = { ok: true, at };
       return { ok: true };
     } catch (err) {

@@ -8,6 +8,8 @@ To send messages from a stage over AgentMail, Slack, Telegram, iMessage or Whats
 
 Mailbox passwords can come from the host environment or the local `email.yaml` file. Use an app password when your provider requires one. OAuth tokens must come from the environment. Do not put credentials in stage YAML, tasks, prompts, or model provider settings.
 
+On a Host that serves several owners, email accounts are the Host owner's ([Embedding a Host: Email of several owners](embedding-a-host.md#email-of-several-owners)).
+
 ## Configure accounts in email.yaml
 
 Put `email.yaml` in the Stageflow workspace root. The host reads it when its email module starts. The normal HTTP host and CLI email module use the same loader. Copy `email.example.yaml` to start. The example file is inactive until you name it `email.yaml`.
@@ -123,7 +125,7 @@ Reuse the same operation key and content when a tool call is repeated. Keys are 
 
 Before SMTP starts, the host records a pending operation. If acceptance cannot be determined, the record becomes uncertain and the tool returns `EMAIL_SEND_OUTCOME_UNKNOWN` with `retryable: false`. A pending record found after restart is also uncertain. Never automatically submit it again, including with a new key. Check the provider before making a deliberate new send request. Explicit authentication and recipient rejection return normalized faults without exposing provider responses.
 
-Inspect operation outcomes with `GET /api/email/submissions` under the same local host access rules. The ledger retains account identifiers, operation keys, content hashes, outcomes, and receipts. It stores no body, MIME, or attachment content. Completed records expire after 30 days when new submissions are recorded. Unresolved operations remain. The ledger admits at most 10,000 records; capacity exhaustion returns `EMAIL_RESOURCE_LIMIT`. Receipt reuse is guaranteed only while its record remains. Keep a single Stageflow host writer per workspace.
+Inspect operation outcomes with `GET /api/email/submissions` under the same local host access rules. The ledger retains account identifiers, operation keys, content hashes, outcomes, and receipts. It stores no body, MIME, or attachment content. Completed records expire after 30 days when new submissions are recorded. Unresolved operations remain. The ledger admits at most 10,000 records; capacity exhaustion returns `EMAIL_RESOURCE_LIMIT`. Receipt reuse is guaranteed only while its record remains. Keep a single Stageflow host writer per workspace. An embedded Host can keep this ledger and `email-events.json` in its own stores, so they outlive its disk ([Embedding a Host: Sends and mailbox progress](embedding-a-host.md#sends-and-mailbox-progress)).
 
 Each submission has a bounded connection deadline. Account changes and host shutdown close active connections. A cancellation after possible submission is uncertain and cannot cause an automatic resend.
 

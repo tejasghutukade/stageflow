@@ -18,6 +18,8 @@ import {
   resolveContainedRelativePath,
 } from "./readArtifact.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import { callerMayReadCatalogPath, HOST_CONFIG_FILE_REFUSAL } from "../config/hostConfigFileScope.js";
+import { callerMay } from "../owner/access.js";
 
 export const CHECKOUT_CHANGES_CAP = 500;
 export const DEFAULT_DIFF_MAX_BYTES = 262_144;
@@ -36,7 +38,8 @@ export type CheckoutChangeEntry = {
 export type CheckoutVisibilityCode =
   | "run_not_bound"
   | "checkout_reclaimed"
-  | "not_a_git_repository";
+  | "not_a_git_repository"
+  | "insufficient_scope";
 
 export type CheckoutVisibilityError = {
   ok: false;
@@ -287,6 +290,8 @@ export async function getRunDiff(
     input.path !== undefined && input.path.trim().length > 0
       ? ["--", input.path]
       : ["--"];
+  // A diff carries file content, so connection settings are left out of it without `manage`.
+  if (!callerMay("manage")) pathArgs.push(":(top,exclude,icase,glob)**/connections.yaml");
 
   const diffArgs =
     mode === "patch"
@@ -340,5 +345,8 @@ export async function readCheckoutFileBytes(
     relativePath,
     CHECKOUT_PATH_MESSAGES,
   );
+  if (!callerMayReadCatalogPath(relativePath) || !callerMayReadCatalogPath(realPath)) {
+    return { ok: false, code: "insufficient_scope", error: HOST_CONFIG_FILE_REFUSAL, status: 403 };
+  }
   return { ok: true, bytes: await readFile(realPath), path: relativePath };
 }

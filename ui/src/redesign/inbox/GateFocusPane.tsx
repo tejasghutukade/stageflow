@@ -6,6 +6,7 @@ import { GateFocusHeader } from "./GateFocusHeader";
 import { liveViewHandoffUrl } from "../../liveView/handoff";
 import { BROWSER_HANDOFF_DONE_LABEL } from "../gate/BrowserHandoff";
 import { gateRationaleFromEvents } from "./inboxViews";
+import { ScopeGate } from "../../ScopeGate";
 
 const detailCache = new Map<string, RunDetail>();
 
@@ -141,36 +142,40 @@ export function GateFocusPane({
         {loading ? (
           <p className="text-sm text-[var(--sf-text-3)]">Loading run detail…</p>
         ) : null}
-        <GateAnswerPanel
-          run={run}
-          stageId={stageId}
-          pendingPrompt={pendingPrompt}
-          showOpenRunOnly={isFeedback}
-          onOpenRun={() => onOpenRun(run.run_id)}
-          onAnswered={() => {
-            clearGateDetailCache(run.run_id, stageId);
-            onAnswered?.();
-          }}
-          note={note}
-          onRegisterActions={setPanelActions}
-          rationale={rationale}
-        />
+        <ScopeGate need="drive">
+          <GateAnswerPanel
+            run={run}
+            stageId={stageId}
+            pendingPrompt={pendingPrompt}
+            showOpenRunOnly={isFeedback}
+            onOpenRun={() => onOpenRun(run.run_id)}
+            onAnswered={() => {
+              clearGateDetailCache(run.run_id, stageId);
+              onAnswered?.();
+            }}
+            note={note}
+            onRegisterActions={setPanelActions}
+            rationale={rationale}
+          />
+        </ScopeGate>
       </div>
       {!isFeedback ? (
-        <GateDecisionBar
-          note={note}
-          onNoteChange={setNote}
-          noteRef={noteRef}
-          onAccept={() => void panelActions?.accept()}
-          onReject={() => void panelActions?.reject()}
-          disabled={panelActions?.locked}
-          canReject={panelActions?.canReject}
-          acceptLabel={
-            pendingPrompt && liveViewHandoffUrl(pendingPrompt) !== null
-              ? BROWSER_HANDOFF_DONE_LABEL
-              : undefined
-          }
-        />
+        <ScopeGate need="drive">
+          <GateDecisionBar
+            note={note}
+            onNoteChange={setNote}
+            noteRef={noteRef}
+            onAccept={() => void panelActions?.accept()}
+            onReject={() => void panelActions?.reject()}
+            disabled={panelActions?.locked}
+            canReject={panelActions?.canReject}
+            acceptLabel={
+              pendingPrompt && liveViewHandoffUrl(pendingPrompt) !== null
+                ? BROWSER_HANDOFF_DONE_LABEL
+                : undefined
+            }
+          />
+        </ScopeGate>
       ) : null}
     </div>
   );

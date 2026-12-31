@@ -9,6 +9,7 @@ import {
 } from "./catalogRelativePath.js";
 import { loadFailure, type LoadOutcome } from "./loadOutcome.js";
 import { contentHash, writeFileAtomic } from "./atomicWrite.js";
+import { callerMayReadCatalogPath, callerMayWriteCatalogPath, HOST_CONFIG_FILE_REFUSAL } from "./hostConfigFileScope.js";
 import { renderCatalogYaml } from "./preserveCatalogYaml.js";
 import { loadPipelineOutcome } from "./loadPipeline.js";
 import { loadStageOutcome } from "./loadStage.js";
@@ -30,7 +31,8 @@ export type CatalogFileReadErrorCode =
   | "unsupported_file_type"
   | "path_outside_project_root"
   | "catalog_file_not_found"
-  | "catalog_file_too_large";
+  | "catalog_file_too_large"
+  | "insufficient_scope";
 
 export type ReadCatalogFileResult =
   | { ok: true; path: string; content: string }
@@ -162,6 +164,10 @@ export async function readCatalogFile(
     };
   }
 
+  if (!callerMayReadCatalogPath(input.inputPath) || !callerMayReadCatalogPath(fileReal)) {
+    return { ok: false, error: HOST_CONFIG_FILE_REFUSAL, code: "insufficient_scope" };
+  }
+
   const content = await readFile(fileReal, "utf8");
   return { ok: true, path: resolved.relativePath, content };
 }
@@ -276,6 +282,10 @@ export async function writeCatalogFile(
     return writeFailure(`Catalog file exceeds ${CATALOG_FILE_MAX_BYTES} byte limit`, "catalog_file_too_large");
   }
 
+  if (!callerMayWriteCatalogPath(input.inputPath)) {
+    return writeFailure(HOST_CONFIG_FILE_REFUSAL, "insufficient_scope");
+  }
+
   let resolved;
   try {
     resolved = resolveCatalogRelativePath(input);
@@ -328,6 +338,7 @@ export async function writeCatalogFile(
     return writeFailure("Only .yaml and .yml catalog files can be written", "unsupported_file_type");
   }
   if (input.create === true) return writeFailure("Catalog file already exists", "catalog_file_exists");
+  if (!callerMayWriteCatalogPath(fileReal)) return writeFailure(HOST_CONFIG_FILE_REFUSAL, "insufficient_scope");
   const previous = await readFile(fileReal, "utf8");
   if (input.baseHash !== undefined && contentHash(previous) !== input.baseHash) {
     return writeFailure(CATALOG_FILE_CHANGED_MESSAGE, "FILE_CHANGED");
@@ -420,8 +431,10 @@ function withoutHostPaths(message: string, replacements: Array<[string, string]>
   return out;
 }
 
-export function catalogFileErrorStatus(code: WriteCatalogFileErrorCode): 400 | 404 | 409 | 413 {
+export function catalogFileErrorStatus(code: WriteCatalogFileErrorCode): 400 | 403 | 404 | 409 | 413 {
   switch (code) {
+    case "insufficient_scope":
+      return 403;
     case "catalog_file_not_found":
       return 404;
     case "catalog_file_too_large":

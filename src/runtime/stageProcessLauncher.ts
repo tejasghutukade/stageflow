@@ -13,7 +13,7 @@ import {
 } from "../logging/logger.js";
 import { isCursorModelRef, readCursorApiKey } from "../agent/cursorProvider.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import { runWithOwner } from "../owner/context.js";
+import { isConfinedOwner, runWithOwner, servingHostOwnerId } from "../owner/context.js";
 import { BROWSER_ENV_PREFIX } from "../browser/browserHost.js";
 import { PACKAGE_VERSION } from "../package-meta.js";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -32,11 +32,13 @@ import {
 } from "./stageEnvironment.js";
 import { ensureStageCacheDirs } from "./stageCacheEnv.js";
 import {
+  SF_WORKER_HOST_OWNER,
   SF_STAGE_WORKER,
   STAGE_WORKER_EXIT,
   type StageWorkerResult,
 } from "./stageWorkerProtocol.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
+import type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { createEmailHost, emailWorkerEnvironment, stageEmail, validateStageEmailAccounts, type EmailHost } from "../email/host.js";
 import { ChannelError } from "../channels/errors.js";
@@ -124,6 +126,8 @@ type TrackedChild = ActiveStageProcess & {
 };
 
 export type StageProcessLauncherOptions = {
+  /** The Host's limit on built-in stage tools, passed to each worker. */
+  builtinTools?: readonly StageBuiltinToolName[];
   maxActiveStageProcesses?: number;
   env?: Record<string, string | undefined>;
   cliEntry?: string;
@@ -134,7 +138,7 @@ export type StageProcessLauncherOptions = {
   /** Host-owned email bag; used when its cwd matches the stage factory cwd. */
   emailHost?: EmailHost;
   /** Test seam / override for creating email hosts when none is injected. */
-  createEmailHost?: (cwd: string) => EmailHost;
+  createEmailHost?: (cwd: string, owner: OwnerScope) => EmailHost;
   /** Host-owned artifact services. Created for this launcher when omitted. */
   artifacts?: ArtifactHostServices;
   /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
@@ -422,9 +426,10 @@ export class StageProcessLauncher {
   private artifactStore: RunStore | undefined;
   private artifactServices: ArtifactHostServices | undefined;
   private readonly injectedEmailHost: EmailHost | undefined;
-  private readonly createEmailHostFn: (cwd: string) => EmailHost;
+  private readonly createEmailHostFn: (cwd: string, owner: OwnerScope) => EmailHost;
   private readonly emailHosts = new Map<string, EmailHost>();
   private readonly memoryStore: MemoryStorePort | undefined;
+  private readonly builtinTools: readonly StageBuiltinToolName[] | undefined;
   private readonly channelHostSource: ((owner: OwnerScope) => ChannelHost | undefined) | undefined;
   private readonly channelHosts = new Map<string, ChannelHost>();
 
@@ -435,7 +440,9 @@ export class StageProcessLauncher {
     return this.artifactStore;
   }
 
-  private emailHostForCwd(cwd: string): EmailHost {
+  /** Accounts belong to the Host's email owner; a launcher with no Host email host uses the run's. */
+  private emailHostForCwd(cwd: string, owner: OwnerScope): EmailHost {
+    const emailOwner = this.injectedEmailHost?.accounts?.owner ?? owner;
     const key = path.resolve(cwd);
     if (
       this.injectedEmailHost !== undefined &&
@@ -443,16 +450,18 @@ export class StageProcessLauncher {
     ) {
       return this.injectedEmailHost;
     }
-    let host = this.emailHosts.get(key);
+    const cached = `${emailOwner.id}\0${key}`;
+    let host = this.emailHosts.get(cached);
     if (!host) {
-      host = this.createEmailHostFn(key);
-      this.emailHosts.set(key, host);
+      host = this.createEmailHostFn(key, emailOwner);
+      this.emailHosts.set(cached, host);
     }
     return host;
   }
 
   constructor(options: StageProcessLauncherOptions = {}) {
     this.env = options.env ?? process.env;
+    this.builtinTools = options.builtinTools;
     this.explicitChildExtras =
       options.env !== undefined && options.env !== process.env
         ? Object.fromEntries(
@@ -492,7 +501,7 @@ export class StageProcessLauncher {
     const root = path.resolve(cwd);
     const shared = this.channelHostSource?.(owner);
     // An owner-wide host (an owner other than the Host owner) serves every project of its owner.
-    if (shared && shared.registry.owner.id === owner.id && (shared.ownerWide || path.resolve(shared.cwd) === root)) return shared;
+    if (shared && shared.owner.id === owner.id && (shared.ownerWide || path.resolve(shared.cwd) === root)) return shared;
     const key = `${owner.id}\0${root}`;
     let host = this.channelHosts.get(key);
     if (!host) {
@@ -503,10 +512,9 @@ export class StageProcessLauncher {
   }
 
   /** Re-reads connections.yaml in every private host this launcher created. */
-  reloadChannelHosts(): void {
-    for (const host of this.channelHosts.values()) {
-      try { host.reload(); } catch { /* a file that no longer loads keeps the old registry */ }
-    }
+  async reloadChannelHosts(): Promise<void> {
+    // A configuration that no longer loads keeps the old registry.
+    await Promise.all([...this.channelHosts.values()].map(host => host.reload().catch(() => undefined)));
   }
 
   /** Stops every private host this launcher created. */
@@ -592,18 +600,6 @@ export class StageProcessLauncher {
   private async acquireLaunch(
     input: StageLaunchInput,
   ): Promise<{ tracked?: TrackedChild; result: Promise<StageLaunchResult> }> {
-    try {
-      if (input.stage?.email?.length) validateStageEmailAccounts(this.emailHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir).accounts, input.stage);
-    } catch (error) {
-      if (error instanceof EmailError) return { result: Promise.resolve({ type: "failed", reason: error.code }) };
-      throw error;
-    }
-    try {
-      if (input.stage?.channels?.length) validateStageChannelConnections(this.channelHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir, input.owner), input.stage);
-    } catch (error) {
-      if (error instanceof ChannelError) return { result: Promise.resolve({ type: "failed", reason: error.code }) };
-      throw error;
-    }
     input = { ...input, stage: input.stage ? structuredClone(input.stage) : undefined };
     const start = { runId: input.runId, stageId: input.stageId, hasSlot: false, cancelled: false };
     this.starting.add(start);
@@ -613,9 +609,13 @@ export class StageProcessLauncher {
       if (!start.hasSlot || start.cancelled || this.cancelledRuns.has(input.runId)) {
         return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
       }
+      // Read after `start` is registered, so a cancel that arrives meanwhile is seen.
+      const refused = await this.openHostResources(input);
+      if (refused !== undefined) return { result: Promise.resolve({ type: "failed", reason: refused }) };
       // Read once a slot is free, so a key changed while this stage waited is used.
       const cursorApiKey = isCursorModelRef(input.model ?? "")
-        ? await readCursorApiKey({ ...process.env, ...this.env }, undefined, input.owner)
+        ? // The Host environment's key is the Host owner's; another owner's worker gets only their own.
+          await readCursorApiKey(isConfinedOwner(input.owner) ? {} : { ...process.env, ...this.env }, undefined, input.owner)
         : undefined;
       if (start.cancelled) {
         return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
@@ -629,6 +629,28 @@ export class StageProcessLauncher {
         this.releaseCapacity();
       }
     }
+  }
+
+  /**
+   * Reads the email accounts and connections the stage's worker needs, for a stage that names none too: its
+   * environment drops the variables they name. Answers the code a stage that cannot use them fails with.
+   */
+  private async openHostResources(input: StageLaunchInput): Promise<string | undefined> {
+    const cwd = input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir;
+    // The Host's email accounts are its owner's alone.
+    if (input.stage?.email?.length && runWithOwner(input.owner, isConfinedOwner)) return "EMAIL_UNAUTHORIZED";
+    try {
+      const accounts = this.emailHostForCwd(cwd, input.owner).accounts;
+      if (input.stage?.email?.length) validateStageEmailAccounts(await accounts.open(), input.stage);
+      else await accounts.open();
+      const channelHost = this.channelHostForCwd(cwd, input.owner);
+      if (input.stage?.channels?.length) validateStageChannelConnections(await channelHost.open(), input.stage);
+      else await channelHost.open();
+    } catch (error) {
+      if (error instanceof EmailError || error instanceof ChannelError) return error.code;
+      throw error;
+    }
+    return undefined;
   }
 
   async cancelStage(
@@ -803,6 +825,9 @@ export class StageProcessLauncher {
     if (input.skipGates) {
       args.push("--skip-gates");
     }
+    if (this.builtinTools !== undefined) {
+      args.push("--builtin-tools", this.builtinTools.join(","));
+    }
 
     if (this.cancelledRuns.has(input.runId)) {
       this.releaseCapacity();
@@ -812,6 +837,7 @@ export class StageProcessLauncher {
     const hostEnv: NodeJS.ProcessEnv = { ...process.env, ...this.env };
     const built = buildStageEnvironment({
       hostEnv,
+      owner: input.owner,
       cacheVars: ensureStageCacheDirs(),
       grants: input.grants,
       attemptHome: input.attemptHome,
@@ -825,7 +851,7 @@ export class StageProcessLauncher {
       });
     }
     const withExtras =
-      this.explicitChildExtras !== undefined
+      this.explicitChildExtras !== undefined && !isConfinedOwner(input.owner)
         ? { ...built.env, ...this.explicitChildExtras }
         : built.env;
     const overlaid = overlayStageBindingEnv(
@@ -849,6 +875,10 @@ export class StageProcessLauncher {
       [PI_HOME_AUTH_PATH_ENV]: sfOwnedAuthPath(),
       SF_WORKER_STAGEFLOW_HOME: globalStageflowHome(),
     };
+    // The worker holds another owner to the same limits as the Host does.
+    delete childEnv[SF_WORKER_HOST_OWNER];
+    const hostOwnerId = servingHostOwnerId();
+    if (hostOwnerId !== undefined) childEnv[SF_WORKER_HOST_OWNER] = hostOwnerId;
     if (
       cursorApiKey !== undefined &&
       cursorApiKey !== "" &&
@@ -859,7 +889,7 @@ export class StageProcessLauncher {
 
     const child = this.forkFn(this.cliEntry, args, {
       cwd: input.rootDir,
-      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, this.emailHostForCwd(factoryCwd).accounts), this.channelHostForCwd(factoryCwd, input.owner)),
+      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, this.emailHostForCwd(factoryCwd, input.owner).accounts), this.channelHostForCwd(factoryCwd, input.owner)),
       stdio: ["pipe", "pipe", "pipe", "ipc"],
       detached: true,
       // Explicit: do not inherit Host execArgv; set heap from cgroup budget.
@@ -970,7 +1000,7 @@ export class StageProcessLauncher {
             try {
               const stage = input.stage;
               if (!stage || settled) throw new EmailError("EMAIL_UNAUTHORIZED");
-              const email = stageEmail(this.emailHostForCwd(factoryCwd).mailbox, stage, input.runId, input.workspaceDir ? { workspaceDir: input.workspaceDir, attempt: input.attempt ?? 1 } : undefined);
+              const email = stageEmail(this.emailHostForCwd(factoryCwd, input.owner).mailbox, stage, input.runId, input.workspaceDir ? { workspaceDir: input.workspaceDir, attempt: input.attempt ?? 1 } : undefined);
               if (request.type === "email.send") response = { receipt: await email.send(request.input as SendEmailInput) };
               else if (request.type === "email.reply") response = { receipt: await email.reply(request.input as ReplyToEmailInput) };
               else if (request.type === "email.search") response = { result: await email.search(request.input as SearchEmailsInput) };
@@ -1015,7 +1045,7 @@ export class StageProcessLauncher {
             this.mcpCalls.set(child, calls);
           }
           calls.set(requestId, controller);
-          void (async () => {
+          void runWithOwner(input.owner, async () => {
             let result: object;
             try {
               const frozen = await frozenPromise;
@@ -1045,7 +1075,7 @@ export class StageProcessLauncher {
                 : { ok: false, code: "connect_failed", message: "connect_failed" };
             }
             if (child.connected && !settled) child.send({ type: "mcp.response", requestId, result });
-          })().finally(() => {
+          }).finally(() => {
             this.mcpCalls.get(child)?.delete(requestId);
           });
           return;

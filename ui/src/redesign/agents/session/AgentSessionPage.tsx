@@ -32,6 +32,7 @@ import { Breadcrumb, Button, PageFooter } from "../ui";
 import { AgentSessionEvalBanner } from "../../evals/AgentSessionEvalBanner";
 import { AddSessionCaseDialog } from "./AddSessionCaseDialog";
 import { addAsCaseDisabledReason, canOfferAddAsCase } from "./sessionCaseModel";
+import { useMay } from "../../../access";
 
 const POLL_MS = 3000;
 
@@ -332,6 +333,7 @@ function Timeline({ detail, now }: { detail: AgentSessionDetail; now: number }) 
 }
 
 function SessionView({ agent, sessionId }: { agent: AgentDetail; sessionId: string | null }) {
+  const mayDrive = useMay("drive");
   const agentId = agent.agent.id;
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState<{ prompt: string; reply: string; preview: { phase: "skeleton" | "error"; message?: string } | null } | null>(null);
@@ -526,9 +528,11 @@ function SessionView({ agent, sessionId }: { agent: AgentDetail; sessionId: stri
             ) : null}
             {session && canOfferAddAsCase(detail) && detail ? (
               <span className="ml-2">
-                <Button onClick={() => setAddCase(true)} disabled={addCaseReason !== null} title={addCaseReason ?? undefined}>
-                  Add as eval case
-                </Button>
+                {mayDrive ? (
+                  <Button onClick={() => setAddCase(true)} disabled={addCaseReason !== null} title={addCaseReason ?? undefined}>
+                    Add as eval case
+                  </Button>
+                ) : null}
               </span>
             ) : null}
             {session ? (
@@ -605,7 +609,7 @@ function SessionView({ agent, sessionId }: { agent: AgentDetail; sessionId: stri
                   <MessageBlock author={agent.agent.name} time="…" text={streaming.reply || "…"} preview={streaming.preview} />
                 </>
               ) : null}
-              {pending ? <GateCard approval={pending} run={pendingRun} busy={deciding} onDecide={(d) => void decide(d)} onOpen={() => pendingRun && runOf(pendingRun.turn.seq)} /> : null}
+              {pending ? <GateCard approval={pending} run={pendingRun} busy={deciding || !mayDrive} onDecide={(d) => void decide(d)} onOpen={() => pendingRun && runOf(pendingRun.turn.seq)} /> : null}
               {!detail && !streaming ? (
                 <p className="text-[13px] leading-[1.6] text-[var(--sf-text-2)]">
                   {agent.definition?.greeting ?? `Start a conversation with ${agent.agent.name}.`}
@@ -616,6 +620,8 @@ function SessionView({ agent, sessionId }: { agent: AgentDetail; sessionId: stri
             <div className="shrink-0 border-t border-t-[var(--sf-hairline)] px-7 py-4">
               {composerMode(session?.source, agent.agent.enabled) === "eval_readonly" ? (
                 <p className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">Eval session: read only.</p>
+              ) : !mayDrive ? (
+                <p className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">Your access here does not include chatting: it needs the drive scope.</p>
               ) : agent.agent.enabled ? (
                 <form
                   onSubmit={(event) => {

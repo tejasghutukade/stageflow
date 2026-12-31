@@ -2,6 +2,8 @@ import { escapesConfinedRoot } from "./projectRoot.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { grantedStageflowTools } from "../toolkit/meta.js";
+import { callerMay } from "../owner/access.js";
+import { agentHoldsManageTools, approvalNeedsManage } from "./manageTools.js";
 import { isUsernameEntry, normalizeSender, openToAnyone, senderAllowed } from "./communications/allowlist.js";
 import { openChannelIssues } from "./communications/openChannel.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -1132,10 +1134,25 @@ export class AgentService {
 
   /* ---------- writes ---------- */
 
+  /** Whether this agent, or one it delegates to, is granted a tool that needs `manage`. */
+  holdsManageTools(projectRoot: string, definition: AgentDefinition): Promise<boolean> {
+    return agentHoldsManageTools(this.store, this.owner(), agentProjectKey(projectRoot), definition);
+  }
+
+  /**
+   * Turns that no person starts run with no scope limit, so only `manage` may write or turn on an agent that
+   * holds manage tools.
+   */
+  private async requireMayAuthor(projectRoot: string, definition: AgentDefinition): Promise<void> {
+    if (callerMay("manage") || !(await this.holdsManageTools(projectRoot, definition))) return;
+    throw new AgentError("agent.insufficient_scope", "insufficient_scope: an agent with tools that need the manage scope needs it to change");
+  }
+
   async create(projectRoot: string, rawInput: unknown, actor: ChangeActor): Promise<AgentDetail> {
     const definition = await this.acceptOrThrow(projectRoot, this.prepareWebChat(await this.withGeneratedId(projectRoot, rawInput), "create"));
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
+      await this.requireMayAuthor(projectRoot, definition);
       const conflicts = await this.channelConflicts(projectRoot, definition);
       const missing = await this.memoryIssues(definition.memories);
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
@@ -1184,6 +1201,7 @@ export class AgentService {
       await this.sync(projectRoot);
       const { row, revision } = await this.currentRevision(projectRoot, agentId);
       if (row.currentRevision !== input.baseRevision) throw new AgentError("agent.conflict");
+      await this.requireMayAuthor(projectRoot, definition);
       const conflicts = await this.channelConflicts(projectRoot, definition);
       const missing = await this.memoryIssues(definition.memories);
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
@@ -1202,6 +1220,7 @@ export class AgentService {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const { row, revision } = await this.currentRevision(projectRoot, agentId);
+      if (enabled) await this.requireMayAuthor(projectRoot, revision.definition);
       const channelConsumer = enabled ? await this.channelConsumerPublicationIssues(projectRoot, revision.definition) : [];
       const missing = enabled ? [...(await this.memoryIssues(revision.definition.memories)), ...openChannelIssues(revision.definition), ...channelConsumer] : [];
       if (enabled && (row.issues.length > 0 || missing.length > 0)) {
@@ -1292,6 +1311,7 @@ export class AgentService {
       const restored = parseAgentDefinition(target.definition);
       if (!restored.ok) throw new AgentError("agent.invalid", "That revision is invalid", restored.issues);
       const definition = { ...restored.value, enabled: current.definition.enabled };
+      await this.requireMayAuthor(projectRoot, definition);
       if (sameDefinition(definition, current.definition)) return;
       await this.writeRevision(
         projectRoot,
@@ -1819,6 +1839,10 @@ export class AgentService {
           // Disable while waiting refuses the action (R9); denial is always allowed.
           const { revision: live } = await this.currentRevision(projectRoot, session.agentId);
           if (!live.definition.enabled) throw new AgentError("agent.disabled");
+          // The action then runs in the turn's own context, which may allow more than the approver.
+          if (!callerMay("manage") && approvalNeedsManage(pending.tool, pending.payload, await this.holdsManageTools(projectRoot, definition))) {
+            throw new AgentError("agent.insufficient_scope", "insufficient_scope: approving this action needs the manage scope");
+          }
         }
         const decided = await this.lifecycle.decide(pending, decision, actor);
         if (decided === "stale") throw new AgentError("agent.approval_not_pending");

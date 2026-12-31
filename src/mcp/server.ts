@@ -13,6 +13,8 @@ import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunChangeBus } from "../runtime/runChangeBus.js";
 import type { McpHttpDeps, McpToolDeps } from "./deps.js";
+import { callerMay } from "../owner/access.js";
+import { mcpToolScope } from "./toolScopes.js";
 import { registerRunResources, runResourceUri } from "./resources.js";
 import { registerMcpTools } from "./tools.js";
 import {
@@ -207,6 +209,18 @@ function endCancelledRequests(transport: NodeStreamableHTTPServerTransport): voi
   };
 }
 
+/** `tools/list` names only what this request may call. A session outlives a request, so it is filtered per answer. */
+function listCallableToolsOnly(transport: NodeStreamableHTTPServerTransport): void {
+  if (typeof transport.send !== "function") return;
+  const send = transport.send.bind(transport);
+  transport.send = (message, options) => {
+    const result = (message as { result?: { tools?: Array<{ name: string }> } }).result;
+    if (!Array.isArray(result?.tools)) return send(message, options);
+    const tools = result.tools.filter((tool) => callerMay(mcpToolScope(tool.name)));
+    return send({ ...message, result: { ...result, tools } } as JSONRPCMessage, options);
+  };
+}
+
 async function handleStatelessMcpRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -233,6 +247,7 @@ async function handleStatelessMcpRequest(
   try {
     await server.connect(transport);
     endCancelledRequests(transport);
+    listCallableToolsOnly(transport);
     await transport.handleRequest(req, res);
   } finally {
     await transport.close().catch(() => undefined);
@@ -360,6 +375,7 @@ export function createMcpHttpHandler(
       try {
         await server.connect(transport);
         endCancelledRequests(transport);
+        listCallableToolsOnly(transport);
         await transport.handleRequest(req, res, body);
       } finally {
         if (!sessionRegistered) {

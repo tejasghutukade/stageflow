@@ -583,7 +583,7 @@ describe("requiredScopeFor", () => {
     expect(requiredScopeFor("POST", "/mcp")).toBe("drive");
   });
 
-  it("reads A2A management with read and changes it with drive", () => {
+  it("reads A2A management with read and changes it with manage", () => {
     expect(requiredScopeFor("GET", "/api/a2a/status")).toBe("read");
     expect(requiredScopeFor("GET", "/api/a2a/callers")).toBe("read");
     expect(requiredScopeFor("GET", "/api/a2a/publications/x")).toBe("read");
@@ -592,16 +592,16 @@ describe("requiredScopeFor", () => {
       ["DELETE", "/api/a2a/callers/x"], ["POST", "/api/a2a/publications"], ["PATCH", "/api/a2a/publications/x"],
       ["DELETE", "/api/a2a/publications/x"], ["POST", "/api/a2a/publications/preview"],
     ] as const) {
-      expect(requiredScopeFor(method, route)).toBe("drive");
+      expect(requiredScopeFor(method, route)).toBe("manage");
     }
   });
 
-  it("requires drive for backup GET and POST (credential-bearing archives)", () => {
-    expect(requiredScopeFor("GET", "/api/backup")).toBe("drive");
+  it("requires manage for backup GET and POST (credential-bearing archives)", () => {
+    expect(requiredScopeFor("GET", "/api/backup")).toBe("manage");
     expect(requiredScopeFor("GET", "/api/backup/stageflow.tar.gz")).toBe(
-      "drive",
+      "manage",
     );
-    expect(requiredScopeFor("POST", "/api/backup")).toBe("drive");
+    expect(requiredScopeFor("POST", "/api/backup")).toBe("manage");
     expect(requiredScopeFor("GET", "/api/export")).toBe("read");
   });
 });

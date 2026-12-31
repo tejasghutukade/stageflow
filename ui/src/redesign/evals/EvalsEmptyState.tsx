@@ -1,5 +1,6 @@
 import { LuDatabase, LuFlaskConical, LuLayers, LuListChecks, LuPlay } from "react-icons/lu";
 import { EMPTY_BODY, EMPTY_STEPS, EMPTY_TITLE } from "./evalListModel";
+import { useMay } from "../../access";
 
 const STEP_ICONS = [LuLayers, LuDatabase, LuListChecks];
 
@@ -12,6 +13,7 @@ export function EvalsEmptyState({
   onTrySample: () => void;
   onCreate: () => void;
 }) {
+  const mayDrive = useMay("drive");
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 px-5 py-12">
       <div className="flex flex-col items-center gap-3 text-center">
@@ -21,22 +23,26 @@ export function EvalsEmptyState({
         <h2 className="text-lg font-semibold tracking-[-0.2px] text-[var(--sf-text-1)]">{EMPTY_TITLE}</h2>
         <p className="max-w-[500px] text-[13px] leading-[1.5] text-[var(--sf-text-2)]">{EMPTY_BODY}</p>
         <div className="mt-1 flex items-center gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onTrySample}
-            className="flex h-9 items-center gap-2 rounded-lg bg-[var(--sf-text-1)] px-4 text-[13px] font-medium text-[var(--sf-ground)] disabled:opacity-60"
-          >
-            <LuPlay className="size-3.5" aria-hidden />
-            Try the sample eval
-          </button>
-          <button
-            type="button"
-            onClick={onCreate}
-            className="flex h-9 items-center rounded-lg border border-[var(--sf-hairline-strong)] px-4 text-[13px] font-medium text-[var(--sf-text-1)]"
-          >
-            Create your own
-          </button>
+          {mayDrive ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onTrySample}
+              className="flex h-9 items-center gap-2 rounded-lg bg-[var(--sf-text-1)] px-4 text-[13px] font-medium text-[var(--sf-ground)] disabled:opacity-60"
+            >
+              <LuPlay className="size-3.5" aria-hidden />
+              Try the sample eval
+            </button>
+          ) : null}
+          {mayDrive ? (
+            <button
+              type="button"
+              onClick={onCreate}
+              className="flex h-9 items-center rounded-lg border border-[var(--sf-hairline-strong)] px-4 text-[13px] font-medium text-[var(--sf-text-1)]"
+            >
+              Create your own
+            </button>
+          ) : null}
         </div>
       </div>
       <div className="grid w-full max-w-[820px] grid-cols-3 gap-3">

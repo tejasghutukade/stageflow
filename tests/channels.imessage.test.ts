@@ -202,11 +202,11 @@ describe("imessage through the registry", () => {
       "version: 1", "credentials:", "  - id: photon-main", "    provider: photon", "    secrets:", "      projectId: env:PH_ID", "      projectSecret: env:PH_SECRET",
       "connections:", "  - id: im", "    provider: imessage", "    credential: photon-main",
     ].join("\n"));
-    const registry = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: dir, providers: [createPhotonImessageProvider()] });
+    const registry = await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: dir, providers: [createPhotonImessageProvider()] });
     const resolved = await registry.resolve("im");
     expect(resolved.credential?.secrets).toEqual({ projectId: PROJECT, projectSecret: SECRET });
     expect(JSON.stringify(resolved)).not.toContain(SECRET);
     await writeFile(path.join(dir, "connections.yaml"), ["version: 1", "connections:", "  - id: im", "    provider: imessage"].join("\n"));
-    expect(() => new ChannelRegistry({ owner: LOCAL_OWNER, cwd: dir, providers: [createPhotonImessageProvider()] })).toThrow("CHANNEL_INVALID_INPUT");
+    await expect(ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: dir, providers: [createPhotonImessageProvider()] })).rejects.toThrow("CHANNEL_INVALID_INPUT");
   });
 });

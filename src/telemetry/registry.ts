@@ -119,6 +119,7 @@ const AGENT_ERROR_CODES = [
   "agent.model_not_found",
   "agent.approval_denied",
   "agent.stale_stageflow_tools",
+  "agent.insufficient_scope",
 ] as const satisfies readonly AgentErrorCode[];
 
 const CHANNEL_ERROR_CODES = [

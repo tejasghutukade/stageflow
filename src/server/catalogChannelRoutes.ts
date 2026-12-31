@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AgentStorePort } from "../agents/storePort.js";
+import { insufficientScopeBody } from "../owner/access.js";
 import { getRequestOwner } from "../owner/context.js";
 import type { ChannelRevision } from "../catalog/revisionStore.js";
 import type { RunStore } from "../runstore/port.js";
@@ -38,7 +39,8 @@ function parseTarget(raw: unknown, projectRoot: string): PublishTargetInput | un
 }
 
 function sendFailure(res: ServerResponse, json: Json, failure: ChannelFailure): void {
-  json(res, failure.status, { error: failure.message, code: failure.code });
+  if (failure.code === "insufficient_scope") json(res, failure.status, insufficientScopeBody("manage"));
+  else json(res, failure.status, { error: failure.message, code: failure.code });
 }
 
 const TARGET_HELP = 'target must be "pipeline:<path inside the project>" or "agent:<id>"';
