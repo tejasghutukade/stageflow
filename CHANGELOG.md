@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.73] - 2026-12-30
+
+### Added
+- `createHost({ stores: { config } })`: keep channel connections, A2A configuration, console MCP servers and email accounts in your own store, so a Host whose disk is replaced keeps them. `stageflow/kernel` exports `HostConfigStore`, `HostConfigKey`, `HostConfigStoreError` and `MemoryHostConfigStore`; `stageflow/conformance` has `defineHostConfigStoreConformance`. The values are the texts the files hold. With a store given, none of those files is read or written, project-root `connections.yaml` and `a2a.yaml` included. Without one, the files and their formats are unchanged. See [Embedding a Host: Host configuration](docs/embedding-a-host.md#host-configuration). ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
+### Changed
+- Console MCP servers are kept per owner, in the console, over MCP and in stages. **Breaking on a Host serving several owners:** only the local owner keeps `$STAGEFLOW_HOME/mcp/.mcp.json`. Every other owner, a Host owner that is not the local owner included, starts with an empty list in `$STAGEFLOW_HOME/owners/<digest>/mcp/.mcp.json`, and may now save and remove its own servers (`403 host_owner_only` is gone). ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+- **Breaking on such a Host:** MCP sign-ins (OAuth) are kept by server name on disk, so only the local owner signs in or uses a stored sign-in; another owner gets `403 local_owner_only` and `not_authenticated`, and sends a token in a header instead. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
+### Fixed
+- An owner the secret files keep no console MCP secrets for has none, instead of failing to resolve its MCP servers. Agent Author's connection list is the request owner's. ([#361](https://github.com/tejasghutukade/stageflow/issues/361))
+
 ## [0.73.72] - 2026-12-30
 
 ### Changed

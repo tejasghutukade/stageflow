@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { STAGEFLOW_MCP_SERVER_NAME } from "../agent/claudeTools.js";
+import { getRequestOwner, requestOwnerOr } from "../owner/context.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import {
   isMcpHostFailure,
   mcpEnvAllowNames,
@@ -152,9 +154,12 @@ export function parseMcpCatalog(
 }
 
 /** Console servers; a corrupt host file surfaces as a StageMcpError instead of reading as empty. */
-async function hostServersOrThrow(): Promise<Record<string, Record<string, unknown>>> {
+async function hostServersOrThrow(scope: McpResolveScope): Promise<Record<string, Record<string, unknown>>> {
+  // Each owner has its own console servers. Validation reads names only and also runs with no request (a library
+  // caller), which is the local owner's; anything that would use a server needs its owner.
+  const owner = scope.kind === "validate" ? requestOwnerOr(LOCAL_OWNER) : getRequestOwner();
   try {
-    return await readHostMcpServers();
+    return await readHostMcpServers(undefined, owner);
   } catch (err) {
     if (isMcpHostFailure(err)) throw new StageMcpError(err.message, err.code);
     throw err;
@@ -174,7 +179,7 @@ export async function mcpCatalogExists(
   projectRoot: string,
   options: McpCatalogLoadOptions = {},
 ): Promise<boolean> {
-  if (options.scope !== undefined && Object.keys(await hostServersOrThrow()).length > 0) {
+  if (options.scope !== undefined && Object.keys(await hostServersOrThrow(options.scope)).length > 0) {
     return true;
   }
   try {
@@ -192,7 +197,7 @@ export async function loadMcpCatalog(
   options: McpCatalogLoadOptions = {},
 ): Promise<InspectedMcpCatalog> {
   const catalogPath = mcpCatalogPath(projectRoot);
-  const hostServers = options.scope !== undefined ? await hostServersOrThrow() : {};
+  const hostServers = options.scope !== undefined ? await hostServersOrThrow(options.scope) : {};
   let raw: string | undefined;
   try {
     raw = await readFile(catalogPath, "utf8");
