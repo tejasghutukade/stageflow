@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.73.82] - 2026-12-31
+## [0.73.81] - 2026-12-31
 
 ### Fixed
 - A file a stage published from its run folder still opens after that folder is gone, for example when the Host's disk was replaced: `GET /api/runs/<id>/artifact` returns the published copy of that run's file to the run's owner, and `GET /api/runs/<id>` still lists it on its stage. Running the pipeline again does not change what an earlier run's files open, so a version that holds a run's copy is now kept past `STAGEFLOW_ARTIFACT_VERSIONS_KEEP` until the run is deleted or purged. Only files published from then on are covered. A file that was never published reads as not found, also when the whole run folder is gone. ([#386](https://github.com/tejasghutukade/stageflow/issues/386))
