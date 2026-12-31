@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import path from "node:path";
 import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { storeRootFor } from "../runstore/paths.js";
+import { ownerSecretsDirName } from "../secrets/fileSecretSource.js";
 import { MailboxStoreError, type MailboxStore } from "./mailboxStore.js";
 
 /**
- * The local file: `.stageflow/email-events.json` in the scope for `owner`, under `.stageflow/owners/<owner id>/` for
+ * The local file: `.stageflow/email-events.json` in the scope for `owner`, under `.stageflow/owners/<digest>/` for
  * another owner.
  */
 export class FileMailboxStore implements MailboxStore {
@@ -33,7 +34,7 @@ export class FileMailboxStore implements MailboxStore {
 
   private file(owner: OwnerScope, scope: string): string {
     const root = storeRootFor(scope);
-    return path.join(sameOwner(owner, this.options.owner) ? root : path.join(root, "owners", owner.id), "email-events.json");
+    return path.join(sameOwner(owner, this.options.owner) ? root : path.join(root, "owners", ownerSecretsDirName(owner)), "email-events.json");
   }
 }
 

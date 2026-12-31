@@ -220,7 +220,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on. Covers admission, replay, rollback, owner isolation and overlapping calls ([Build an identity store](#build-an-identity-store)) |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
 | `defineMailboxStoreConformance` | `MailboxStoreFixture`: the store, two owners (`owner`, `otherOwner`), two scopes (`scope`, `otherScope`), plus an optional `dispose`. Covers exact text, the conflict of a stale `expected`, concurrent writers and isolation (since 0.73.75) |
-| `defineSendLedgerStoreConformance` | `SendLedgerStoreFixture`: the same fields. Covers four `reserve` calls at once, isolation by owner, kind, scope and account, settle, and what `prune` may remove (since 0.73.75) |
+| `defineSendLedgerStoreConformance` | `SendLedgerStoreFixture`: the same fields. Covers four `reserve` calls at once, isolation by owner, kind, scope and account, settle, what `prune` may remove, and that `settle` and `prune` stay within one owner, kind and scope (since 0.73.75) |
 | `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |
 | `defineCatalogDefinitionStoreConformance` | `CatalogDefinitionStoreFixture`: the store plus an optional `dispose`. Covers put, get, list, delete, owner and project isolation, and a 5 MB dataset |
 | `defineRunEventStoreConformance` | `RunEventStoreFixture`: the store plus `createRun(owner, runId)` |

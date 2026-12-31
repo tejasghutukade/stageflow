@@ -140,6 +140,27 @@ export function defineSendLedgerStoreConformance(
       );
     });
 
+    it("settles and prunes within one owner, kind and scope", async () => {
+      const ledgers = () =>
+        [
+          [owner, key("k")],
+          [fixture.otherOwner, key("k")],
+          [owner, key("k", "email")],
+          [owner, key("k", "channel", "acct", fixture.otherScope)],
+        ] as const;
+      const states = async () =>
+        Promise.all(ledgers().map(async ([who, of]) => (await store.list(who, of)).map((r) => r.state)));
+      // One operation id everywhere, so a store cannot tell the records apart by it.
+      for (const [who, of] of ledgers()) await store.reserve(who, of, reservation(1, OLD));
+
+      await store.settle(owner, key("k"), "op-1", { state: "submitted", receipt: {} });
+      expect(await states()).toEqual([["submitted"], ["pending"], ["pending"], ["pending"]]);
+
+      for (const [who, of] of ledgers()) await store.settle(who, of, "op-1", { state: "submitted", receipt: {} });
+      await store.prune(owner, { kind: "channel", scope: fixture.scope }, CUTOFF);
+      expect(await states()).toEqual([[], ["submitted"], ["submitted"], ["submitted"]]);
+    });
+
     it("answers an old finished record rather than reserving its key again", async () => {
       await store.reserve(owner, key("k"), reservation(1, OLD));
       await store.settle(owner, key("k"), "op-1", { state: "submitted", receipt: { providerMessageId: "m" } });

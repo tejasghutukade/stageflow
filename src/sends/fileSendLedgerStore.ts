@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import path from "node:path";
 import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { storeRootFor } from "../runstore/paths.js";
+import { ownerSecretsDirName } from "../secrets/fileSecretSource.js";
 import {
   MAX_SEND_RECORDS,
   SEND_RETENTION_MS,
@@ -26,7 +27,7 @@ type Ledger = { file: string; records: Saved[]; reservedBy: Map<string, string> 
 
 /**
  * The local files: `.stageflow/channel-sends.json` and `.stageflow/email-submissions.json` in the scope. `owner`'s
- * records are those files; another owner's are under `.stageflow/owners/<owner id>/`. Each file is read once and then
+ * records are those files; another owner's are under `.stageflow/owners/<digest>/`. Each file is read once and then
  * written by this store alone, so use one store for a file at a time. A record read as pending was left by a writer
  * that stopped: it is `unknown`.
  */
@@ -106,7 +107,7 @@ export class FileSendLedgerStore implements SendLedgerStore {
 
   private ledger(owner: OwnerScope, of: SendLedgerScope): Ledger {
     const root = storeRootFor(of.scope);
-    const file = path.join(sameOwner(owner, this.options.owner) ? root : path.join(root, "owners", owner.id), FILES[of.kind]);
+    const file = path.join(sameOwner(owner, this.options.owner) ? root : path.join(root, "owners", ownerSecretsDirName(owner)), FILES[of.kind]);
     let ledger = this.ledgers.get(file);
     if (!ledger) {
       const records: Saved[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
