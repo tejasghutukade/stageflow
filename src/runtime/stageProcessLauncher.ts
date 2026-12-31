@@ -594,24 +594,6 @@ export class StageProcessLauncher {
   private async acquireLaunch(
     input: StageLaunchInput,
   ): Promise<{ tracked?: TrackedChild; result: Promise<StageLaunchResult> }> {
-    try {
-      // Opened for a stage without email too: the worker's environment drops the variables accounts name.
-      const accounts = this.emailHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir, input.owner).accounts;
-      if (input.stage?.email?.length) validateStageEmailAccounts(await accounts.open(), input.stage);
-      else await accounts.open();
-    } catch (error) {
-      if (error instanceof EmailError) return { result: Promise.resolve({ type: "failed", reason: error.code }) };
-      throw error;
-    }
-    try {
-      const channelHost = this.channelHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir, input.owner);
-      // Opened for a stage without channels too: the worker's environment drops the variables connections name.
-      if (input.stage?.channels?.length) validateStageChannelConnections(await channelHost.open(), input.stage);
-      else await channelHost.open().catch(() => undefined);
-    } catch (error) {
-      if (error instanceof ChannelError) return { result: Promise.resolve({ type: "failed", reason: error.code }) };
-      throw error;
-    }
     input = { ...input, stage: input.stage ? structuredClone(input.stage) : undefined };
     const start = { runId: input.runId, stageId: input.stageId, hasSlot: false, cancelled: false };
     this.starting.add(start);
@@ -621,6 +603,9 @@ export class StageProcessLauncher {
       if (!start.hasSlot || start.cancelled || this.cancelledRuns.has(input.runId)) {
         return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
       }
+      // Read after `start` is registered, so a cancel that arrives meanwhile is seen.
+      const refused = await this.openHostResources(input);
+      if (refused !== undefined) return { result: Promise.resolve({ type: "failed", reason: refused }) };
       // Read once a slot is free, so a key changed while this stage waited is used.
       const cursorApiKey = isCursorModelRef(input.model ?? "")
         ? await readCursorApiKey({ ...process.env, ...this.env }, undefined, input.owner)
@@ -637,6 +622,26 @@ export class StageProcessLauncher {
         this.releaseCapacity();
       }
     }
+  }
+
+  /**
+   * Reads the email accounts and connections the stage's worker needs, for a stage that names none too: its
+   * environment drops the variables they name. Answers the code a stage that cannot use them fails with.
+   */
+  private async openHostResources(input: StageLaunchInput): Promise<string | undefined> {
+    const cwd = input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir;
+    try {
+      const accounts = this.emailHostForCwd(cwd, input.owner).accounts;
+      if (input.stage?.email?.length) validateStageEmailAccounts(await accounts.open(), input.stage);
+      else await accounts.open();
+      const channelHost = this.channelHostForCwd(cwd, input.owner);
+      if (input.stage?.channels?.length) validateStageChannelConnections(await channelHost.open(), input.stage);
+      else await channelHost.open().catch(() => undefined);
+    } catch (error) {
+      if (error instanceof EmailError || error instanceof ChannelError) return error.code;
+      throw error;
+    }
+    return undefined;
   }
 
   async cancelStage(
