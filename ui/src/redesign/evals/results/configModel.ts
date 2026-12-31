@@ -153,7 +153,7 @@ export function changedGraders(run: EvalRunDetail): string[] {
   return [...changed, ...added, ...removed];
 }
 
-export function stageCard(run: EvalRunDetail): ConfigRow[] {
+export function stageCard(run: EvalRunDetail, fileChoice = true): ConfigRow[] {
   const t = target(run);
   const { stage, pipeline } = stageLabel(run);
   const file = typeof t.stage_definition?.file === "string" ? t.stage_definition.file : t.file;
@@ -162,14 +162,14 @@ export function stageCard(run: EvalRunDetail): ConfigRow[] {
   const model = typeof t.model === "string" && t.model !== "" ? t.model : "—";
   const chip = editedChip(t.stage_version_hash, run.current?.stage_version_hash);
   return [
-    { label: "Stage", value: file && pipeline ? `${where} · ${file}` : where },
+    { label: "Stage", value: fileChoice && file && pipeline ? `${where} · ${file}` : where },
     { label: "Version", value: hash6(t.stage_version_hash), ...(chip ? { chip } : {}) },
     { label: "Model", value: typeof thinking === "string" && thinking !== "" ? `${model} · thinking ${thinking}` : model },
     { label: "Output schema", value: t.output_schema_hash ? hash6(t.output_schema_hash) : "—" },
   ];
 }
 
-export function datasetCard(run: EvalRunDetail): { status: Chip | null; rows: ConfigRow[] } {
+export function datasetCard(run: EvalRunDetail, fileChoice = true): { status: Chip | null; rows: ConfigRow[] } {
   const d = (run.config?.dataset ?? {}) as Snapshot;
   const t = target(run);
   const current = run.current?.dataset_hash ?? null;
@@ -182,7 +182,7 @@ export function datasetCard(run: EvalRunDetail): { status: Chip | null; rows: Co
   return {
     status,
     rows: [
-      { label: "File", value: String(d.path ?? "—") },
+      ...(fileChoice ? [{ label: "File", value: String(d.path ?? "—") }] : []),
       { label: "Content hash", value: hash6(d.hash) },
       { label: "Cases run", value: `${d.cases_run ?? 0} of ${d.case_count ?? 0} · ${d.cases_skipped ?? 0} skipped` },
       { label: "Input schema", value: t.input_schema_hash ? `io.input · ${hash6(t.input_schema_hash)}` : "—" },

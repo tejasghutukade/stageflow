@@ -170,7 +170,9 @@ export function mergePipelineDirectoryOptionsWithCatalogRoots(
     available?: boolean;
   }[],
 ): PipelineDirectoryOption[] {
-  const options = pipelineDirectoryOptions(pipelines);
+  // Nothing can be written to a read-only or missing root, so its pipelines offer no folder.
+  const closed = new Set(roots.filter((r) => r.read_only || r.available === false).map((r) => r.project_root));
+  const options = pipelineDirectoryOptions(pipelines).filter((option) => !option.project_root || !closed.has(option.project_root));
   const seenRoots = new Set(
     options.map((option) => option.project_root).filter(Boolean),
   );

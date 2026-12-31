@@ -13,6 +13,7 @@ A Host reports which features it offers as a list of capabilities. A Host operat
 | `inbound_email` | Email accounts and email triggers (`/api/email/*`) | yes |
 | `local_tool_servers` | MCP servers that start a local command (`stdio` transport), and URL entries that run a command or read the Host's environment | yes |
 | `stage_sandbox` | The per-attempt stage container sandbox | no; available when `STAGEFLOW_STAGE_CONTAINER_IMAGE` is set, otherwise `not_configured` |
+| `file_choice` | Users choosing the folder and file names of what they create, and the console showing file paths | no; off only when an embedding Host starts with `createHost({ fileChoice: false })` ([Embedding a Host](embedding-a-host.md#options)), then `disabled_by_host` |
 
 Each entry is `{ id, available, reason? }`. `reason` is `disabled_by_host` when the operator switched the capability off and `not_configured` when the Host is not set up for it.
 

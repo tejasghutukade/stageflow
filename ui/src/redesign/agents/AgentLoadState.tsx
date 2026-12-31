@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { LuTriangleAlert } from "react-icons/lu";
 import type { AgentDetail } from "../../api/agents";
 import { agentsPath, navigate } from "../../routes";
@@ -25,6 +26,7 @@ export function AgentLoadError({
   /** Where "back" goes when the thing is missing; defaults to the agents list. */
   onBack?: () => void;
 }) {
+  const fileChoice = useFileChoice();
   const missing = missingOverride ?? missingKind(error, kind);
   const copy = missing ? MISSING_COPY[missing] : null;
   return (
@@ -38,7 +40,7 @@ export function AgentLoadError({
           <div className="flex max-w-xl flex-col gap-3 text-left">
             <p className="flex items-center gap-2 text-[13px] font-medium text-[var(--sf-needs)]">
               <LuTriangleAlert aria-hidden className="size-4" />
-              agents/{invalid.agent.id}.agent.yaml has no valid version yet
+              {fileChoice ? `agents/${invalid.agent.id}.agent.yaml` : invalid.agent.id} has no valid version yet
             </p>
             <ul className="flex flex-col gap-1">
               {invalid.agent.issues.map((issue, index) => (

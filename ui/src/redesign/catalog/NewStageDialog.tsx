@@ -1,3 +1,4 @@
+import { useFileChoice, useOneProject } from "../../hostPlaces";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { LuX } from "react-icons/lu";
@@ -36,6 +37,8 @@ export type NewStageDialogProps = {
 };
 
 export function NewStageDialog({ open, initial, onClose }: NewStageDialogProps) {
+  const fileChoice = useFileChoice();
+  const oneProject = useOneProject();
   const [options, setOptions] = useState<PipelineDirectoryOption[]>([]);
   const [form, setForm] = useState<NewStageForm>(() => newStageFormFrom(initial));
   const [errors, setErrors] = useState<NewStageErrors>({});
@@ -86,6 +89,8 @@ export function NewStageDialog({ open, initial, onClose }: NewStageDialogProps) 
 
   if (!open) return null;
 
+  const projectRoots = [...new Set(options.flatMap((o) => o.project_root ?? []))];
+
   function setId(id: string) {
     setForm((prev) => ({
       ...prev,
@@ -105,20 +110,24 @@ export function NewStageDialog({ open, initial, onClose }: NewStageDialogProps) 
 
   async function submit() {
     const nextErrors = validateNewStage(form);
+    if (!fileChoice) {
+      delete nextErrors.directory;
+      delete nextErrors.filename;
+    }
     setErrors(nextErrors);
     setBanner(null);
-    if (Object.keys(nextErrors).length > 0 || !selectedOption) return;
+    if (Object.keys(nextErrors).length > 0 || (fileChoice && !selectedOption)) return;
     setSubmitting(true);
     const model = form.model.trim();
     const body: CreateStageInput & { project_root?: string } = {
-      pipeline_directory: selectedOption.directory,
-      filename: form.filename.trim(),
+      pipeline_directory: fileChoice ? selectedOption!.directory : "",
+      filename: fileChoice ? form.filename.trim() : "",
       id: form.id.trim(),
       system_prompt: form.systemPrompt,
       ...(model ? { model } : {}),
       ...createStageGateKindsPayload("chips", form.gateKinds),
       ...optionalCreateStageSkill(form.skill),
-      ...(selectedOption.project_root ? { project_root: selectedOption.project_root } : {}),
+      ...(selectedOption?.project_root && (fileChoice || !oneProject) ? { project_root: selectedOption.project_root } : {}),
     };
     const result = await createStageWithDetails(body);
     setSubmitting(false);
@@ -126,7 +135,7 @@ export function NewStageDialog({ open, initial, onClose }: NewStageDialogProps) 
       setBanner(result.error);
       return;
     }
-    showToast(`Stage file written · ${result.stage.path}`);
+    showToast(fileChoice ? `Stage file written · ${result.stage.path}` : `Stage saved · ${result.stage.id}`);
     onClose();
   }
 
@@ -152,7 +161,7 @@ export function NewStageDialog({ open, initial, onClose }: NewStageDialogProps) 
               New stage
             </h2>
             <p className="text-[13px] text-[#a7aab2]">
-              Writes a stage YAML file. It appears in this list once a pipeline{" "}
+              {fileChoice ? "Writes a stage YAML file." : "Saves a stage."} It appears in this list once a pipeline{" "}
               <span className={`text-[#ecedee] ${MONO} text-xs`}>uses</span> it.
             </p>
           </div>
@@ -166,6 +175,7 @@ export function NewStageDialog({ open, initial, onClose }: NewStageDialogProps) 
           </button>
         </div>
         <div className="flex flex-col gap-3.5 px-5 py-3">
+          {fileChoice ? (
           <label className="flex flex-col gap-[5px]">
             <span className={FIELD_LABEL}>Pipeline directory</span>
             <select
@@ -176,12 +186,30 @@ export function NewStageDialog({ open, initial, onClose }: NewStageDialogProps) 
               {options.length === 0 ? <option value="">No pipelines found</option> : null}
               {options.map((o) => (
                 <option key={o.key} value={o.key}>
-                  {o.project_root ? `${o.directory} · ${o.project_root}` : o.directory}
+                  {o.project_root && !oneProject ? `${o.directory} · ${o.project_root}` : o.directory}
                 </option>
               ))}
             </select>
             {errors.directory ? <p className={ERROR_TEXT}>{errors.directory}</p> : null}
           </label>
+          ) : projectRoots.length > 1 && !oneProject ? (
+          <label className="flex flex-col gap-[5px]">
+            <span className={FIELD_LABEL}>Project</span>
+            <select
+              className={INPUT}
+              value={selectedOption?.project_root ?? ""}
+              onChange={(e) =>
+                setForm((prev) => ({ ...prev, directoryKey: options.find((o) => o.project_root === e.target.value)?.key ?? "" }))
+              }
+            >
+              {projectRoots.map((root) => (
+                <option key={root} value={root}>
+                  {root}
+                </option>
+              ))}
+            </select>
+          </label>
+          ) : null}
           <div className="flex gap-3">
             <label className="flex flex-1 flex-col gap-[5px]">
               <span className={FIELD_LABEL}>Stage id</span>
@@ -196,6 +224,7 @@ export function NewStageDialog({ open, initial, onClose }: NewStageDialogProps) 
               />
               {errors.id ? <p className={ERROR_TEXT}>{errors.id}</p> : null}
             </label>
+            {fileChoice ? (
             <label className="flex flex-1 flex-col gap-[5px]">
               <span className={FIELD_LABEL}>Filename</span>
               <input
@@ -214,6 +243,7 @@ export function NewStageDialog({ open, initial, onClose }: NewStageDialogProps) 
               />
               {errors.filename ? <p className={ERROR_TEXT}>{errors.filename}</p> : null}
             </label>
+            ) : null}
           </div>
           <label className="flex flex-col gap-[5px]">
             <span className={FIELD_LABEL}>System prompt</span>

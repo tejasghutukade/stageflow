@@ -1,3 +1,4 @@
+import { useFileChoice, useOneProject } from "../../hostPlaces";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -152,6 +153,7 @@ function TaskInspector({
   onStartRun: () => void;
   onDuplicate: () => void;
 }) {
+  const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const { task, runs, pipeline } = row;
   const goal = detail?.goal ?? task.goal;
@@ -183,7 +185,7 @@ function TaskInspector({
             >
               <LuPencil className="size-3 block text-[#a7aab2]" aria-hidden />
               <span className={`text-[#a7aab2] font-sans text-xs font-medium leading-normal ${NOWRAP}`}>
-                Edit YAML
+                {fileChoice ? "Edit YAML" : "Edit"}
               </span>
               <span className={KEYCAP_DARK}>E</span>
             </button>
@@ -192,12 +194,14 @@ function TaskInspector({
         <div className={`truncate text-[#ecedee] ${MONO} text-[15px] font-semibold leading-normal`}>
           {task.id}
         </div>
-        <div className="flex min-w-0 items-center gap-1.5">
-          <LuFileCode className="size-3 block shrink-0 text-[#8b8f98]" aria-hidden />
-          <span className={`truncate text-[#8b8f98] ${MONO} text-xs leading-normal`} title={task.path}>
-            {task.path}
-          </span>
-        </div>
+        {fileChoice ? (
+          <div className="flex min-w-0 items-center gap-1.5">
+            <LuFileCode className="size-3 block shrink-0 text-[#8b8f98]" aria-hidden />
+            <span className={`truncate text-[#8b8f98] ${MONO} text-xs leading-normal`} title={task.path}>
+              {task.path}
+            </span>
+          </div>
+        ) : null}
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -429,6 +433,8 @@ export function TasksRedesign({
   taskId?: string;
   onNew: (path: string) => void;
 }) {
+  const fileChoice = useFileChoice();
+  const oneProject = useOneProject();
   const mayDrive = useMay("drive");
   const { snapshot, error: catalogError, loading: catalogLoading } = useRunCatalog();
   const [tasks, setTasks] = useState<TaskListing[]>([]);
@@ -732,10 +738,12 @@ export function TasksRedesign({
         titleAddon={
           <>
             <span className={`text-[#8b8f98] ${MONO} text-[13px] leading-normal`}>{tasks.length}</span>
-            <span className="flex items-center gap-[5px] self-center">
-              <LuFolder className="size-3 block text-[#8b8f98]" aria-hidden />
-              <span className={`text-[#8b8f98] ${MONO} text-xs leading-normal ${NOWRAP}`}>{folder}</span>
-            </span>
+            {fileChoice ? (
+              <span className="flex items-center gap-[5px] self-center">
+                <LuFolder className="size-3 block text-[#8b8f98]" aria-hidden />
+                <span className={`text-[#8b8f98] ${MONO} text-xs leading-normal ${NOWRAP}`}>{folder}</span>
+              </span>
+            ) : null}
           </>
         }
         actions={
@@ -865,7 +873,7 @@ export function TasksRedesign({
                 key={row.key}
                 row={row}
                 selected={selected?.key === row.key}
-                rootLabel={showRoots ? rootBasename(row.task.project_root) : undefined}
+                rootLabel={showRoots && !oneProject ? rootBasename(row.task.project_root) : undefined}
                 onSelect={() => selectRow(row)}
               />
             ))}
@@ -901,7 +909,9 @@ export function TasksRedesign({
         <FooterHint keys={["N"]} label="new task" />
         <div className="block flex-1" />
         <div className={`text-[#8b8f98] ${MONO} text-[11px] leading-normal ${NOWRAP}`}>
-          {`${tasks.length} ${tasks.length === 1 ? "file" : "files"} in ${folder}`}
+          {fileChoice
+            ? `${tasks.length} ${tasks.length === 1 ? "file" : "files"} in ${folder}`
+            : `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`}
           {validationText ? ` · ${validationText}` : ""}
         </div>
       </div>

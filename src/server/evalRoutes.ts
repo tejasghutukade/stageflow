@@ -1,3 +1,4 @@
+import { nameInUse } from "../config/nameInUse.js";
 import { formatId, nextIdNumber } from "../config/datasetImport.js";
 import { getRequestOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
@@ -511,7 +512,7 @@ async function handleEvalCreate(c: Ctx): Promise<void> {
   assertInsideProject(projectRoot, absPath, "eval path");
 
   if (typeof rawId === "string" && (await evalCall(() => findEvalFile(projectRoot, rawId, manifest))) !== undefined) {
-    throw new EvalsWriteError("EVAL_EXISTS", `Eval "${rawId}" already exists`);
+    throw new EvalsWriteError("EVAL_EXISTS", nameInUse("Eval", rawId));
   }
   const text = renderEvalCreateYaml(definition);
   const checked = await evalCall(() => planFindings(c, projectRoot, absPath, text));

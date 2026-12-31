@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useEffect, useRef, useState } from "react";
 import { LuCheck, LuCircle, LuCode, LuTriangleAlert } from "react-icons/lu";
 import { AgentApiError, agentsApi, createAuthorSession, deleteAuthorSession, getAuthorSession, saveAuthorDraft, type AgentDefinition, type AgentIssue } from "../../../api/agents";
@@ -17,6 +18,7 @@ import { createAuthorCreateClaim, mergeAuthorTurnIntoForm } from "./authorCreate
 import { createAgentHandlingIdCollision } from "./createCollision";
 
 export function AgentCreatePage({ authorSessionId }: { authorSessionId?: string }) {
+  const fileChoice = useFileChoice();
   const openedWith = useRef(authorSessionId);
   const sessionRef = useRef<string | undefined>(authorSessionId);
   const claimRef = useRef(createAuthorCreateClaim({
@@ -287,7 +289,7 @@ export function AgentCreatePage({ authorSessionId }: { authorSessionId?: string 
       </div>
 
       <PageFooter
-        left="Saves to agents/….agent.yaml · disabled until you enable it"
+        left={fileChoice ? "Saves to agents/….agent.yaml · disabled until you enable it" : "Disabled until you enable it"}
         right="Saving doesn't start a run"
       />
 

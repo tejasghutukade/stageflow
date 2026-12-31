@@ -1,3 +1,4 @@
+import { nameInUse } from "./nameInUse.js";
 import { isConfinedOwner } from "../owner/context.js";
 import { access, readFile } from "node:fs/promises";
 import { Effect } from "effect";
@@ -412,7 +413,7 @@ async function createEvalFileWork(input: {
 
   if (typeof rawId === "string") {
     if ((await findEvalFile(projectRoot, rawId, manifest)) !== undefined || (await exists(absPath))) {
-      throw new EvalsWriteError("EVAL_EXISTS", `Eval "${rawId}" already exists`);
+      throw new EvalsWriteError("EVAL_EXISTS", nameInUse("Eval", rawId));
     }
   }
 

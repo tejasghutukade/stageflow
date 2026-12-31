@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LuPlus, LuSearch, LuX } from "react-icons/lu";
 import {
@@ -46,6 +47,7 @@ function Key({ children }: { children: string }) {
 }
 
 export function EvalsRedesign({ stage, agent }: { stage?: string; agent?: string }) {
+  const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const [data, setData] = useState<EvalListResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -345,7 +347,7 @@ export function EvalsRedesign({ stage, agent }: { stage?: string; agent?: string
       )}
 
       <footer className="flex h-8 w-full shrink-0 items-center justify-between gap-4 border-t border-t-[var(--sf-hairline)] bg-[var(--sf-rail)] px-5 text-xs text-[var(--sf-text-3)]">
-        <span>{isEmpty ? EMPTY_FOOTER : data ? footerText(data.footer) : ""}</span>
+        <span>{isEmpty ? (fileChoice ? EMPTY_FOOTER : "") : data ? footerText(data.footer, fileChoice) : ""}</span>
         {isEmpty ? (
           <span>No evals yet</span>
         ) : (

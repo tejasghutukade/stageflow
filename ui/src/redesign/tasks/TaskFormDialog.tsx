@@ -1,3 +1,4 @@
+import { useFileChoice, useOneProject } from "../../hostPlaces";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { LuX } from "react-icons/lu";
@@ -87,8 +88,8 @@ function optional(value: string): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-function validate(mode: TaskFormMode, form: TaskFormState): string | null {
-  if (!form.directory.trim()) return "Directory is required.";
+function validate(mode: TaskFormMode, form: TaskFormState, fileChoice: boolean): string | null {
+  if (fileChoice && !form.directory.trim()) return "Directory is required.";
   if (mode === "import") {
     if (!/^[^/\s]+\/[^/\s]+$/.test(form.repo.trim())) return "Repository must be owner/name.";
     if (!/^\d+$/.test(form.number.trim()) || Number(form.number) <= 0) {
@@ -113,6 +114,8 @@ export type TaskFormDialogProps = {
 };
 
 export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFormDialogProps) {
+  const fileChoice = useFileChoice();
+  const oneProject = useOneProject();
   const [form, setForm] = useState<TaskFormState>(() => formFrom(initial));
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -152,7 +155,8 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
       setError("Tasks in the examples catalog are read-only. Duplicate into Workspace to edit.");
       return;
     }
-    const problem = validate(mode, form);
+    const problem = validate(mode, form, fileChoice);
+    const directory = fileChoice ? form.directory.trim() : "";
     setError(problem);
     if (problem) return;
     setSubmitting(true);
@@ -169,13 +173,13 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
       ? await importTaskFromIssue({
           repo: form.repo.trim(),
           number: Number(form.number.trim()),
-          directory: form.directory.trim(),
+          directory,
           ...rootPart,
         })
       : isEdit
         ? await updateTask(form.id.trim(), fields)
         : await createTaskWithDetails({
-            directory: form.directory.trim(),
+            directory,
             id: form.id.trim(),
             ...fields,
             ...rootPart,
@@ -217,8 +221,8 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
               {isImport
                 ? "Reads a public GitHub issue, or a private one if GITHUB_TOKEN is set on the host."
                 : isEdit
-                  ? "Rewrites this task YAML file."
-                  : "Writes a task YAML file into the catalog."}
+                  ? fileChoice ? "Rewrites this task YAML file." : "Changes this task."
+                  : fileChoice ? "Writes a task YAML file into the catalog." : "Saves a task."}
             </p>
           </div>
           <button
@@ -259,6 +263,7 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
             </div>
           ) : null}
           <div className="flex gap-3">
+            {fileChoice ? (
             <label className="flex flex-1 flex-col gap-[5px]">
               <span className={FIELD_LABEL}>Directory</span>
               <input
@@ -271,9 +276,10 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
                 spellCheck={false}
               />
             </label>
+            ) : null}
             {isImport ? null : (
               <label className="flex flex-1 flex-col gap-[5px]">
-                <span className={FIELD_LABEL}>Task id</span>
+                <span className={FIELD_LABEL}>{fileChoice ? "Task id" : "Task name"}</span>
                 <input
                   className={`${INPUT} ${MONO}`}
                   value={form.id}
@@ -287,11 +293,13 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
               </label>
             )}
           </div>
-          <p className="text-[11px] leading-normal text-[#8b8f98]">
-            {initial?.project_root
-              ? `Project: ${initial.project_root.split(/[/\\]/).filter(Boolean).at(-1)}`
-              : "Project: this host"}
-          </p>
+          {oneProject ? null : (
+            <p className="text-[11px] leading-normal text-[#8b8f98]">
+              {initial?.project_root
+                ? `Project: ${initial.project_root.split(/[/\\]/).filter(Boolean).at(-1)}`
+                : "Project: this host"}
+            </p>
+          )}
           {isImport ? null : (
             <>
               <label className="flex flex-col gap-[5px]">
@@ -322,6 +330,7 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
                 />
               </label>
               <div className="flex gap-3">
+                {fileChoice ? (
                 <label className="flex flex-1 flex-col gap-[5px]">
                   <span className={FIELD_LABEL}>Checkout</span>
                   <input
@@ -334,6 +343,7 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
                     spellCheck={false}
                   />
                 </label>
+                ) : null}
                 <label className="flex flex-1 flex-col gap-[5px]">
                   <span className={FIELD_LABEL}>Repository</span>
                   <input
@@ -361,11 +371,9 @@ export function TaskFormDialog({ open, mode, initial, onClose, onSaved }: TaskFo
                   Worktree checkout (branch/base) is set in the task file. Edit it with MCP or the API;
                   saving here keeps it unchanged.
                 </p>
-              ) : (
-                <p className="text-[11px] text-[#8b8f98]">
-                  Checkout and repository cannot both be set.
-                </p>
-              )}
+              ) : fileChoice ? (
+                <p className="text-[11px] text-[#8b8f98]">Checkout and repository cannot both be set.</p>
+              ) : null}
             </>
           )}
           {error ? <p className={ERROR_TEXT}>{error}</p> : null}

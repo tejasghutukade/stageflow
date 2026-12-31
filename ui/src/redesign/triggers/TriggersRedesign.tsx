@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   fetchPipelines,
@@ -122,6 +123,7 @@ export function TriggersRedesign({
   triggerId?: string;
   projectRoot?: string;
 }) {
+  const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const { snapshot } = useRunCatalog();
   const [triggers, setTriggers] = useState<TriggerListItem[]>([]);
@@ -360,10 +362,12 @@ export function TriggersRedesign({
                 </span>
               </span>
             ) : null}
-            <span className="flex shrink-0 items-center gap-[5px]">
-              <LuFolder className="size-3 text-[#8b8f98]" aria-hidden />
-              <span className={`${MONO} whitespace-nowrap text-xs text-[#8b8f98]`}>{folder}</span>
-            </span>
+            {fileChoice ? (
+              <span className="flex shrink-0 items-center gap-[5px]">
+                <LuFolder className="size-3 text-[#8b8f98]" aria-hidden />
+                <span className={`${MONO} whitespace-nowrap text-xs text-[#8b8f98]`}>{folder}</span>
+              </span>
+            ) : null}
           </>
         }
         actions={
@@ -593,7 +597,7 @@ export function TriggersRedesign({
           <span className="flex items-center gap-1.5">
             <span className="block size-1.5 rounded-full bg-[#4cc38a]" />
             <span className={`${MONO} whitespace-nowrap text-[11px]`}>
-              {triggers.length} files in {folder} · sf ui host running
+              {fileChoice ? `${triggers.length} files in ${folder}` : `${triggers.length} ${triggers.length === 1 ? "trigger" : "triggers"}`} · sf ui host running
             </span>
           </span>
         ) : null}

@@ -16,6 +16,7 @@ import {
   type TaskListing,
   type ValidationFinding,
 } from "../../api";
+import { useFileChoice, useOneProject } from "../../hostPlaces";
 import { displayCatalogPath } from "../../catalog/displayCatalogPath";
 import { useRunCatalog } from "../../catalog/useRunCatalog";
 import { newRunPath, workshopPath } from "../../routes";
@@ -24,10 +25,7 @@ import { useHotkeys } from "../keys";
 import { cloneDraft } from "./draftMutators";
 import { addStage, renameStage } from "../workshop/stageMutators";
 import {
-  DEFAULT_WRITE_CATALOG_WIRE_ID,
-  defaultPackageDirectory,
   draftOriginFromResponse,
-  omitDefaultWriteProjectRoot,
   type DraftOrigin,
 } from "../workshop/workshopPageModel";
 import { stagePathLabel } from "../workshop/inspector/stageFields";
@@ -42,11 +40,11 @@ import {
   filterEditorPipelineRuns,
   isDraftDirty,
   isDraftFileChangedError,
-  isDraftIdCollisionError,
   mergeEditorFindings,
   shouldBlockEditorLeave,
   type EditorHistorySessionEvent,
   type EditorTabId,
+  createReadOnlyCopy,
 } from "./pipelineEditorModel";
 import { EditorFileChangedDialog } from "./EditorFileChangedDialog";
 import { PipelineEditorGraph } from "./PipelineEditorGraph";
@@ -222,6 +220,8 @@ export function PipelineEditorPage({
   const [sourceOrigin, setSourceOrigin] = useState<DraftOrigin | null>(null);
   const catalogProjectRoot = projectRootProp ?? pipeline.project_root;
   const readOnlySource = !stageMode && sourceOrigin?.readOnly === true;
+  const fileChoice = useFileChoice();
+  const oneProject = useOneProject();
   const [defaultModel, setDefaultModel] = useState<string | null>(null);
   const [skills, setSkills] = useState<string[]>([]);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -675,36 +675,14 @@ export function PipelineEditorPage({
     let writtenDraft = draft;
     let result;
     if (readOnlySource) {
-      const directory = defaultPackageDirectory("workspace", writtenDraft.pipeline.id);
-      result = await createDraftPackageWithDetails({
-        directory,
-        pipelineFilename: destination?.pipelineFilename,
+      ({ draft: writtenDraft, result } = await createReadOnlyCopy({
         draft: writtenDraft,
-        ...omitDefaultWriteProjectRoot(
-          DEFAULT_WRITE_CATALOG_WIRE_ID,
-          DEFAULT_WRITE_CATALOG_WIRE_ID,
-        ),
-      });
-      if (!result.ok && isDraftIdCollisionError(result)) {
-        const nextId = window.prompt(
-          "A pipeline with this id already exists in Workspace. Enter a new pipeline id:",
-          `${writtenDraft.pipeline.id}-copy`,
-        );
-        if (nextId?.trim()) {
-          writtenDraft = {
-            ...writtenDraft,
-            pipeline: { ...writtenDraft.pipeline, id: nextId.trim() },
-          };
-          result = await createDraftPackageWithDetails({
-            directory: defaultPackageDirectory("workspace", nextId.trim()),
-            draft: writtenDraft,
-            ...omitDefaultWriteProjectRoot(
-              DEFAULT_WRITE_CATALOG_WIRE_ID,
-              DEFAULT_WRITE_CATALOG_WIRE_ID,
-            ),
-          });
-        }
-      }
+        fileChoice,
+        oneProject,
+        pipelineFilename: destination?.pipelineFilename,
+        create: createDraftPackageWithDetails,
+        prompt: (message, suggestion) => window.prompt(message, suggestion),
+      }));
     } else {
       if (!destination) {
         setSaving(false);
@@ -740,7 +718,7 @@ export function PipelineEditorPage({
       return;
     }
     applyPackageWriteSuccess(writtenDraft, result, readOnlySource);
-    showToast(readOnlySource ? "Saved copy to Workspace" : "Saved");
+    showToast(readOnlySource ? (oneProject || !fileChoice ? "Saved copy" : "Saved copy to Workspace") : "Saved");
     appendSession(readOnlySource ? "Saved copy" : "Saved");
     void runCatalogValidate();
   }, [
@@ -749,7 +727,9 @@ export function PipelineEditorPage({
     catalogProjectRoot,
     destination,
     draft,
+    fileChoice,
     fileHashes,
+    oneProject,
     readOnlySource,
     runCatalogValidate,
     runDraftValidate,
@@ -1014,8 +994,9 @@ export function PipelineEditorPage({
         readOnlyNotice={editorHeaderNotice({
           readOnly: readOnlySource,
           hasInclude,
+          onePlace: oneProject || !fileChoice,
         })}
-        saveLabel={editorSaveLabel(readOnlySource, dirty)}
+        saveLabel={editorSaveLabel(readOnlySource, dirty, oneProject || !fileChoice)}
         onDiscard={onDiscard}
         onStartRun={() =>
           onNew(

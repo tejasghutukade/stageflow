@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useMemo, useRef, useState } from "react";
 import { LuCirclePlus, LuClipboardList, LuLink2, LuReplace, LuUnlink } from "react-icons/lu";
 import { TaskPickerPopover } from "./TaskPickerPopover";
@@ -26,6 +27,7 @@ export function TaskTab({
   onCreateTask,
   onDetachTask,
 }: TaskTabProps) {
+  const fileChoice = useFileChoice();
   const [pickerOpen, setPickerOpen] = useState(false);
   const attachRef = useRef<HTMLButtonElement>(null);
   const replaceRef = useRef<HTMLButtonElement>(null);
@@ -92,12 +94,14 @@ export function TaskTab({
       <div className="flex items-center gap-2.5 border-b border-b-[#ffffff0d] px-3.5 py-2">
         <LuClipboardList className="size-3.5 shrink-0 text-[#a7aab2]" aria-hidden />
         <div className="flex min-w-0 flex-1 flex-col">
-          <span className={`truncate ${MONO} text-xs text-[#ecedee]`} title={task.filename}>
-            {task.filename}
+          <span className={`truncate ${MONO} text-xs text-[#ecedee]`} title={fileChoice ? task.filename : undefined}>
+            {fileChoice ? task.filename : "Task"}
           </span>
-          <span className={`truncate ${MONO} text-[11px] text-[#8b8f98]`} title={task.path ?? undefined}>
-            {task.path ?? "attached to draft · not on disk"}
-          </span>
+          {fileChoice ? (
+            <span className={`truncate ${MONO} text-[11px] text-[#8b8f98]`} title={task.path ?? undefined}>
+              {task.path ?? "attached to draft · not on disk"}
+            </span>
+          ) : null}
         </div>
         <button
           ref={replaceRef}

@@ -295,7 +295,8 @@ export function saveLabel(state: SaveState): string {
   }
 }
 
-export function footerNote(path: string, editable: boolean): string {
+export function footerNote(path: string | null, editable: boolean): string {
+  if (path === null) return editable ? "Changes save when you leave a cell." : "This dataset is read-only here. Convert it to JSONL to edit cases.";
   return editable
     ? `Changes save to ${path} when you leave a cell. Commit the file to keep it in git.`
     : `${path} is read-only here. Convert it to JSONL to edit cases.`;
@@ -407,7 +408,7 @@ export function datasetSubtitle(opts: {
   cases: number;
   stage: string | null;
   usedBy: string[];
-  path: string;
+  path: string | null;
   /** Agent evals: scenarios for an agent instead of cases for a stage. */
   agent?: boolean;
 }): string {
@@ -415,7 +416,7 @@ export function datasetSubtitle(opts: {
   const kind = opts.agent ? "agent" : "stage";
   const parts = [`${opts.cases} ${opts.cases === 1 ? noun[0] : noun[1]}${opts.stage ? ` for the ${opts.stage} ${kind}` : ""}`];
   if (opts.usedBy.length > 0) parts.push(`used by ${opts.usedBy.join(", ")}`);
-  parts.push(opts.path);
+  if (opts.path !== null) parts.push(opts.path);
   return parts.join(" · ");
 }
 

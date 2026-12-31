@@ -1,3 +1,5 @@
+import { useFileChoice } from "../hostPlaces";
+import { useSavePlan } from "../redesign/workshop/save/useSavePlan";
 import {
   useAuiState,
   type ChatModelAdapter,
@@ -46,7 +48,6 @@ import {
   type CatalogRoot,
   type DraftFileHashes,
   type DraftPackagePayload,
-  type DraftPlanResult,
   type DraftValidationResult,
   type ValidationFinding,
   type WorkshopAutosavePayload,
@@ -1060,6 +1061,9 @@ export function WorkshopPage({
   const [diskChangedPaths, setDiskChangedPaths] = useState<string[]>([]);
   const [showDiskBanner, setShowDiskBanner] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<"stage" | "pipeline">("stage");
+  const fileChoice = useFileChoice();
+  const fileChoiceRef = useRef(fileChoice);
+  fileChoiceRef.current = fileChoice;
   const [saveDestination, setSaveDestination] = useState<{
     directory: string;
     pipelineFilename?: string;
@@ -1100,8 +1104,7 @@ export function WorkshopPage({
   const [tasksLoading, setTasksLoading] = useState(false);
   const [saveMode, setSaveMode] = useState<"create" | "overwrite">("create");
   const [allowInvalidInitial, setAllowInvalidInitial] = useState(false);
-  const [savePlan, setSavePlan] = useState<DraftPlanResult | null>(null);
-  const [planLoading, setPlanLoading] = useState(false);
+  const { savePlan, planLoading, planError, runPlan, resetPlan } = useSavePlan();
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveToast, setSaveToast] = useState<{
     pipelineId: string;
@@ -1134,7 +1137,6 @@ export function WorkshopPage({
   );
   const composerHandle = useRef<WorkshopComposerHandle>(null);
   const focusNonceRef = useRef(0);
-  const planRequestRef = useRef(0);
   const saveOpenRef = useRef(false);
 
   const sessionIdRef = useRef<string | null>(null);
@@ -2168,33 +2170,21 @@ export function WorkshopPage({
 
   const refreshPlan = useCallback(
     async (dest: SaveDestination, mode: "create" | "overwrite") => {
-      const request = ++planRequestRef.current;
-      setPlanLoading(true);
-      const planned = await planDraftPackage(
+      await runPlan(() => planDraftPackage(
         planDraftInput({
-          destination: { folder: dest.folder, pipelineId: dest.pipelineId },
+          destination: {
+            folder: !fileChoiceRef.current && mode === "create" ? "" : dest.folder,
+            pipelineId: dest.pipelineId,
+          },
           draft: draftRef.current,
           mode,
           projectRoot: dest.catalogRoot || saveTargetWireIdRef.current || defaultWriteWireIdRef.current,
           defaultWriteWireId: defaultWriteWireIdRef.current,
           filename: saveDestination?.pipelineFilename,
         }),
-      );
-      if (planRequestRef.current !== request) return;
-      setPlanLoading(false);
-      if (!planned.ok) {
-        setSavePlan(null);
-        setSaveError(planned.error);
-        return;
-      }
-      setSavePlan({
-        pipelinePath: planned.pipelinePath,
-        directory: planned.directory,
-        files: planned.files,
-        pipelineIdTaken: planned.pipelineIdTaken,
-      });
+      ));
     },
-    [saveDestination?.pipelineFilename],
+    [runPlan, saveDestination?.pipelineFilename],
   );
 
   const dialogInitialDestination = useCallback((): SaveDestination => {
@@ -2222,7 +2212,7 @@ export function WorkshopPage({
       setSaveMode(intent.mode);
       setAllowInvalidInitial(intent.allowInvalidInitial);
       setSaveError(error ?? null);
-      setSavePlan(null);
+      resetPlan();
       setSaveOpen(true);
       void refreshPlan(dialogInitialDestination(), intent.mode);
     },
@@ -2275,8 +2265,9 @@ export function WorkshopPage({
       const writeWire = dest.catalogRoot || saveTargetWireIdRef.current || defaultWriteWireIdRef.current;
       const effectiveMode = draftOrigin?.readOnly ? "create" : mode;
       const baseHashes = overwriteHashes ?? fileHashesRef.current;
+      const hostPicks = !fileChoiceRef.current && effectiveMode === "create";
       const input = {
-        directory: dest.folder,
+        directory: hostPicks ? "" : dest.folder,
         pipelineFilename: filename,
         draft: draftWithCatalogFilenames(nextDraft),
         allowInvalid,
@@ -2310,7 +2301,10 @@ export function WorkshopPage({
       pendingSaveRef.current = null;
       setFileChangedOpen(false);
       setSavedPipelinePath(result.pipelinePath);
-      setSaveDestination({ directory: dest.folder, pipelineFilename: filename });
+      setSaveDestination({
+        directory: hostPicks ? result.pipelinePath.split("/").slice(0, -1).join("/") || "." : dest.folder,
+        pipelineFilename: hostPicks ? (result.pipelinePath.split("/").pop() ?? filename) : filename,
+      });
       setBaseline(cloneDraft(nextDraft));
       if (result.fileHashes) fileHashesRef.current = result.fileHashes;
       if (result.taskPath) setSavedTaskPath(result.taskPath);
@@ -2345,7 +2339,9 @@ export function WorkshopPage({
         ...(!result.taskPath && !nextDraft.task
           ? {
               taskMissingWarning:
-                "Pipeline saved without a task file — create a task in chat or the drawer, then save again.",
+                fileChoiceRef.current
+                  ? "Pipeline saved without a task file — create a task in chat or the drawer, then save again."
+                  : "Pipeline saved without a task — create one in chat or the drawer, then save again.",
             }
           : {}),
       });
@@ -2947,7 +2943,7 @@ export function WorkshopPage({
           validation: draftValidation,
           allowInvalidInitial,
           saving,
-          error: saveError,
+          error: planError ?? saveError,
           onChangeDestination: (dest) => {
             setSaveTargetWireId(
               dest.catalogRoot === defaultWriteWireId ? undefined : dest.catalogRoot,

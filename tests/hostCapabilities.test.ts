@@ -52,6 +52,7 @@ describe("resolveHostCapabilities", () => {
       "inbound_email",
       "local_tool_servers",
       "stage_sandbox",
+      "file_choice",
     ]);
   });
 

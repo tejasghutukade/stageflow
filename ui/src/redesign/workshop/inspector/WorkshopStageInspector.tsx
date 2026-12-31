@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ModelPicker } from "../../../components/ModelPicker";
 import { LuMaximize2 } from "react-icons/lu";
@@ -248,6 +249,7 @@ export function WorkshopStageInspector({
   onFocusHandled,
   usedByCount = null,
 }: WorkshopStageInspectorProps) {
+  const fileChoice = useFileChoice();
   const form = getStageForm(draft, stageId);
   const fieldEls = useRef(new Map<StageFieldKey, HTMLDivElement>());
   const [flashKey, setFlashKey] = useState<StageFieldKey | null>(null);
@@ -305,7 +307,7 @@ export function WorkshopStageInspector({
     .filter((id) => id !== stageId);
   const resolvedModel = resolvedStageModel(draft, form, defaultModel);
   const stats = promptStats(prompt.text);
-  const pathLabel = form.path ?? `inline in ${pipelineFileLabel(draft.pipeline.id)}`;
+  const pathLabel = !fileChoice ? "" : (form.path ?? `inline in ${pipelineFileLabel(draft.pipeline.id)}`);
   const verifyMode = form.onVerifyFail ?? "fail";
   const needsAfterVerify = verifyMode !== "fail" && !stageHasAfterVerify(draft, stageId);
   const gateValue = form.gateKinds.length > 1 ? MULTI_GATE : (form.gateKind ?? "confirm");

@@ -1,4 +1,5 @@
 import { getRequestOwner } from "../owner/context.js";
+import { hostPlacesFiles, placeDraftPackage, placed, placeStage, placeTask } from "../config/hostPlacement.js";
 import path from "node:path";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -78,7 +79,7 @@ function standaloneCreateTaskBody(value: WriteTaskValue): Record<string, unknown
   const bodyErr = unrecognizedStandaloneTaskKey(value.body, "body");
   if (bodyErr) return { error: bodyErr };
   const body: Record<string, unknown> = {
-    directory: value.directory!,
+    directory: value.directory,
     id: value.id!,
     goal: value.goal!,
   };
@@ -113,6 +114,10 @@ function standaloneUpdateTaskBody(value: WriteTaskValue): Record<string, unknown
     }
   }
   return out;
+}
+
+function isStandaloneStageCreate(value: { mode: string; pipeline_directory?: string; path?: string }): boolean {
+  return value.pipeline_directory !== undefined || (value.mode === "create" && value.path === undefined);
 }
 
 function authorDep<A>(run: () => Promise<A>): Promise<A> {
@@ -272,7 +277,17 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
             : "";
         const id = topId || pipelineId;
         const file = `${id}.pipeline.yaml`;
-        const relPath = folder === "" || folder === "." ? file : `${folder}/${file}`;
+        const given = value.directory !== undefined || value.path !== undefined;
+        let chosen = folder;
+        if (hostPlacesFiles(deps.store)) {
+          const target = await authorDep(() => resolveWriteTarget(deps, value.project_root));
+          const spot = await authorDep(() => placeDraftPackage(target.path, id, "create"));
+          if (!spot.ok) return textResult({ error: spot.error, status: spot.status }, true);
+          if (!given) chosen = spot.directory;
+        } else if (!given) {
+          return textResult({ error: "directory or path is required for mode create", status: 400 }, true);
+        }
+        const relPath = chosen === "" || chosen === "." ? file : `${chosen}/${file}`;
         const createArgs = {
           id,
           ...(value.model !== undefined ? { model: value.model } : {}),
@@ -312,21 +327,26 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
         );
       }
       const value = parsed.data;
-      if (value.pipeline_directory !== undefined) {
+      if (isStandaloneStageCreate(value)) {
+        if (!hostPlacesFiles(deps.store)) {
+          const missing = !value.pipeline_directory?.trim() ? "pipeline_directory" : !value.filename?.trim() ? "filename" : undefined;
+          if (missing) return textResult({ error: `${missing} is required for a standalone stage create`, status: 400 }, true);
+        }
         const body = {
           pipeline_directory: value.pipeline_directory,
-          filename: value.filename!,
+          filename: value.filename,
           id: value.id!,
           system_prompt: value.system_prompt!,
           ...(value.model !== undefined ? { model: value.model } : {}),
           ...(value.gate_kinds !== undefined ? { gate_kinds: value.gate_kinds } : {}),
           ...(value.skill !== undefined ? { skill: value.skill } : {}),
         };
-        const stageParsed = parseCreateStageBody(body);
+        const stageTarget = await authorDep(() => resolveWriteTarget(deps, value.project_root));
+        const filled = await authorDep(() => placed(deps.store, stageTarget.path, body, placeStage));
+        const stageParsed = parseCreateStageBody(filled.ok ? filled.body : body);
         if ("ok" in stageParsed) {
           return textResult({ error: stageParsed.error, status: stageParsed.status }, true);
         }
-        const stageTarget = await authorDep(() => resolveWriteTarget(deps, value.project_root));
         const result = await authorDep(() => catalogWrite(stageTarget.path, () => createStage(stageTarget.path, stageParsed)));
         if (!result.ok) {
           return textResult(
@@ -443,11 +463,12 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
           if ("error" in merged) {
             return textResult({ error: merged.error, status: 400 }, true);
           }
-          const taskParsed = parseCreateTaskBody(merged);
+          const taskTarget = await authorDep(() => resolveWriteTarget(deps, value.project_root));
+          const filled = await authorDep(() => placed(deps.store, taskTarget.path, merged, placeTask));
+          const taskParsed = parseCreateTaskBody(filled.ok ? filled.body : merged);
           if ("ok" in taskParsed) {
             return textResult({ error: taskParsed.error, status: taskParsed.status }, true);
           }
-          const taskTarget = await authorDep(() => resolveWriteTarget(deps, value.project_root));
           const result = await authorDep(() => catalogWrite(taskTarget.path, () => createTask(taskTarget.path, taskParsed)));
           if (!result.ok) return textResult({ error: result.error, status: result.status }, true);
           return textResult({ task: result.task, ...projectFields(taskTarget) });

@@ -1,3 +1,4 @@
+import { nameInUse } from "../config/nameInUse.js";
 import { escapesConfinedRoot } from "./projectRoot.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
@@ -1169,7 +1170,7 @@ export class AgentService {
         },
       );
       if (onDisk || (existing && !existing.archived)) {
-        throw new AgentError("agent.exists", `An agent with id "${definition.id}" already exists`);
+        throw new AgentError("agent.exists", nameInUse("Agent", definition.id));
       }
       // A new agent always starts disabled (R1); enabling is its own revision.
       await this.writeRevision(projectRoot, { ...definition, enabled: false }, actor, "Created");

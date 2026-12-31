@@ -1,3 +1,4 @@
+import { itemName, useFileChoice } from "../../hostPlaces";
 import { useEffect, useState } from "react";
 import { LuFileText, LuSave } from "react-icons/lu";
 import {
@@ -22,6 +23,7 @@ function toneClass(tone: "ok" | "warn" | "muted"): string {
 
 /** Mount it per run (`key={run.run_id}`): a late response must not land on another run. */
 export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onClose: () => void }) {
+  const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const [snapshot, setSnapshot] = useState<RunCatalogSnapshot | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -56,7 +58,7 @@ export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onC
     setSaving(true);
     setError(null);
     try {
-      setSaved(await saveRunCatalog(run.run_id, { pipeline_path: pipelinePath, task_path: taskPath }));
+      setSaved(await saveRunCatalog(run.run_id, fileChoice ? { pipeline_path: pipelinePath, task_path: taskPath } : {}));
       setSnapshot(await fetchRunCatalogSnapshot(run.run_id));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -90,7 +92,7 @@ export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onC
                     }`}
                     onClick={() => setSelectedPath(file.path)}
                   >
-                    <span className={`${MONO} break-all text-[12px] text-[var(--sf-text-1)]`}>{file.path}</span>
+                    <span className={`${MONO} break-all text-[12px] text-[var(--sf-text-1)]`}>{fileChoice ? file.path : itemName(file.path)}</span>
                     <span className={`text-[11px] ${toneClass(runCatalogDiskStatusTone(file.disk_status))}`}>
                       {runCatalogDiskStatusLabel(file.disk_status)}
                     </span>
@@ -101,7 +103,7 @@ export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onC
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
               <div className="flex items-center gap-2 text-[12px] text-[var(--sf-text-3)]">
                 <LuFileText className="size-3.5 shrink-0" aria-hidden />
-                <span className={`${MONO} truncate`}>{selected?.path ?? "Select a file"}</span>
+                <span className={`${MONO} truncate`}>{selected ? (fileChoice ? selected.path : "") : "Select a file"}</span>
               </div>
               <pre
                 className={`${MONO} min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--sf-hairline)] bg-[var(--sf-ground)] p-3 text-[12px] leading-relaxed text-[var(--sf-text-1)]`}
@@ -113,7 +115,7 @@ export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onC
           {saved ? (
             <div role="status" className="flex flex-col gap-1 text-[13px]">
               <p className="break-all text-[var(--sf-ok)]">
-                Saved {saved.pipeline_path} and {saved.task_path} in {saved.project_root}
+                {fileChoice ? `Saved ${saved.pipeline_path} and ${saved.task_path} in ${saved.project_root}` : "Saved"}
               </p>
               {saved.warnings.map((warning) => (
                 <p key={warning} className="text-[var(--sf-needs)]">
@@ -129,14 +131,18 @@ export function RunCatalogSnapshotDialog({ run, onClose }: { run: RunDetail; onC
                 void onSave();
               }}
             >
-              <label className="flex flex-col gap-1">
-                <span className={LABEL}>Pipeline file</span>
-                <input className={`${INPUT} ${MONO}`} value={pipelinePath} onChange={(e) => setPipelinePath(e.target.value)} />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className={LABEL}>Task file</span>
-                <input className={`${INPUT} ${MONO}`} value={taskPath} onChange={(e) => setTaskPath(e.target.value)} />
-              </label>
+              {fileChoice ? (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className={LABEL}>Pipeline file</span>
+                    <input className={`${INPUT} ${MONO}`} value={pipelinePath} onChange={(e) => setPipelinePath(e.target.value)} />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className={LABEL}>Task file</span>
+                    <input className={`${INPUT} ${MONO}`} value={taskPath} onChange={(e) => setTaskPath(e.target.value)} />
+                  </label>
+                </>
+              ) : null}
               {mayDrive ? (
                 <button type="submit" disabled={saving} className={`${BTN_PRIMARY} self-end`}>
                   <LuSave className="size-3.5" aria-hidden />

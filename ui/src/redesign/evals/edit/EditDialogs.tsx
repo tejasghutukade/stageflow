@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useState } from "react";
 import type { EvalAgentTarget, EvalDatasetListItem, EvalListItem } from "../../../api/evalTypes";
 import { AgentPicker } from "../newEval/AgentPicker";
@@ -108,6 +109,7 @@ export function ChangeDatasetDialog({
   onClose: () => void;
   onConfirm: (dataset: EvalDatasetListItem) => void;
 }) {
+  const fileChoice = useFileChoice();
   const currentPath = (ds: EvalDatasetListItem) => sameFile(`${evalDir}/${currentDataset}`, ds.path);
   const [picked, setPicked] = useState<EvalDatasetListItem | null>(datasets.find(currentPath) ?? null);
   const changed = picked !== null && !currentPath(picked);
@@ -143,7 +145,7 @@ export function ChangeDatasetDialog({
               <span className={`size-3.5 rounded-full border ${active ? "border-[var(--sf-text-1)] bg-[var(--sf-text-1)]" : "border-[var(--sf-hairline-strong)]"}`} />
               <span className={`${MONO} truncate text-[var(--sf-text-1)]`}>{ds.id}</span>
               <span className="text-xs text-[var(--sf-text-3)]">{ds.cases} {ds.cases === 1 ? "case" : "cases"}</span>
-              <span className={`${MONO} truncate text-xs text-[var(--sf-text-3)]`}>{ds.path}</span>
+              <span className={`${MONO} truncate text-xs text-[var(--sf-text-3)]`}>{fileChoice ? ds.path : ""}</span>
             </button>
           );
         })}

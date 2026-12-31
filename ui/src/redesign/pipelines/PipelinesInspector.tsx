@@ -1,3 +1,4 @@
+import { useFileChoice, useOneProject } from "../../hostPlaces";
 import type { ReactNode } from "react";
 import { relativeTime } from "../../catalogJoin";
 import { formatApproxCost } from "../../catalog/stats";
@@ -56,6 +57,8 @@ export function PipelinesInspector({
   onStartRun?: () => void;
   onOpenWorkshop?: () => void;
 }) {
+  const fileChoice = useFileChoice();
+  const oneProject = useOneProject();
   const mayDrive = useMay("drive");
   if (!initialLoadDone) {
     return (
@@ -97,7 +100,7 @@ export function PipelinesInspector({
           <h2 className="text-[18px] font-semibold text-[var(--sf-text-1)]">
             {row.pipeline.id}
           </h2>
-          {row.catalogRootBasename ? (
+          {row.catalogRootBasename && !oneProject ? (
             <p
               className="truncate text-[13px] text-[var(--sf-text-2)]"
               title={row.pipeline.project_root}
@@ -105,12 +108,14 @@ export function PipelinesInspector({
               {row.catalogRootBasename}
             </p>
           ) : null}
-          <div
-            className="max-w-full truncate rounded-[5px] border border-[#ffffff1a] bg-[var(--sf-raised)] px-1.5 py-0.5 font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-2)]"
-            title={row.catalogPath}
-          >
-            {row.catalogPath}
-          </div>
+          {fileChoice ? (
+            <div
+              className="max-w-full truncate rounded-[5px] border border-[#ffffff1a] bg-[var(--sf-raised)] px-1.5 py-0.5 font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-2)]"
+              title={row.catalogPath}
+            >
+              {row.catalogPath}
+            </div>
+          ) : null}
           <p
             className={`font-['Geist_Mono',monospace] text-xs ${
               catalogFailed

@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LuCode, LuLayoutList, LuPlay } from "react-icons/lu";
 import { EvalApiError, fetchEval, updateEval, validateEval } from "../../../api/evalsClient";
@@ -98,6 +99,7 @@ function Banner({ tone, children, actions }: { tone: "needs" | "fail" | "muted";
 type Dialog = null | "target" | "dataset" | "discard" | "conflict" | "leave";
 
 export function EditEvalPage({ evalId }: { evalId: string }) {
+  const fileChoice = useFileChoice();
   const [detail, setDetail] = useState<EvalDetail | null>(null);
   const [state, setState] = useState<EditState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -315,7 +317,7 @@ export function EditEvalPage({ evalId }: { evalId: string }) {
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[var(--sf-ground)]">
       <PageHeader
         title="Edit eval"
-        subtitle={`Everything in ${detail.path} can be changed here. The form and the YAML stay in sync.`}
+        subtitle={`Everything in ${fileChoice ? detail.path : "this eval"} can be changed here. The form and the YAML stay in sync.`}
         crumbs={[...crumbs, { label: evalId, onClick: () => navigate(evalEditPath(evalId)) }]}
         titleAddon={
           detail.active_run ? (
@@ -429,7 +431,7 @@ export function EditEvalPage({ evalId }: { evalId: string }) {
             <div className="flex min-w-0 flex-col gap-3">
               <section className={`${CARD} overflow-hidden`} aria-label="YAML">
                 <header className="flex items-center justify-between border-b border-b-[var(--sf-hairline)] px-3.5 py-2.5">
-                  <span className={`${MONO} text-xs text-[var(--sf-text-1)]`}>{detail.path}</span>
+                  <span className={`${MONO} text-xs text-[var(--sf-text-1)]`}>{fileChoice ? detail.path : "Eval YAML"}</span>
                   <span className={`${MONO} rounded bg-[var(--sf-raised)] px-1.5 text-[11px] text-[var(--sf-text-3)]`}>{preview.loading ? "checking…" : "YAML"}</span>
                 </header>
                 <textarea
@@ -455,7 +457,7 @@ export function EditEvalPage({ evalId }: { evalId: string }) {
       </div>
 
       <footer className="flex shrink-0 items-center justify-between gap-4 border-t border-t-[var(--sf-hairline)] px-7 py-3">
-        <p className="min-w-0 text-[13px] text-[var(--sf-text-3)]">{footerNote(detail.path, detail.runs_count)}</p>
+        <p className="min-w-0 text-[13px] text-[var(--sf-text-3)]">{footerNote(fileChoice ? detail.path : null, detail.runs_count)}</p>
         <div className="flex shrink-0 items-center gap-2">
           <button type="button" className={BTN} disabled={!dirty || saving} onClick={requestDiscard}>Discard changes</button>
           <button type="button" className={BTN_PRIMARY} disabled={blockReason !== null} title={blockReason && blockReason !== "No changes to save" ? blockReason : undefined} onClick={() => void save()}>

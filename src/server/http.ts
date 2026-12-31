@@ -151,6 +151,7 @@ export type UiServerOptions = {
   agentStore?: StageflowHostOptions["agentStore"];
   agentRoots?: StageflowHostOptions["agentRoots"];
   defaultProjectRoot?: StageflowHostOptions["defaultProjectRoot"];
+  fileChoice?: boolean;
   webChat?: StageflowHostOptions["webChat"];
   agentDefinitions?: StageflowHostOptions["agentDefinitions"];
   functionDefinitions?: StageflowHostOptions["functionDefinitions"];
@@ -256,6 +257,8 @@ export type OperatorRouteDeps = {
   agentRoots?: AgentRootsSource;
   /** Which owner each project root belongs to (`StageflowHostBootstrap.ownerRoots`). Default: one on `store`, `hostOwner` and `cwd`. */
   ownerRoots?: OwnerRoots;
+  /** False when the Host picks folders and file names itself. */
+  fileChoice?: boolean;
   manager: RunManager;
   store: RunStore;
   cwd: string;
@@ -366,7 +369,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
     evalServices,
   } = deps;
   const agentConnection = injectedHost ? undefined : sqliteConnectionFromStore(store);
-  const ownerRoots = deps.ownerRoots ?? new OwnerRoots({ hostOwner: deps.hostOwner, cwd, store });
+  const ownerRoots = deps.ownerRoots ?? new OwnerRoots({ hostOwner: deps.hostOwner, cwd, store, hostPlacesFiles: deps.fileChoice === false });
   const agentRoots = ownerRoots.ownedRoots(
     deps.agentRoots ??
       catalogAgentRoots({ hostOwner: deps.hostOwner, cwd, registered: () => store.listRegisteredProjectsAllOwners() }),
@@ -925,7 +928,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
           return true;
         }
 
-        if (await handleSettingsRoutes(req, method, pathname, url, { store, manager, cwd, modelCatalog: boot.modelCatalog, capabilityWiring: { browserHost: boot.browserProfiles !== undefined } }, res, json)) return true;
+        if (await handleSettingsRoutes(req, method, pathname, url, { store, manager, cwd, modelCatalog: boot.modelCatalog, capabilityWiring: { browserHost: boot.browserProfiles !== undefined, fileChoice: deps.fileChoice !== false } }, res, json)) return true;
         // An API path no route answered is a 404, never the console page.
         if (pathname === "/api" || pathname.startsWith("/api/")) {
           json(res, 404, { error: "Not found", code: "not_found" });
@@ -1043,6 +1046,7 @@ async function launchUiServer(
           hostOwner: boot.hostOwner,
           ...(boot.agentRoots ? { agentRoots: boot.agentRoots } : {}),
           ...(boot.ownerRoots ? { ownerRoots: boot.ownerRoots } : {}),
+          ...(options.fileChoice !== undefined ? { fileChoice: options.fileChoice } : {}),
           modelAccess: boot.modelAccess,
           ...(boot.hostConfig !== undefined ? { openRouterMaxTokens: boot.hostConfig.openRouterMaxTokens } : {}),
           modelCatalog: boot.modelCatalog,

@@ -1,3 +1,4 @@
+import { useFileChoice } from "../hostPlaces";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LuChevronRight } from "react-icons/lu";
 import type { ValidationFinding } from "../api";
@@ -36,6 +37,7 @@ function FindingRow({
   selected: boolean;
   onSelect?: (finding: ValidationFinding) => void;
 }) {
+  const fileChoice = useFileChoice();
   const body = (
     <>
       <span
@@ -45,9 +47,9 @@ function FindingRow({
       </span>
       <span
         className="w-40 shrink-0 truncate font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-2)]"
-        title={formatFindingLocation(finding.path, finding.line)}
+        title={fileChoice ? formatFindingLocation(finding.path, finding.line) : undefined}
       >
-        {formatFindingLocation(finding.path, finding.line)}
+        {fileChoice ? formatFindingLocation(finding.path, finding.line) : (finding.stageId ?? "")}
       </span>
       <span
         className="min-w-0 flex-1 truncate text-xs text-[var(--sf-text-2)]"

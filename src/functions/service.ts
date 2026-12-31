@@ -1,3 +1,4 @@
+import { nameInUse } from "../config/nameInUse.js";
 import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
@@ -483,7 +484,7 @@ export class FunctionService {
         throw new FunctionError("function.invalid", `Function "${definition.id}" cannot be created`, { issues: row.issues });
       }
       if ((await this.functionExistsOnDisk(projectRoot, definition.id)) || (row && !row.deleted)) {
-        throw new FunctionError("function.exists", `A function with id "${definition.id}" already exists`);
+        throw new FunctionError("function.exists", nameInUse("Function", definition.id));
       }
       await mkdir(path.join(projectRoot, "functions"), { recursive: true });
       await this.writeRevision(projectRoot, definition, actor, "Created", createFormat);
@@ -544,7 +545,7 @@ export class FunctionService {
       const definition = this.parseOrThrow({ ...current.definition, id: input.id });
       const row = await this.store.getDefinition(this.owner, agentProjectKey(projectRoot), definition.id);
       if ((await this.functionExistsOnDisk(projectRoot, definition.id)) || (row && !row.deleted)) {
-        throw new FunctionError("function.exists", `A function with id "${definition.id}" already exists`);
+        throw new FunctionError("function.exists", nameInUse("Function", definition.id));
       }
       await mkdir(path.join(projectRoot, "functions"), { recursive: true });
       const format = input.format ?? current.format ?? undefined;

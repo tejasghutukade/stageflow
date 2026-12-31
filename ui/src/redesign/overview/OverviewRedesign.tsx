@@ -1,3 +1,4 @@
+import { useOneProject } from "../../hostPlaces";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { retryStageWithDetails, type OverviewRange } from "../../api";
 import { agentsApi } from "../../api/agents";
@@ -76,6 +77,7 @@ function RangeControl({ range, onChange }: { range: OverviewRange; onChange: (ra
 }
 
 export function OverviewRedesign() {
+  const oneProject = useOneProject();
   const [range, setRange] = useState<OverviewRange>(readRange);
   const now = useNow();
   const { snapshot } = useRunCatalog();
@@ -170,7 +172,7 @@ export function OverviewRedesign() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <PageHeader title="Overview" subtitle="all projects" actions={<RangeControl range={range} onChange={changeRange} />} />
+      <PageHeader title="Overview" subtitle={oneProject ? undefined : "all projects"} actions={<RangeControl range={range} onChange={changeRange} />} />
       <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-4 px-6 pb-10 pt-5">
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <h2 className="text-[22px] font-semibold tracking-[-0.44px] text-[var(--sf-text-1)]">

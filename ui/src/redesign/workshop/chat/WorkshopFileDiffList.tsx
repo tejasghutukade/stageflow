@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useMemo, useState } from "react";
 import { LuChevronDown, LuChevronRight } from "react-icons/lu";
 import type { WorkshopChatProposalPayload } from "../../../api";
@@ -81,6 +82,7 @@ export function WorkshopFileDiffList({
   artifacts,
   defaultExpandedPath,
 }: WorkshopFileDiffListProps) {
+  const fileChoice = useFileChoice();
   const rows = useMemo(() => changeFileRows(artifacts), [artifacts]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(defaultExpandedPath ? [defaultExpandedPath] : []),
@@ -115,10 +117,10 @@ export function WorkshopFileDiffList({
                 className={`size-3 shrink-0 ${open ? "text-[#ecedee]" : "text-[#8b8f98]"}`}
               />
               <span
-                title={row.path}
+                title={fileChoice ? row.path : undefined}
                 className={`min-w-0 flex-1 truncate ${MONO} text-xs leading-normal text-[#ecedee]`}
               >
-                {row.path}
+                {fileChoice ? row.path : row.kind}
               </span>
               <FileTag kind={row.kind} />
               <span

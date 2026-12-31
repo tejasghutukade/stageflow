@@ -414,7 +414,7 @@ describe("createTrigger", () => {
       expect(result).toEqual({
         ok: false,
         status: 409,
-        error: "Trigger id already exists (triggers/manual-hello-world.trigger.yaml)",
+        error: 'Trigger name "manual-hello-world" is already in use',
       });
     }));
 
@@ -661,7 +661,7 @@ describe("createTrigger", () => {
       expect(result).toEqual({
         ok: false,
         status: 409,
-        error: "Trigger id already exists (e2e/dup.trigger.yaml)",
+        error: 'Trigger name "dup" is already in use',
       });
       expect(await readFile(path.join(root, "e2e", "dup.trigger.yaml"), "utf8")).toContain(
         "enabled: true",

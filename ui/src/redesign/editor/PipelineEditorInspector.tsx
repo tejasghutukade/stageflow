@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ModelPicker } from "../../components/ModelPicker";
 import {
@@ -91,6 +92,7 @@ export function PipelineEditorInspector({
   width = 300,
   functions,
 }: PipelineEditorInspectorProps) {
+  const fileChoice = useFileChoice();
   const form = selectedStageId ? getStageForm(draft, selectedStageId) : null;
   const idKey = `${selectedStageId ?? ""}\0${form?.id ?? ""}`;
   const [idEdit, setIdEdit] = useState<{ key: string; text: string } | null>(null);
@@ -209,8 +211,8 @@ export function PipelineEditorInspector({
           <div className={`shrink-0 text-[15px] font-semibold text-[#ecedee] ${MONO}`}>
             {form.id}
           </div>
-          <div className={`min-w-0 truncate text-[11px] text-[#8b8f98] ${MONO}`} title={form.inline ? "inline" : (form.path ?? "inline")}>
-            {form.inline ? "inline" : form.path}
+          <div className={`min-w-0 truncate text-[11px] text-[#8b8f98] ${MONO}`} title={fileChoice ? (form.inline ? "inline" : (form.path ?? "inline")) : undefined}>
+            {form.inline ? "inline" : fileChoice ? form.path : ""}
           </div>
         </div>
         {usedBy != null && usedBy >= 1 ? (

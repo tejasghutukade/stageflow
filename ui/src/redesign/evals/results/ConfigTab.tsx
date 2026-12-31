@@ -20,6 +20,7 @@ import { Card, Chip, ButtonLike, MONO_CLASS } from "./ResultsParts";
 import { isAgentRun } from "../agentRun";
 import { copyText, downloadRunExport } from "./resultsApi";
 import { useMay } from "../../../access";
+import { useFileChoice } from "../../../hostPlaces";
 
 function Rows({ rows }: { rows: ConfigRow[] }) {
   return (
@@ -59,7 +60,8 @@ export function ConfigTab({
   const mayDrive = useMay("drive");
   const [copied, setCopied] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
-  const dataset = datasetCard(run);
+  const fileChoice = useFileChoice();
+  const dataset = datasetCard(run, fileChoice);
   const graders = gradersCard(run);
   const command = reproduceCommand(run);
   const agent = isAgentRun(run);
@@ -115,7 +117,7 @@ export function ConfigTab({
             </>
           ) : (
             <Card title="Stage">
-              <Rows rows={stageCard(run)} />
+              <Rows rows={stageCard(run, fileChoice)} />
             </Card>
           )}
           <Card title="Dataset" right={<StatusChip chip={dataset.status} />}>
@@ -148,13 +150,15 @@ export function ConfigTab({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold text-[var(--sf-text-1)]">Run this exact configuration again</h2>
-            <p className={`mt-1 break-all text-xs text-[var(--sf-text-2)] ${MONO_CLASS}`}>{command}</p>
+            {fileChoice ? <p className={`mt-1 break-all text-xs text-[var(--sf-text-2)] ${MONO_CLASS}`}>{command}</p> : null}
           </div>
           <div className="flex items-center gap-2">
-            <ButtonLike onClick={() => void copy()}>
-              <LuCopy className="size-3.5" aria-hidden />
-              {copied ? "Copied" : "Copy command"}
-            </ButtonLike>
+            {fileChoice ? (
+              <ButtonLike onClick={() => void copy()}>
+                <LuCopy className="size-3.5" aria-hidden />
+                {copied ? "Copied" : "Copy command"}
+              </ButtonLike>
+            ) : null}
             <ButtonLike
               onClick={() => {
                 setExportError(null);

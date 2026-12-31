@@ -236,6 +236,12 @@ export type CreateHostOptions = {
    * `stores.catalog`, with the same sync as pipelines.
    */
   evalDefinitions?: "files" | "store";
+  /**
+   * Whether users choose where what they create is saved: the folder and the file names. Default `true`, as on a local
+   * Host, where people edit the files. `false`: the console asks for no folder or file name and shows none, and the Host
+   * picks them from the item's id without writing over anything. Reported as the `file_choice` capability.
+   */
+  fileChoice?: boolean;
   /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
   env?: NodeJS.ProcessEnv;
 };
@@ -374,6 +380,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),
       ...(options.agentRoots !== undefined ? { agentRoots: options.agentRoots } : {}),
       ...(options.defaultProjectRoot !== undefined ? { defaultProjectRoot: options.defaultProjectRoot } : {}),
+      ...(options.fileChoice !== undefined ? { fileChoice: options.fileChoice } : {}),
       ...(options.webChat !== undefined ? { webChat: options.webChat } : {}),
       ...(options.agentDefinitions !== undefined ? { agentDefinitions: options.agentDefinitions } : {}),
       ...(options.functionDefinitions !== undefined ? { functionDefinitions: options.functionDefinitions } : {}),

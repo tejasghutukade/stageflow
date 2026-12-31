@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { useEffect, useRef, useState } from "react";
 import { A2aApiError, a2aApi, type A2aCaller, type A2aContract, type A2aStageOption } from "../../api/a2a";
 import { fetchPipelines } from "../../api/client";
@@ -48,6 +49,7 @@ export function CreatePublicationDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const fileChoice = useFileChoice();
   const mounted = useRef(true);
   const picked = useRef("");
   const [pipelines, setPipelines] = useState<PipelineListing[] | null>(null);
@@ -146,7 +148,7 @@ export function CreatePublicationDialog({
         <select className={INPUT} value={selected} disabled={pipelines === null} onChange={(event) => choosePipeline(event.target.value)}>
           <option value="">{pipelines === null && !pipelinesFailed ? "Loading…" : pipelines?.length === 0 ? "No pipelines in the catalog" : "Choose a pipeline"}</option>
           {(pipelines ?? []).map((row) => (
-            <option key={pipelineKey(row)} value={pipelineKey(row)}>{row.id} ({row.path})</option>
+            <option key={pipelineKey(row)} value={pipelineKey(row)}>{fileChoice ? `${row.id} (${row.path})` : row.id}</option>
           ))}
         </select>
       </Field>

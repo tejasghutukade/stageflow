@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import {
   LuCheck,
   LuCircleX,
@@ -75,6 +76,7 @@ export function PipelineEditorHeader({
   saveLabel = "Save",
   mode = "pipeline",
 }: PipelineEditorHeaderProps) {
+  const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const stageMode = mode === "stage";
   return (
@@ -123,6 +125,7 @@ export function PipelineEditorHeader({
             <h1 className="shrink-0 text-xl font-semibold leading-[1.2] tracking-[-0.4px] text-[#ecedee]">
               {pipelineId}
             </h1>
+            {fileChoice ? (
             <button
               type="button"
               onClick={onCopyPath}
@@ -137,6 +140,7 @@ export function PipelineEditorHeader({
                 {filePath}
               </span>
             </button>
+            ) : null}
             {unsavedCount > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-1.5">
                 <span

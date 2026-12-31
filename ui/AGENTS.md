@@ -45,6 +45,10 @@ A Host has several projects (`workspace` plus every registered root), and work a
 - Links the UI builds to a run or artifact carry the project (`project_root`) when it is not `workspace` (see `publishedArtifactHref`, `artifactDetailPath`).
 - Add a UI test for each view you change (hidden-count or default scope). Host-level views (Memories, Connections, Settings) are not project-scoped and need no note.
 
+## One project, and Hosts that pick file names
+
+`hostPlaces.ts` has two flags. `useOneProject()`: the Host has one project, so show no project list, name or column. `useFileChoice()`: false when the Host picks folders and file names (`createHost({ fileChoice: false })`), so ask for and show no folder, filename or file path. Every new create, edit or run surface honors both; `onePlace.dom.test.tsx` lists the places that name a project.
+
 ## Chrome exception (Phase 6, legacy)
 
 Older run-page chrome primitives (rail, page-head, zone, block, run-row, track-mini, drawer, kv, graph-view, run-page workspace, and similar) are CSS classes in `ui/src/console.css`, written against Astryx tokens (`var(--color-*)`, `var(--spacing-*)`, `var(--radius-*)`). Native HTML elements are allowed there. This applies only to code that still uses `console.css`; new chrome belongs in `redesign/` with `--sf-*` tokens.

@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { LuClipboardList, LuSearch } from "react-icons/lu";
@@ -32,6 +33,7 @@ export function TaskPickerPopover({
   onPick,
   onClose,
 }: TaskPickerPopoverProps) {
+  const fileChoice = useFileChoice();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [placement, setPlacement] = useState<Placement | null>(null);
@@ -132,7 +134,7 @@ export function TaskPickerPopover({
                     {task.id}
                   </span>
                   <span className="truncate font-['Geist_Mono',monospace] text-[11px] text-[#8b8f98]">
-                    {task.path}
+                    {fileChoice ? task.path : ""}
                   </span>
                 </span>
               </button>

@@ -1,3 +1,4 @@
+import { nameInUse } from "./nameInUse.js";
 import { escapesConfinedRoot } from "../agents/projectRoot.js";
 import { access, mkdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -302,14 +303,7 @@ export async function createTask(
     return { ok: false, status: 400, error: "directory must be inside the project root" };
   }
   const collision = await findTaskIdCollision(projectRoot, input.id, filePath);
-  if (collision) {
-    const targetRel = path.relative(projectRoot, filePath).replace(/\\/g, "/");
-    const error =
-      collision === targetRel
-        ? `Task file already exists (${collision})`
-        : `Task id already exists (${collision})`;
-    return { ok: false, status: 409, error };
-  }
+  if (collision) return { ok: false, status: 409, error: nameInUse("Task", input.id) };
 
   try {
     await mkdir(directory, { recursive: true });

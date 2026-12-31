@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../../hostPlaces";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   LuCircleAlert,
@@ -73,6 +74,7 @@ export function ProblemsTab({
   onAskFix,
   onGoToField,
 }: ProblemsTabProps) {
+  const fileChoice = useFileChoice();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const sorted = useMemo(() => (findings ? sortFindings(findings) : []), [findings]);
   const wide = sorted.some((finding) => findingSeverity(finding) === "warning");
@@ -124,7 +126,7 @@ export function ProblemsTab({
         const key = findingKey(finding, index);
         const selected = key === selectedKey;
         const severity = findingSeverity(finding);
-        const location = findingLocation(finding);
+        const location = fileChoice ? findingLocation(finding) : (finding.stageId ?? "");
         const select = () => setSelectedKey(key);
 
         if (severity === "error") {

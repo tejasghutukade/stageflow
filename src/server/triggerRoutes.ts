@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { placed, placeTrigger } from "../config/hostPlacement.js";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
@@ -208,7 +209,8 @@ export async function handleTriggerRoutes(
       }
       throw err;
     }
-    let parsed = parseCreateTriggerBody(body);
+    const filled = await triggerCall(() => placed(store, triggerWriteRoot, body, placeTrigger));
+    let parsed = parseCreateTriggerBody(filled.ok ? filled.body : body);
     if ("ok" in parsed) {
       json(res, parsed.status, { error: parsed.error });
       return true;

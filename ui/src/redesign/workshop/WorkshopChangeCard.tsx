@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { useState } from "react";
 import type { WorkshopChatProposalPayload } from "../../api";
 
@@ -28,6 +29,7 @@ export function WorkshopChangeCard({
   onAccept,
   onReject,
 }: WorkshopChangeCardProps) {
+  const fileChoice = useFileChoice();
   const [openPath, setOpenPath] = useState<string | null>(null);
   const artifacts = proposal?.artifacts ?? [];
 
@@ -59,7 +61,7 @@ export function WorkshopChangeCard({
                     setOpenPath(expanded ? null : artifact.path)
                   }
                 >
-                  <span className="sf-mono">{artifact.path}</span>
+                  <span className="sf-mono">{fileChoice ? artifact.path : "Change"}</span>
                   <span className="sf-change-card__delta">
                     +{delta.add} −{delta.remove}
                   </span>

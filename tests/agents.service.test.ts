@@ -52,7 +52,7 @@ describe("AgentService definitions", () => {
     await service.create(project, agentInput("helper"), { source: "console" });
     await expect(service.create(project, agentInput("helper"), { source: "console" })).rejects.toMatchObject({
       code: "agent.exists",
-      message: 'An agent with id "helper" already exists',
+      message: 'Agent name "helper" is already in use',
     });
     await writeAgentFile("broken", "id: [");
     await expectCode(service.create(project, agentInput("broken"), { source: "console" }), "agent.exists");

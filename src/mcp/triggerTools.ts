@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { placed, placeTrigger } from "../config/hostPlacement.js";
 import { z } from "zod";
 import { runEffect } from "../effect/runEffect.js";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -283,9 +284,11 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
           throw err;
         }
 
+        const filled = await triggerDep(() => placed(store, wireRoot.path, createBody, placeTrigger));
+        const givenBody = (filled.ok ? filled.body : createBody) as typeof createBody;
         const createParsed = parseCreateTriggerBody({
-          ...createBody,
-          enabled: createBody.enabled ?? false,
+          ...givenBody,
+          enabled: givenBody.enabled ?? false,
         });
         if ("ok" in createParsed) {
           return textResult({ error: createParsed.error, status: createParsed.status }, true);

@@ -1,3 +1,4 @@
+import { useFileChoice } from "../../hostPlaces";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useRunCatalog } from "../../catalog/useRunCatalog";
@@ -45,6 +46,7 @@ export function StartRunDialog({
   initialPipelinePath,
   initialProjectRoot,
 }: StartRunDialogProps) {
+  const fileChoice = useFileChoice();
   const { snapshot, error: catalogError } = useRunCatalog();
   const inputRef = useRef<HTMLInputElement>(null);
   const form = useStartRunForm({
@@ -155,7 +157,7 @@ export function StartRunDialog({
                 Task
               </span>
               <span className="font-['Geist_Mono',monospace] text-[11px] text-[var(--sf-text-3)]">
-                {form.tasks.length} in tasks/
+                {form.tasks.length}{fileChoice ? " in tasks/" : ""}
               </span>
             </div>
             <div className="flex min-h-0 flex-col overflow-clip rounded-[10px] border border-[#ffffff1a] bg-[#0f1013]">
@@ -337,6 +339,7 @@ export function StartRunDialog({
               ) : null}
             </div>
 
+            {fileChoice ? (
             <div className="flex h-8 w-full items-center gap-2 rounded-lg border border-[#ffffff12] bg-[var(--sf-ground)] px-2.5 py-0">
               <LuTerminal className="size-3.5 shrink-0 text-[var(--sf-text-3)]" aria-hidden="true" />
               <span className="shrink-0 font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-3)]">
@@ -354,6 +357,7 @@ export function StartRunDialog({
                 <span className="font-sans text-xs text-[var(--sf-text-3)]">Copy</span>
               </button>
             </div>
+            ) : null}
 
             {form.startFailure ? (
               <p className="font-sans text-[13px] text-[var(--sf-fail)]" role="alert">
