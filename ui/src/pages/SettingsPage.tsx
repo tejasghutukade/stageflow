@@ -257,11 +257,13 @@ export function SettingsPage({
             <ProviderSetupByHost />
           )}
         </section>
-        <div className="grid w-full grid-cols-[1fr_1.25fr] gap-3">
-          <section
-            id={settingsSectionDomId("concurrency")}
-            className="min-w-0 scroll-mt-1"
-          >
+      </ScopeGate>
+      <div className="grid w-full grid-cols-[1fr_1.25fr] gap-3">
+        <section
+          id={settingsSectionDomId("concurrency")}
+          className="min-w-0 scroll-mt-1"
+        >
+          <ScopeGate need="manage" quiet>
             <SettingsConcurrencyPanel
               snapshot={snapshot}
               health={health}
@@ -270,11 +272,13 @@ export function SettingsPage({
               slotsError={slotsError}
               onSlotsChange={(v) => void onSlotsChange(v)}
             />
-          </section>
-          <section id={settingsSectionDomId("mcp")} className="min-w-0 scroll-mt-1">
-            <SettingsMcpPanel />
-          </section>
-        </div>
+          </ScopeGate>
+        </section>
+        <section id={settingsSectionDomId("mcp")} className="min-w-0 scroll-mt-1">
+          <SettingsMcpPanel />
+        </section>
+      </div>
+      <ScopeGate need="manage" quiet>
         <section id={settingsSectionDomId("project-mcp")} className="scroll-mt-1">
           <SettingsProjectMcpPanel />
         </section>

@@ -33,6 +33,11 @@ export function runWithoutAccess<T>(fn: () => T): T {
   return storage.exit(fn);
 }
 
+/** False for work no request limits: background turns, anonymous public chat, channel messages and the CLI. */
+export function hasAccessContext(): boolean {
+  return storage.getStore() !== undefined;
+}
+
 /** The current request's limit. Work no request limits (CLI, background) may do everything. */
 export function requestAccess(): Access {
   return storage.getStore() ?? { scope: "manage" };

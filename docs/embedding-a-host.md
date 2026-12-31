@@ -373,7 +373,7 @@ const resolveOwner: OwnerResolver = async ({ surface, request }) => {
 - To give a person read-only MCP access, send their requests with the control token and answer an actor with `scope: "read"`. The read token itself cannot open `/mcp`.
 - The server enforces it on every API route and MCP tool: `403 insufficient_scope`, naming the scope needed. `GET /api/host-info` answers `access: { scope, actor? }`, and the console hides or disables what the person cannot do. Hiding is cosmetic.
 - The person's `id` is `actor_id` in the audit record. Operator chat (the Guide) and project agents call Stageflow tools with the person's scope. Live view input needs `drive`; answer the actor on those requests too, which carry the view's cookie and no bearer token.
-- Triggers, schedules, channel messages and resumed runs have no actor and are not limited by one. An actor answered on the `trigger`, `schedule` or `system` surface is ignored. On the `a2a` surface a `read` actor may read tasks and not send.
+- Triggers, schedules, channel messages and resumed runs have no actor and are not limited by one. So writing or approving an agent that holds `manage` tools needs `manage` ([MCP: Scopes](mcp.md#scopes)). An actor answered on the `trigger`, `schedule` or `system` surface is ignored. On the `a2a` surface a `read` actor may read tasks and not send.
 - Scopes come on top of what already holds each owner to its own runs, files, secrets and Host-owner-only routes. They widen nothing.
 
 ### Secrets of several owners

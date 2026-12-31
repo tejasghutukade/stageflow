@@ -209,10 +209,12 @@ const ROUTES: Record<ControlScope | "open", string[]> = {
     "POST /api/agents/validate",
     "POST /api/agents/a/save",
     "POST /api/agents/a/enable",
+    "POST /api/agents/a/disable",
     "POST /api/agents/a/archive",
     "POST /api/agents/a/chat",
     "POST /api/agents/a/chat/stop",
     "POST /api/agents/a/sessions/s/approval/approve",
+    "POST /api/agents/a/sessions/s/approval/deny",
     "POST /api/agents/a/sessions/s/ui-events",
     "POST /api/agent-author/chat",
     "POST /api/agent-author/undo",
@@ -259,6 +261,7 @@ const ROUTES: Record<ControlScope | "open", string[]> = {
     "POST /api/skills/install",
     "POST /api/skills/s/doctor",
     "POST /api/agents/a/sessions/s/turns/t/delivery/resend",
+    "POST /api/agents/a/sessions/s/turns/t/delivery/delivered",
     "POST /api/agents/a/revisions/1/restore",
     "POST /api/evals/runs/estimate",
     "POST /api/evals/e/graders/g/suggest-examples",
@@ -323,6 +326,13 @@ const ROUTES: Record<ControlScope | "open", string[]> = {
     "POST /api/identity/assignments/a/revoke",
     "POST /api/identity/preview",
     "POST /api/identity/setup/enable",
+    "POST /api/identity/setup/disable",
+    "POST /api/identity/setup/engine",
+    "POST /api/identity/setup/engine/test",
+    "POST /api/identity/setup/orders",
+    "POST /api/identity/setup/orders/clear",
+    "POST /api/identity/setup/orders/signing-key",
+    "POST /api/identity/setup/orders/test",
     "DELETE /api/browser/profiles/p",
     "DELETE /api/browser/profiles/p/pin",
     "POST /api/browser/profiles/p/check",
@@ -493,6 +503,33 @@ describe("HTTP routes and scopes", () => {
     const answer = await call("POST", "/api/triggers", { actor: "drive", body: trigger });
     expect(answer.body).not.toMatchObject({ ok: true });
     expect([400, 403]).toContain(answer.status);
+  });
+
+  it("needs manage to author an agent that holds manage tools", async () => {
+    const agent = { id: "connector", name: "Connector", instructions: "Help.", tools: { stageflow: { tools: ["get_connection"] } } };
+    const answer = await call("POST", "/api/agents", { actor: "drive", body: JSON.stringify({ definition: agent }) });
+    expect(answer.status).toBe(403);
+    expect(answer.body).toEqual({ error: "insufficient_scope", code: "insufficient_scope", required_scope: "manage" });
+  });
+
+  // A new path, method or sub-route changes this file: add the route to ROUTES above, then run vitest with -u.
+  it("has no route declaration that was not reviewed against ROUTES", async () => {
+    const dir = path.join(import.meta.dirname, "../src/server");
+    const inventory: Record<string, string[]> = {};
+    for (const file of (await readdir(dir, { recursive: true })).sort()) {
+      if (!file.endsWith(".ts")) continue;
+      const source = await readFile(path.join(dir, file), "utf8");
+      const found = [
+        ...source.matchAll(/["'`](\/api\/[^"'`\s]*)["'`]/g),
+        ...source.matchAll(/(\/\^\\\/api(?:\\.|\[(?:\\.|[^\]])*\]|[^/\n\\[])*\/)/g),
+        ...source.matchAll(/(tail [!=]== "[^"]*")/g),
+      ].map((match) => match[1]!);
+      const methods = [...source.matchAll(/method(?:\s*[!=]==|:)\s*"([A-Z]+)"/g)].map((match) => match[1]!);
+      const counts = [...new Set(methods)].sort().map((m) => `${m} x${methods.filter((other) => other === m).length}`);
+      const entries = [...[...new Set(found)].sort(), ...counts];
+      if (entries.length > 0) inventory[file] = entries;
+    }
+    await expect(`${JSON.stringify(inventory, null, 2)}\n`).toMatchFileSnapshot("server.scopes.routes.json");
   });
 
   it("walks every route named in the server source", async () => {

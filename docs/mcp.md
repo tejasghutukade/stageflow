@@ -122,7 +122,7 @@ The control token and named tokens are `manage`; `STAGEFLOW_READ_TOKEN` is `read
 Some requests need more than their route:
 
 - setting a webhook trigger's secret needs `manage`;
-- writing a project's `connections.yaml` or `a2a.yaml` through the catalog needs `manage`, and so does reading `connections.yaml` that way;
+- writing a project's `connections.yaml` or `a2a.yaml` through the catalog needs `manage`, and so does reading `connections.yaml`, through the catalog or a run's checkout (its diffs leave the file out);
 - live view: watching is `read`; taking control, input and navigation are `drive`.
 
 Over MCP, `tools/list` names only the tools the request may call. Calling another answers an error result `{ "error": "insufficient_scope", "code": "insufficient_scope", "required_scope": "drive", "status": 403 }`.
@@ -133,7 +133,11 @@ Over MCP, `tools/list` names only the tools the request may call. Calling anothe
 | `manage` | `get_connection`, `save_connection`, `test_connection`, `remove_connection`, `probe_project_mcp`, and `validate` with `kind: connection_recipient` |
 | `drive` | Every other tool |
 
-The Guide and project agents call these tools with the scope of the person who is talking to them. Scheduled turns and messages that arrive on a channel have no person behind them and are not limited by one.
+The Guide and project agents call these tools with the scope of the person who is talking to them. Scheduled turns, channel messages and public web chat have no person behind them and are not limited by one. What they may do is settled when the agent is written:
+
+- creating, saving, enabling or restoring an agent that is granted a `manage` tool, or that delegates to such an agent, needs `manage`. That includes `probe_project_mcp`, which the `discover` group holds. Turning it off or archiving it needs `drive`;
+- an agent with no such tool stays at `drive` for its Stageflow tool calls in turns no person started;
+- approving a paused `manage` tool needs `manage`, and so does approving `save_agent`, `set_agent_enabled` or `agent_chat` for an agent that holds `manage` tools. Denying needs `drive`.
 
 A scope limits what a request asks the Host to do. It is not a sandbox: someone with `drive` can author and run stages and agents that execute shell commands as the Host's operating system user, and that shell can read the Host's files.
 
