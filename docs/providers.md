@@ -157,6 +157,62 @@ A provider whose key comes from `STAGEFLOW_PROVIDER_<ID>_API_KEY` is configured 
 - [CI / headless](ci.md) — `--api-key-env` in GitHub Actions
 - [Operator console](operator-console.md) — Settings and Connect pages
 
+## Provider errors
+
+A stage whose model turn fails on the provider reports `provider error: <class>: <short text>` and, beside it, a structured `provider_error`:
+
+| Field | Meaning |
+|-------|---------|
+| `class` | One of the classes below |
+| `status` | HTTP status, when the provider answered with one |
+| `code` | The provider's error code or type, else the first network cause code |
+| `cause_codes` | Network error codes, such as `ECONNRESET` or `ENOTFOUND` |
+| `request_id` | The provider's request id, for a support request |
+| `provider`, `model` | What was called |
+| `retries_used` | Retries made before giving up |
+| `zero_usage` | The failed turn used no tokens |
+
+| Class | Cause | Retried |
+|-------|-------|---------|
+| `network_reset` | The connection was refused, reset or dropped before a response | yes |
+| `network_timeout` | Connecting or waiting for the response timed out | yes |
+| `dns` | The provider's host name did not resolve | no |
+| `tls` | The TLS handshake or certificate failed | no |
+| `auth` | 401 or 403 | no |
+| `rate_limit` | 429 | yes |
+| `model_not_found` | 404 | no |
+| `quota_or_budget` | 402, or an exhausted quota or budget | no |
+| `provider_5xx` | 5xx, or an overloaded provider | yes |
+| `bad_request` | Any other 4xx | no |
+| `stream_interrupted` | The response stream ended early | only when the turn used no tokens |
+| `unknown` | None of the above | no |
+
+The status, codes and request id come from the HTTP requests Stageflow can watch. A provider whose SDK makes its own requests is classified from its error text alone. The Claude backend does not report `provider_error`.
+
+A retried error is tried again up to 3 times, after 2, 4 and 8 seconds. Retries inside one request by the provider SDK are off, so `retries_used` counts every retry. The request after a dropped connection is sent over a new connection. These values are not configurable.
+
+No prompt, response body or header is stored, and secrets are redacted. What each place shows:
+
+| Where | Shows |
+|-------|-------|
+| Console failure view and stage inspector, `sf runs show` | class, status, code, retries |
+| `get_run` | `failed_provider_error` for the failed stage |
+| Debug bundle | the whole `provider_error` of each failed attempt |
+
+## Models added by hand
+
+A model missing from the catalog can be matched to a similarly named one. Stageflow records that as a `model_remapped` stage event (`authored`, `resolved`) and shows it on the stage. To use the exact id, add the model to `$STAGEFLOW_HOME/agent/models.json` (in Docker, `/data/agent/models.json`):
+
+```json
+{
+  "providers": {
+    "openrouter": {
+      "models": [{ "id": "tencent/hy4" }]
+    }
+  }
+}
+```
+
 ## OpenRouter routing
 
 OpenRouter serves one model from several providers and load-balances between them, weighted by price. Providers differ in quantization and in how well they return tool calls, so the same model id can behave differently from one request to the next. Two things are worth knowing:

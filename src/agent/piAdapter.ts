@@ -70,11 +70,13 @@ import { TOOL_OUTPUT_ARTIFACT_DIR } from "./toolOutputSpill.js";
 import { readCheckoutAgentsContext } from "./checkoutContext.js";
 import {
   openSessionStep,
+  type ModelRemap,
   SESSION_BUILTIN_TOOL_NAMES,
   type SessionBuiltinTools,
   type SessionStep,
   type SessionStepFailure,
 } from "./sessionStep.js";
+import type { ProviderFailure } from "./providerProbe.js";
 import { isAdvancingEnvelope } from "../envelope/check.js";
 import { formatFeedbackLoopContext } from "../prompt/feedbackLoopContext.js";
 import { formatPriorEnvelope } from "../prompt/priorEnvelope.js";
@@ -972,9 +974,26 @@ export function collectMcpExtensionToolNames(
   return unrequested.length > 0 ? { ok: false, unrequested } : { ok: true, names };
 }
 
-function resultFromCapture(capture: EmitCapture, providerError?: string): StageRunResult {
+/** `provider error: <class>: <short text>`, naming both ids when a remapped model was not found. */
+export function providerErrorReason(failure: ProviderFailure, remapped?: ModelRemap): string {
+  const { detail, text } = failure;
+  const remap =
+    remapped !== undefined && detail.class === "model_not_found"
+      ? `${remapped.authored} resolved to ${remapped.resolved}, which returned ${detail.status ?? "model not found"}. `
+      : "";
+  return `provider error: ${detail.class}: ${remap}${text}`;
+}
+
+function resultFromCapture(
+  capture: EmitCapture,
+  providerError?: string,
+  failure?: ProviderFailure,
+  remapped?: ModelRemap,
+): StageRunResult {
   if (providerError !== undefined && !capture.envelope) {
-    return { ok: false, reason: `provider error: ${providerError}` };
+    return failure === undefined
+      ? { ok: false, reason: `provider error: ${providerError}` }
+      : { ok: false, reason: providerErrorReason(failure, remapped), providerError: failure.detail };
   }
   if (capture.error && !capture.envelope) {
     return { ok: false, reason: capture.error };
@@ -1350,6 +1369,8 @@ type StageSessionWiring = {
   capture: EmitCapture;
   usage: StageUsage;
   askWaitChannel: AskOperatorWaitChannel;
+  /** Set when the stage's model ref was matched to another model id. */
+  remapped?: ModelRemap;
 };
 
 /** A wiring failure, with the session step's failure kind for the answer reconstruct's message. Never a stage result. */
@@ -1528,6 +1549,7 @@ async function prepareStageSessionWiring(
     const mcpSnapshot =
       Object.keys(workerMcpServers).length > 0 ? workerMcpServers : undefined;
     const checkoutContext = await readCheckoutAgentsContext(input);
+    let remapped: ModelRemap | undefined;
     const opened = await openSessionStep({
       owner: input.owner,
       purpose: "stage",
@@ -1607,8 +1629,13 @@ async function prepareStageSessionWiring(
       onSessionCreated: () => {
         ensureStageSessionFlushed(sessionManager, runtimeStageId(input));
       },
-      onResolvedModel: (resolved) =>
-        input.onResolvedModel?.({ stageId: runtimeStageId(input), ...resolved }),
+      onResolvedModel: (resolved) => {
+        if (resolved.remapped !== undefined) {
+          remapped = resolved.remapped;
+          input.onActivity?.({ event: "model_remapped", ...resolved.remapped });
+        }
+        return input.onResolvedModel?.({ stageId: runtimeStageId(input), ...resolved });
+      },
       usage,
       tools: async ({ loader, wiring: contextWiring, mcpAttached }) => {
         const skillDiagnostics = loader
@@ -1797,6 +1824,7 @@ async function prepareStageSessionWiring(
       capture,
       usage,
       askWaitChannel,
+      ...(remapped !== undefined ? { remapped } : {}),
     };
   } catch (err) {
     restoreProvider();
@@ -2201,7 +2229,12 @@ export class PiAgentAdapter implements StagePort {
         const outcome = await Promise.race(
           stallPromise === undefined ? [workPromise, abortPromise] : [workPromise, abortPromise, stallPromise],
         );
-        return { ...resultFromCapture(capture, outcome.providerError), usage: wiring.usage };
+        const failure =
+          outcome.providerError !== undefined ? wiring.step.providerFailure() : undefined;
+        return {
+          ...resultFromCapture(capture, outcome.providerError, failure, wiring.remapped),
+          usage: wiring.usage,
+        };
       } catch (err) {
         if (sessionManager) {
           ensureStageSessionFlushed(sessionManager, runtimeStageId(input));

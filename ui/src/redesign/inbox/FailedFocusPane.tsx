@@ -1,3 +1,4 @@
+import { providerErrorSummary } from "../../../../src/types/providerError.ts";
 import { operatorActionText } from "../../../../src/types/operatorActor.ts";
 import { RETRY_STAGE_TITLE, START_FRESH_CONFIRM, START_FRESH_TITLE } from "../../runActionCopy";
 import { useEffect, useRef, useState } from "react";
@@ -186,6 +187,11 @@ export function FailedFocusPane({
           >
             {failedReason ?? "No failure reason was recorded for this stage."}
           </p>
+          {run.failed_provider_error ? (
+            <p className="font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-3)]" data-testid="provider-error">
+              {providerErrorSummary(run.failed_provider_error)}
+            </p>
+          ) : null}
           {run.failed_by ? (
             <p className="text-xs text-[var(--sf-text-3)]" data-testid="failed-by">
               {operatorActionText(failedReason ?? undefined, run.failed_by, run.failed_by.at)}

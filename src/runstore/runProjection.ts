@@ -227,19 +227,22 @@ function waitingFieldsFromStages(
 function failedFieldsFromStages(
   stages: StageSnapshot[],
   dag?: Pick<RunPipelineDagSnapshot, "nodes"> | null,
-): Pick<RunSummary, "failed_stage_id" | "failed_reason" | "failed_by"> {
+): Pick<RunSummary, "failed_stage_id" | "failed_reason" | "failed_provider_error" | "failed_by"> {
   const failed = findUnhandledFailedStage(stages, dag);
   if (!failed) return {};
   let failed_reason: string | undefined;
+  let failed_provider_error: RunSummary["failed_provider_error"];
   let failed_by: RunSummary["failed_by"];
   for (const ev of failed.events) {
     if (ev.event !== "failed") continue;
     failed_reason = ev.reason;
+    failed_provider_error = ev.provider_error;
     failed_by = ev.actor ? { ...ev.actor, ...(ev.at !== undefined ? { at: ev.at } : {}) } : undefined;
   }
   return {
     failed_stage_id: failed.stage_id,
     ...(failed_reason !== undefined ? { failed_reason } : {}),
+    ...(failed_provider_error !== undefined ? { failed_provider_error } : {}),
     ...(failed_by !== undefined ? { failed_by } : {}),
   };
 }

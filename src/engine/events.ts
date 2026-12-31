@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PROVIDER_ERROR_CLASSES } from "../types/providerError.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import { STAGE_GATE_KINDS } from "../types/stage.js";
 import type { RunPipelineDagSnapshot } from "../runstore/port.js";
@@ -37,6 +38,18 @@ const actor = z
   })
   .optional();
 
+const providerErrorSchema = z.object({
+  class: z.enum(PROVIDER_ERROR_CLASSES),
+  status: z.number().int().optional(),
+  code: z.string().optional(),
+  cause_codes: z.array(z.string()).optional(),
+  request_id: z.string().optional(),
+  provider: z.string(),
+  model: z.string(),
+  retries_used: z.number().int().optional(),
+  zero_usage: z.boolean(),
+});
+
 export const runEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("RunStarted"),
@@ -58,6 +71,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
     attempt,
     reason: z.string(),
     code: z.string().optional(),
+    providerError: providerErrorSchema.optional(),
   }),
   z.object({
     type: z.literal("StageSkipped"),

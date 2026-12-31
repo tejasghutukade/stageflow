@@ -3192,6 +3192,7 @@ export class RunManager {
             {
               event: "failed",
               reason: failureReason,
+              ...(launchResult.providerError !== undefined ? { provider_error: launchResult.providerError } : {}),
               ...(stopActor(this.workGate.haltFor(runId), stageId)
                 ? { actor: stopActor(this.workGate.haltFor(runId), stageId) }
                 : {}),

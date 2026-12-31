@@ -1,3 +1,4 @@
+import type { ProviderErrorDetail } from "../types/providerError.js";
 import type { OperatorActor } from "../types/operatorActor.js";
 import { SKIP_GATES_WAIT_REASON } from "../hitl/waitSupport.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
@@ -34,7 +35,7 @@ export type OpenedGate = GateRef;
 
 export type AttemptOutcome =
   | { status: "succeeded"; envelope: StageEnvelope }
-  | { status: "failed"; reason: string; code?: string }
+  | { status: "failed"; reason: string; code?: string; providerError?: ProviderErrorDetail }
   | { status: "verify_failed"; envelope: StageEnvelope; reason: string; failedChecks?: unknown }
   | { status: "waiting"; gates: OpenedGate[] };
 
@@ -162,6 +163,7 @@ function outcomeEvents(
         attempt,
         reason: result.reason,
         ...(result.code !== undefined ? { code: result.code } : {}),
+        ...(result.providerError !== undefined ? { providerError: result.providerError } : {}),
       },
     ];
   }

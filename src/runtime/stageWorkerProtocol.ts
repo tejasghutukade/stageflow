@@ -1,3 +1,4 @@
+import type { ProviderErrorDetail } from "../types/providerError.js";
 import type { StageRunResult } from "../agent/port.js";
 import type { RunStageOutcome } from "./stageRunner.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
@@ -50,7 +51,7 @@ export type StageWorkerInput = {
 
 export type StageWorkerResult =
   | { type: "succeeded" }
-  | { type: "failed"; reason: string }
+  | { type: "failed"; reason: string; providerError?: ProviderErrorDetail }
   | { type: "waiting" };
 
 export function outcomeToWorkerResult(
@@ -63,5 +64,9 @@ export function outcomeToWorkerResult(
   if (result.ok) {
     return { type: "succeeded" };
   }
-  return { type: "failed", reason: result.reason };
+  return {
+    type: "failed",
+    reason: result.reason,
+    ...(result.providerError !== undefined ? { providerError: result.providerError } : {}),
+  };
 }

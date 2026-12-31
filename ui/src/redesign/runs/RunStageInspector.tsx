@@ -1,3 +1,4 @@
+import { providerErrorSummary } from "../../../../src/types/providerError.ts";
 import { RETRY_STAGE_TITLE } from "../../runActionCopy";
 import type { ReactNode } from "react";
 import {
@@ -155,14 +156,20 @@ export function RunStageInspector({
   const now = Date.now();
   const stageId = stage.stage_id;
   const waiting = stage.status === "waiting_for_input";
-  const failedReason =
+  const failedEvent =
     stage.status === "failed"
       ? stage.events
           .slice()
           .reverse()
-          .find((e) => e.event === "failed")?.reason
+          .find((e) => e.event === "failed")
       : undefined;
+  const failedReason = failedEvent?.reason;
+  const providerError = failedEvent?.provider_error;
   const outbound = stage.envelope;
+  const remap = stage.events
+    .slice()
+    .reverse()
+    .find((e) => e.event === "model_remapped");
   const retryBlocked = retryBlockedByAnswerGate(run);
   const retryBusy = isStageActionBusy(actionBusy, stageId);
   const { showRetry, showResume, showAbandon, retryDisabled } =
@@ -191,6 +198,11 @@ export function RunStageInspector({
         <dl className="flex flex-col">
           <PropRow label="Attempt">{stage.attempt_count}</PropRow>
           {model ? <PropRow label="Model">{model}</PropRow> : null}
+          {remap ? (
+            <PropRow label="Model remapped">
+              {remap.authored} → {remap.resolved}
+            </PropRow>
+          ) : null}
           {startedClock ? (
             <PropRow label="Started · elapsed">
               <span>{startedClock}</span>
@@ -236,6 +248,11 @@ export function RunStageInspector({
         {failedReason ? (
           <p className="my-2 rounded-lg border border-[#f2645a33] bg-[#f2645a14] px-3 py-2 text-[13px] text-[#f2645a]">
             {failedReason}
+          </p>
+        ) : null}
+        {providerError ? (
+          <p className="mb-2 px-3 text-[12px] text-[#8b8f98]" data-testid="stage-provider-error">
+            {providerErrorSummary(providerError)}
           </p>
         ) : null}
       </div>

@@ -304,6 +304,7 @@ async function finalizeStageResult(options: {
         event: "failed",
         reason: result.reason,
         usage: result.usage,
+        ...(result.providerError !== undefined ? { provider_error: result.providerError } : {}),
         ...(options.stopActor ? { actor: options.stopActor } : {}),
       },
       attemptCtx,

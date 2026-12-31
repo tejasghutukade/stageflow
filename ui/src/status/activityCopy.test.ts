@@ -8,6 +8,12 @@ describe("formatActivityLabel", () => {
     expect(formatActivityLabel({ event: "started" })).toBe("Stage started");
   });
 
+  it("describes a remapped model", () => {
+    const event = { event: "model_remapped", authored: "openrouter/tencent/hy4", resolved: "tencent/hy4-preview" };
+    expect(formatActivityLabel(event)).toBe("Model remapped");
+    expect(formatActivityDescription(event)).toBe("openrouter/tencent/hy4 → tencent/hy4-preview");
+  });
+
   it("labels a turn retried after a Host restart", () => {
     expect(formatActivityLabel({ event: "turn_retried_after_restart", from: "last_message" })).toBe(
       "Turn retried after Host restart",
