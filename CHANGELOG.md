@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.73.81] - 2026-12-31
+## [0.73.83] - 2026-12-31
 
 ### Added
 - `createHost({ fileChoice: false })`: the Host picks the folder and file names of what a user creates, from the item's id, without writing over anything. It is reported as the `file_choice` capability. A run is saved as a pipeline and task without paths. The console then asks for no folder or file name and shows no file paths when pipelines, stages, tasks, agents, functions, triggers, evals and datasets are created, edited and run. Over the API and MCP, `directory`, `pipeline_directory`, `filename` and `pipelineFilename` may be left out. The default (`true`) is unchanged. ([#374](https://github.com/tejasghutukade/stageflow/issues/374))
@@ -20,6 +20,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - With the workspace unavailable and one writable project, a write with no `project_root` now goes to that project.
 - Creating a stage or pipeline no longer refuses an id because a file of another kind (a task, or a stage) in the same folder has it.
+
+## [0.73.82] - 2026-12-31
+
+### Added
+- The run records who changed it. Abandon, cancel, retry, resume, recovery and gate decisions carry `actor: { caller_id, surface, client?, actor_id?, actor_name? }` on the events they write (next engine: on its operator events). `caller_id` is null when there is no control token, `actor_id` and `actor_name` are the person `resolveOwner` named, and `client` (`console` or `cli`, from `X-Stageflow-Client`) is unverified. See [MCP: Audit and who changed a run](docs/mcp.md#audit-and-who-changed-a-run).
+- `get_run` and `GET /api/runs` report `failed_by`, and `sf runs show` and the console say `Abandoned by <who> via <client or surface> at <time>`.
+- Every run-changing HTTP route and MCP tool writes an audit record, with `target_stage_id` for stage actions. Run GC writes `gc_runs` when it executes.
+
+### Fixed
+- Abandoning a stage records one `failed` event: the scheduler that runs the stage writes it, and the Host writes it only when no scheduler does. This includes a stage abandoned during a retry. ([#207](https://github.com/tejasghutukade/stageflow/issues/207))
+
+## [0.73.81] - 2026-12-31
+
+### Fixed
+- A file a stage published from its run folder still opens after that folder is gone, for example when the Host's disk was replaced: `GET /api/runs/<id>/artifact` returns the published copy of that run's file to the run's owner, and `GET /api/runs/<id>` still lists it on its stage. Running the pipeline again does not change what an earlier run's files open, so a version that holds a run's copy is now kept past `STAGEFLOW_ARTIFACT_VERSIONS_KEEP` until the run is deleted or purged. Only files published from then on are covered. A file that was never published reads as not found, also when the whole run folder is gone. ([#386](https://github.com/tejasghutukade/stageflow/issues/386))
+
+### Changed
+- **Breaking for other artifact stores:** `defineArtifactStoreConformance` now requires `ArtifactStorePort.listRunFiles`, a row per published file from `AttemptPublishInput.path`, `runFile` on `listVersionsForPrune` rows, and `expireIndexedRun` forgetting a deleted or purged run's files. The method is optional in the type, so an older store still loads and behaves as before. `stageflow/kernel` adds `listRunPublishedFiles` and `readRunPublishedFile`. The SQLite store adds a table (schema 50).
 
 ## [0.73.80] - 2026-12-31
 

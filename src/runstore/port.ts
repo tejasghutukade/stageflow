@@ -18,6 +18,7 @@ import type { FunctionStorePort } from "../functions/storePort.js";
 import type { A2aStorePort } from "../a2a/storePort.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { OperatorActor } from "../types/operatorActor.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
 
 export type { ConfigOriginRecord };
@@ -464,6 +465,8 @@ export type RunSummary = {
   waiting_questions?: string[];
   failed_stage_id?: string;
   failed_reason?: string;
+  /** The operator whose action failed `failed_stage_id`, and when. */
+  failed_by?: OperatorActor & { at?: string };
   /** The active loop, when a run is currently replaying or awaiting a decision. */
   active_feedback_loop?: FeedbackLoopRecord;
   /** Sum of every stage's cost_usd; omitted when no stage reported usage. */

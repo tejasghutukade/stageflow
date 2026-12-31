@@ -37,6 +37,7 @@ import type {
   PublishedHeadRow,
   PublishRowFields,
   VersionPruneRow,
+  RunFileRow,
   ArtifactListOrder,
   ArtifactListSort,
   ArtifactOwnerFilter,
@@ -361,6 +362,9 @@ export class SqliteArtifactStore implements ArtifactStorePort {
         )
         .run({ run_id: runId, reason, now, owner_scope: owner.id });
       for (const row of keys) unindexArtifactSearch(this.db, row.key, owner.id);
+      if (reason === "run_deleted" || reason === "run_purged") {
+        this.db.prepare(`DELETE FROM artifact_run_files WHERE owner_scope = ? AND run_id = ?`).run(owner.id, runId);
+      }
     })();
   }
 
@@ -546,6 +550,14 @@ export class SqliteArtifactStore implements ArtifactStorePort {
 
   private recordAttempt(owner: OwnerScope, storageKey: string, version: number, attempt: AttemptPublishInput | null): void {
     if (attempt === null) return;
+    if (attempt.path !== undefined) {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO artifact_run_files (owner_scope, run_id, path, stage_id, attempt, artifact_key, version)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(owner.id, attempt.runId, attempt.path, attempt.stageId, attempt.attempt, storageKey, version);
+    }
     this.db
       .prepare(
         `INSERT OR REPLACE INTO artifact_attempt_publishes (
@@ -749,12 +761,37 @@ export class SqliteArtifactStore implements ArtifactStorePort {
 
   async listVersionsForPrune(owner: OwnerScope, storageKey: string): Promise<VersionPruneRow[]> {
     const rows = this.db
-      .prepare(`SELECT version, pinned, storage FROM artifact_versions WHERE owner_scope = ? AND key = ? ORDER BY version DESC`)
-      .all(owner.id, storageKey) as Array<{ version: number; pinned: number; storage: string | null }>;
-    return rows.map((row) => ({ version: row.version, pinned: row.pinned === 1, storage: row.storage }));
+      .prepare(
+        `SELECT v.version, v.pinned, v.storage,
+                EXISTS (SELECT 1 FROM artifact_run_files f
+                        WHERE f.owner_scope = v.owner_scope AND f.artifact_key = v.key AND f.version = v.version) AS run_file
+         FROM artifact_versions v WHERE v.owner_scope = ? AND v.key = ? ORDER BY v.version DESC`,
+      )
+      .all(owner.id, storageKey) as Array<{ version: number; pinned: number; storage: string | null; run_file: number }>;
+    return rows.map((row) => ({
+      version: row.version,
+      pinned: row.pinned === 1,
+      storage: row.storage,
+      ...(row.run_file === 1 ? { runFile: true } : {}),
+    }));
+  }
+
+  async listRunFiles(owner: OwnerScope, runId: string): Promise<RunFileRow[]> {
+    return this.db
+      .prepare(
+        `SELECT f.path, f.stage_id, f.attempt, f.artifact_key AS storage_key, f.version,
+                v.relative_path, v.content_hash, v.size_bytes
+         FROM artifact_run_files f
+         JOIN artifacts a ON a.owner_scope = f.owner_scope AND a.key = f.artifact_key AND a.deleted_at IS NULL
+         JOIN artifact_versions v ON v.owner_scope = f.owner_scope AND v.key = f.artifact_key AND v.version = f.version
+         WHERE f.owner_scope = ? AND f.run_id = ? AND v.relative_path IS NOT NULL
+         ORDER BY f.path`,
+      )
+      .all(owner.id, runId) as RunFileRow[];
   }
 
   async deleteVersionRow(owner: OwnerScope, storageKey: string, version: number): Promise<void> {
+    this.db.prepare(`DELETE FROM artifact_run_files WHERE owner_scope = ? AND artifact_key = ? AND version = ?`).run(owner.id, storageKey, version);
     this.db.prepare(`DELETE FROM artifact_versions WHERE owner_scope = ? AND key = ? AND version = ?`).run(owner.id, storageKey, version);
   }
 
@@ -1364,6 +1401,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
       for (const table of tables) {
         this.db.prepare(`DELETE FROM ${table} WHERE owner_scope = ? AND artifact_key = ?`).run(owner.id, storageKey);
       }
+      this.db.prepare(`DELETE FROM artifact_run_files WHERE owner_scope = ? AND artifact_key = ?`).run(owner.id, storageKey);
       this.db.prepare(`DELETE FROM artifact_versions WHERE owner_scope = ? AND key = ?`).run(owner.id, storageKey);
       this.db.prepare(`DELETE FROM artifacts WHERE owner_scope = ? AND key = ?`).run(owner.id, storageKey);
     })();

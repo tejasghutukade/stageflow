@@ -1,5 +1,5 @@
 import { isUtf8 } from "node:buffer";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
@@ -7,6 +7,8 @@ import type { RunStore } from "../runstore/port.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { classifyRealPathContainment } from "../runstore/workspaceLayout.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { ArtifactStorePort } from "../artifacts/storePort.js";
+import { readRunPublishedFile } from "../artifacts/runFiles.js";
 
 function existingError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause));
@@ -125,6 +127,9 @@ export function classifyArtifactContent(
   return { kind: "binary" };
 }
 
+/** The run is the owner's, and its workspace holds no file at this path. */
+export class RunFileMissingError extends Error {}
+
 function resolveRunArtifactFile(owner: OwnerScope, runId: string, relativePath: string) {
   return Effect.gen(function* () {
     yield* Effect.try({
@@ -137,7 +142,14 @@ function resolveRunArtifactFile(owner: OwnerScope, runId: string, relativePath: 
     return yield* Effect.tryPromise({
       try: () =>
         resolveContainedRelativePath(workspaceDir, relativePath, ARTIFACT_MESSAGES),
-      catch: existingError,
+      catch: (cause) => {
+        const error = existingError(cause);
+        const missing = ARTIFACT_MESSAGES.notFound(relativePath);
+        // ENOENT is the workspace itself being gone; its message would name a Host path.
+        return error.message === missing || (error as NodeJS.ErrnoException).code === "ENOENT"
+          ? new RunFileMissingError(missing)
+          : error;
+      },
     });
   });
 }
@@ -174,4 +186,39 @@ export async function readRunArtifactBytes(
       });
     }).pipe(Effect.provide(runStoreFromInstance(store))),
   );
+}
+
+/**
+ * The run's file from its workspace, or, when it is gone from there, the published copy of that run's file.
+ * The run is read as `owner` first, so another owner's run stays not found.
+ */
+export async function readRunArtifactOrPublished(
+  store: RunStore,
+  artifacts: ArtifactStorePort | undefined,
+  owner: OwnerScope,
+  runId: string,
+  relativePath: string,
+): Promise<Buffer> {
+  try {
+    return await readRunArtifactBytes(store, owner, runId, relativePath);
+  } catch (error) {
+    if (!(error instanceof RunFileMissingError) || artifacts === undefined) throw error;
+    const copy = await readRunPublishedFile(artifacts, owner, runId, path.posix.normalize(relativePath));
+    if (copy === undefined) throw error;
+    return copy;
+  }
+}
+
+/** The published files among `paths` that the run's workspace no longer holds. */
+export async function missingRunFiles(store: RunStore, runId: string, paths: readonly string[]): Promise<string[]> {
+  const workspaceDir = store.getWorkspaceDir(runId);
+  const missing: string[] = [];
+  for (const relative of paths) {
+    try {
+      await stat(path.join(workspaceDir, relative));
+    } catch {
+      missing.push(relative);
+    }
+  }
+  return missing;
 }

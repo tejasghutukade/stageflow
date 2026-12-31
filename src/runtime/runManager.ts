@@ -1,3 +1,6 @@
+import type { OperatorActor } from "../types/operatorActor.js";
+import { stopActor } from "./workGate.js";
+import { sleepWithSignal } from "../effect/time.js";
 import { isPathWithin, realpathOfNearest } from "../agents/projectRoot.js";
 import type { OwnerRoots } from "../agents/ownerRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
@@ -361,6 +364,8 @@ export const STAGEFLOW_AUTO_RESUME_INTERRUPTED =
 export const STAGEFLOW_MAX_AUTO_RESUMES = "STAGEFLOW_MAX_AUTO_RESUMES";
 const OPERATOR_ABANDON_REASON =
   "process_interrupted: operator abandoned stage";
+/** How long an abandon waits for the scheduler that owns the stage to record the failure. */
+const ABANDON_RECORD_WAIT_MS = 5_000;
 const log = rootLogger.child({ component: "runtime" });
 
 function parseMaxConcurrent(raw: string | undefined): number {
@@ -1452,9 +1457,10 @@ export class RunManager {
   async abandonStage(
     runId: string,
     stageId: string,
+    actor?: OperatorActor,
   ): Promise<AbandonStageResult> {
     const owner = this.callerOwner();
-    if (await this.isNextEngine(owner, runId)) return this.nextEngine.abandon(owner, runId, stageId);
+    if (await this.isNextEngine(owner, runId)) return this.nextEngine.abandon(owner, runId, stageId, actor);
     let detail;
     try {
       detail = await this.options.store.readRun(owner, runId);
@@ -1489,7 +1495,12 @@ export class RunManager {
 
     this.notifyGateClosed(runId, stageId);
     const halt = this.workGate.ensureHalt(runId);
-    (halt.abandoned ??= new Map()).set(stageId, OPERATOR_ABANDON_REASON);
+    (halt.abandoned ??= new Map()).set(stageId, {
+      reason: OPERATOR_ABANDON_REASON,
+      ...(actor ? { actor } : {}),
+    });
+    // A live scheduler that owns the stage writes the failure; this method writes it only when there is none.
+    let scheduled = halt.stageAborts?.has(stageId) === true;
     halt.stageAborts?.get(stageId)?.abort(OPERATOR_ABANDON_REASON);
     if (this.stageProcessLauncher !== undefined) {
       const active = this.stageProcessLauncher
@@ -1497,6 +1508,7 @@ export class RunManager {
         .filter((entry) => entry.runId === runId);
       const targetActive = active.some((entry) => entry.stageId === stageId);
       if (targetActive) {
+        scheduled = true;
         const otherLive = detail.stages.some(
           (stage) =>
             stage.stage_id !== stageId &&
@@ -1523,11 +1535,18 @@ export class RunManager {
     ).catch(() => undefined);
 
     const latest = await this.options.store.getLatestStageExecution(owner, runId, stageId).catch(() => null);
-    const recorded = await this.options.store
+    const readRecorded = () => this.options.store
       .listStageEvents(owner, runId, stageId, latest?.attempt)
       .catch(() => []);
-    if (!recorded.some((event) => event.event === "failed" && event.reason === OPERATOR_ABANDON_REASON)) {
+    let recorded = await readRecorded();
+    const deadline = Date.now() + ABANDON_RECORD_WAIT_MS;
+    while (scheduled && !recorded.some((event) => event.event === "failed") && Date.now() < deadline) {
+      await sleepWithSignal(20);
+      recorded = await readRecorded();
+    }
+    if (!recorded.some((event) => event.event === "failed")) {
       await markStageInterrupted({
+        ...(actor ? { actor } : {}),
         owner,
         store: this.options.store,
         runId,
@@ -1573,7 +1592,7 @@ export class RunManager {
     return { ok: true, runId, stageId };
   }
 
-  async cancelRun(runId: string, reason: string): Promise<CancelRunResult> {
+  async cancelRun(runId: string, reason: string, actor?: OperatorActor): Promise<CancelRunResult> {
     const owner = this.callerOwner();
     let meta;
     try {
@@ -1591,12 +1610,12 @@ export class RunManager {
       if (meta.status === "succeeded" || meta.status === "failed") {
         return { ok: false, reason: `Run is ${meta.status} and cannot be cancelled`, status: 409 };
       }
-      const result = await this.nextEngine.cancel(owner, runId, trimmedReason);
+      const result = await this.nextEngine.cancel(owner, runId, trimmedReason, actor);
       if (!result.ok) return result;
       this.notifyGateClosed(runId);
       await finaliseStoredRunManifest(this.options.store, owner, runId).catch(() => undefined);
       await this.refreshRunDiskBytes(owner, runId).catch(() => undefined);
-      await this.interruptLiveStages(owner, runId);
+      await this.interruptLiveStages(owner, runId, actor);
       await teardownRunBrowsers(
         this.browserSupport(),
         {
@@ -1616,7 +1635,7 @@ export class RunManager {
     }
 
     if (meta.status === "cancelled") {
-      await this.interruptLiveStages(owner, runId);
+      await this.interruptLiveStages(owner, runId, actor);
       return { ok: true, runId };
     }
 
@@ -1628,7 +1647,7 @@ export class RunManager {
       );
       if (live || this.active.has(runId)) {
         this.notifyGateClosed(runId);
-        await this.interruptLiveStages(owner, runId);
+        await this.interruptLiveStages(owner, runId, actor);
         await teardownRunBrowsers(
           this.browserSupport(),
           {
@@ -1670,6 +1689,7 @@ export class RunManager {
     const halt = this.workGate.haltFor(runId);
     if (halt !== undefined) {
       halt.halted = true;
+      halt.cancelled = actor ? { actor } : {};
       for (const abort of halt.stageAborts?.values() ?? []) abort.abort(OPERATOR_CANCEL_REASON);
     }
 
@@ -1687,7 +1707,7 @@ export class RunManager {
     if (this.stageProcessLauncher !== undefined) {
       await this.stageProcessLauncher.cancelRun(runId);
     }
-    await this.terminalizeCancelledStages(owner, runId);
+    await this.terminalizeCancelledStages(owner, runId, actor);
     await teardownRunBrowsers(
       this.browserSupport(),
       {
@@ -1704,13 +1724,13 @@ export class RunManager {
     return { ok: true, runId };
   }
 
-  private async terminalizeCancelledStages(owner: OwnerScope, runId: string): Promise<void> {
+  private async terminalizeCancelledStages(owner: OwnerScope, runId: string, actor?: OperatorActor): Promise<void> {
     const detail = await this.options.store.readRun(owner, runId);
     for (const stage of detail.stages) {
       const events = await this.options.store.listStageEvents(owner, runId, stage.stage_id);
       const status = stageStatusFromEvents(events);
       if (status === "pending") {
-        await this.options.store.appendStageEvent(owner, runId, stage.stage_id, { event: "skipped" });
+        await this.options.store.appendStageEvent(owner, runId, stage.stage_id, { event: "skipped", ...(actor ? { actor } : {}) });
         continue;
       }
       if (status !== "running" && status !== "waiting_for_input") {
@@ -1724,6 +1744,7 @@ export class RunManager {
         stageId: stage.stage_id,
         reason: OPERATOR_CANCEL_REASON,
         status: "failed",
+        ...(actor ? { actor } : {}),
       });
       if (
         this.retryCoordinator.isActive(runId) &&
@@ -1737,16 +1758,17 @@ export class RunManager {
     }
   }
 
-  private async interruptLiveStages(owner: OwnerScope, runId: string): Promise<void> {
+  private async interruptLiveStages(owner: OwnerScope, runId: string, actor?: OperatorActor): Promise<void> {
     const halt = this.workGate.haltFor(runId);
     if (halt !== undefined) {
       halt.halted = true;
+      halt.cancelled = actor ? { actor } : {};
       for (const abort of halt.stageAborts?.values() ?? []) abort.abort(OPERATOR_CANCEL_REASON);
     }
     if (this.stageProcessLauncher !== undefined) {
       await this.stageProcessLauncher.cancelRun(runId);
     }
-    await this.terminalizeCancelledStages(owner, runId);
+    await this.terminalizeCancelledStages(owner, runId, actor);
     if (this.active.has(runId)) {
       this.removeActiveEntry(runId, false);
     }
@@ -1758,7 +1780,7 @@ export class RunManager {
 
   async deleteRun(
     runId: string,
-    options: { force?: boolean; channel: DeleteRunChannel } = {
+    options: { force?: boolean; channel: DeleteRunChannel; actor?: OperatorActor } = {
       channel: "rest",
     },
   ): Promise<DeleteRunResult> {
@@ -1787,7 +1809,7 @@ export class RunManager {
 
     if (activeStatus && force) {
       const settle = this.active.get(runId)?.done;
-      const cancelled = await this.cancelRun(runId, FORCE_DELETE_CANCEL_REASON);
+      const cancelled = await this.cancelRun(runId, FORCE_DELETE_CANCEL_REASON, options.actor);
       if (!cancelled.ok && cancelled.status !== 404) {
         return cancelled;
       }
@@ -2248,11 +2270,19 @@ export class RunManager {
     runId: string,
     stageId: string,
     options?: { awaitRoot?: boolean },
+    actor?: OperatorActor,
   ): Promise<RetryStageResult> {
     const owner = this.callerOwner();
-    if (await this.isNextEngine(owner, runId)) return this.nextEngine.retry(owner, runId, stageId, options?.awaitRoot !== false);
+    if (await this.isNextEngine(owner, runId)) return this.nextEngine.retry(owner, runId, stageId, options?.awaitRoot !== false, actor);
     noteEngineShadowAction(runId, { type: "retry", stageId });
-    const result = await this.retryStageInternal(owner, runId, stageId, options?.awaitRoot !== false);
+    const result = await this.retryStageInternal(owner, runId, stageId, options?.awaitRoot !== false, {
+      ...(actor
+        ? {
+            beforeAttemptStart: (attempt: number) =>
+              this.options.store.appendStageEvent(owner, runId, stageId, { event: "retry_requested", actor }, { attempt }),
+          }
+        : {}),
+    });
     if (!result.ok) {
       dropEngineShadowAction(runId, "retry", stageId);
       finishEngineShadow(runId);
@@ -2264,9 +2294,10 @@ export class RunManager {
     runId: string,
     stageId: string,
     options?: { source?: "explicit" | "auto" },
+    actor?: OperatorActor,
   ): Promise<RetryStageResult> {
     const owner = this.callerOwner();
-    if (await this.isNextEngine(owner, runId)) return this.nextEngine.resume(owner, runId, stageId);
+    if (await this.isNextEngine(owner, runId)) return this.nextEngine.resume(owner, runId, stageId, actor);
     const blocked = this.refuseNewWork();
     if (blocked) return blocked;
     noteEngineShadowAction(runId, { type: "resume", stageId });
@@ -2303,6 +2334,8 @@ export class RunManager {
             browser: this.browserSupport(),
             entryOwner: this.options.entryOwner,
             ...this.hostStageFields(owner),
+            ...(actor ? { actor } : {}),
+            abandoned: () => this.workGate.haltFor(runId)?.abandoned?.get(stageId),
           });
         },
         registerResumeUntrack: (id, done) => {
@@ -2324,6 +2357,7 @@ export class RunManager {
     stageId: string,
     guidance?: string,
     options?: { awaitRoot?: boolean },
+    actor?: OperatorActor,
   ): Promise<RetryStageResult> {
     const owner = this.callerOwner();
     return this.recoverManualStageInternal(
@@ -2332,6 +2366,7 @@ export class RunManager {
       stageId,
       guidance,
       options?.awaitRoot !== false,
+      actor,
     );
   }
 
@@ -2372,6 +2407,7 @@ export class RunManager {
     stageId: string,
     guidance: string | undefined,
     awaitRoot: boolean,
+    actor?: OperatorActor,
   ): Promise<RetryStageResult> {
     if (guidance !== undefined && guidance.trim().length > 4_000) {
       return {
@@ -2381,7 +2417,7 @@ export class RunManager {
       };
     }
     if (await this.isNextEngine(owner, runId)) {
-      return this.nextEngine.recover(owner, runId, stageId, "retry", guidance);
+      return this.nextEngine.recover(owner, runId, stageId, "retry", guidance, actor);
     }
     const eligibility = await this.manualRecoveryEligibility(owner, runId, stageId);
     if (!eligibility.ok) return eligibility;
@@ -2394,6 +2430,7 @@ export class RunManager {
           stageId,
           {
             event: "manual_recovery_requested",
+            ...(actor ? { actor } : {}),
             ...(guidance !== undefined && guidance.trim() !== ""
               ? { guidance: guidance.trim() }
               : {}),
@@ -2407,10 +2444,11 @@ export class RunManager {
   async stopManualRecovery(
     runId: string,
     stageId: string,
+    actor?: OperatorActor,
   ): Promise<StopManualRecoveryResult> {
     const owner = this.callerOwner();
     if (await this.isNextEngine(owner, runId)) {
-      const stopped = await this.nextEngine.recover(owner, runId, stageId, "stop");
+      const stopped = await this.nextEngine.recover(owner, runId, stageId, "stop", undefined, actor);
       if (!stopped.ok) return stopped;
       return { ok: true, runId, stageId };
     }
@@ -2420,7 +2458,7 @@ export class RunManager {
       owner,
       runId,
       stageId,
-      { event: "manual_recovery_stopped" },
+      { event: "manual_recovery_stopped", ...(actor ? { actor } : {}) },
       { attempt: eligibility.failedAttempt },
     );
     return { ok: true, runId, stageId };
@@ -2545,6 +2583,7 @@ export class RunManager {
         }
       }
       const result = await this.retryCoordinator.retryStage({
+        schedulingHalt: () => this.workGate.ensureHalt(runId),
         owner,
         runId,
         stageId,
@@ -2697,6 +2736,7 @@ export class RunManager {
     runId: string,
     stageId: string,
     opaqueAnswer: OpaqueAnswer,
+    actor?: OperatorActor,
   ): Promise<DeliverAnswerResult> {
     const owner = this.callerOwner();
     if (await this.isNextEngine(owner, runId)) {
@@ -2707,7 +2747,7 @@ export class RunManager {
         typeof opaqueAnswer.promptId === "string"
           ? opaqueAnswer.promptId
           : stageId;
-      const answered = await this.nextEngine.answer(owner, runId, promptId, opaqueAnswer);
+      const answered = await this.nextEngine.answer(owner, runId, promptId, opaqueAnswer, actor);
       if (!answered.ok) {
         const status = answered.status === 400 || answered.status === 404 || answered.status === 409 || answered.status === 500
           ? answered.status
@@ -2762,10 +2802,11 @@ export class RunManager {
       loopId?: string;
       reason?: string;
     },
+    actor?: OperatorActor,
   ): Promise<DecideFeedbackLoopResult> {
     const owner = this.callerOwner();
     if (await this.isNextEngine(owner, runId)) {
-      const decided = await this.nextEngine.decideLoop(owner, runId, stageId, input.decision, input.reason);
+      const decided = await this.nextEngine.decideLoop(owner, runId, stageId, input.decision, input.reason, actor);
       if (!decided.ok) return decided;
       const effect = input.decision === "extend" ? "extended" : input.decision === "continue" ? "continued" : "abandoned";
       return { ok: true, effect, loopId: decided.loopId };
@@ -2857,6 +2898,7 @@ export class RunManager {
         decision: input.decision,
         loopId: input.loopId ?? active.loop_id,
         reason: input.reason,
+        ...(actor ? { actor } : {}),
       });
       if (!decided.ok) {
         if (insertedForResume) {
@@ -3139,7 +3181,7 @@ export class RunManager {
           }
           return { ok: true, verification: "failed_retrying" };
         }
-        const abandonedReason = this.workGate.haltFor(runId)?.abandoned?.get(stageId);
+        const abandonedReason = this.workGate.haltFor(runId)?.abandoned?.get(stageId)?.reason;
         const failureReason = abandonedReason ?? launchResult.reason;
         const recordedEvents = await store.listStageEvents(owner, runId, stageId, attempt).catch(() => []);
         if (!recordedEvents.some((event) => event.event === "failed")) {
@@ -3150,6 +3192,9 @@ export class RunManager {
             {
               event: "failed",
               reason: failureReason,
+              ...(stopActor(this.workGate.haltFor(runId), stageId)
+                ? { actor: stopActor(this.workGate.haltFor(runId), stageId) }
+                : {}),
             },
             eventOptions,
           );

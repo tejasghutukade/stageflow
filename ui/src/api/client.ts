@@ -120,11 +120,15 @@ export class ApiError extends Error {
   }
 }
 
+/** Lets the Host's audit record say a change came from the console. It is a label, not proof. */
+const CLIENT_HEADERS = { "X-Stageflow-Client": "console" };
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...CLIENT_HEADERS,
       ...authorizationHeaders(),
       ...(init?.headers ?? {}),
     },
@@ -1016,7 +1020,7 @@ export async function retryStageWithDetails(
       `/api/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(stageId)}/retry`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...authorizationHeaders() },
+        headers: { "Content-Type": "application/json", ...CLIENT_HEADERS, ...authorizationHeaders() },
       },
     );
     const body = (await res.json().catch(() => ({}))) as {
@@ -1110,7 +1114,7 @@ export async function postFeedbackDecisionWithDetails(
       `/api/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(stageId)}/feedback-decision`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...authorizationHeaders() },
+        headers: { "Content-Type": "application/json", ...CLIENT_HEADERS, ...authorizationHeaders() },
         body: JSON.stringify(body),
       },
     );
@@ -2427,6 +2431,7 @@ async function memoryRequest<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...CLIENT_HEADERS,
       ...authorizationHeaders(),
       ...(init?.headers ?? {}),
     },

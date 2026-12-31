@@ -1,9 +1,12 @@
+import type { OperatorActor } from "../types/operatorActor.js";
 import type { HostWorkRefusal } from "./hostWorkGate.js";
 
 export type SchedulingHalt = {
   halted: boolean;
   hostShutdown: boolean;
-  abandoned?: Map<string, string>;
+  abandoned?: Map<string, { reason: string; actor?: OperatorActor }>;
+  /** Set by an operator cancel, so the failures the scheduler records name who did it. */
+  cancelled?: { actor?: OperatorActor };
   /** Live stages whose loop runs in the Host (`inprocess` mode); aborting one stops its session and its tool processes. */
   stageAborts?: Map<string, AbortController>;
 };
@@ -113,4 +116,9 @@ export class WorkGate {
   dropHalt(runId: string): void {
     this.halts.delete(runId);
   }
+}
+
+/** The operator whose abandon or cancel is stopping this stage. */
+export function stopActor(halt: Pick<SchedulingHalt, "abandoned" | "cancelled"> | undefined, stageId: string): OperatorActor | undefined {
+  return halt?.abandoned?.get(stageId)?.actor ?? halt?.cancelled?.actor;
 }

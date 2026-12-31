@@ -169,6 +169,23 @@ STAGEFLOW_MCP_STATELESS=1 sf mcp
 
 Same flag/env applies to `sf ui`. Stateless mode uses per-request create/teardown (`sessionIdGenerator: undefined`). Every tool call — including the long-poll `wait_run` — works in both session and stateless modes, since each is still a single request/response. Resource **subscribe/notify** requires session mode + GET SSE listen.
 
+## Audit and who changed a run
+
+Each call that changes a run writes one `audit` log record, over HTTP (the console and `sf runs` use it) and MCP: `caller_id`, `surface`, `action`, `target_run_id`, `target_stage_id` for stage actions, `outcome`, and `client` and `actor_id` when known. Actions: `answer_gate`, `decide_feedback_loop`, `retry_stage`, `resume_stage`, `recover_stage`, `stop_recovery`, `abandon_stage`, `cancel_run`, `delete_run`, `gc_runs`. An operation that was attempted and refused (for example a run in the wrong state) is recorded with `outcome: "error"`. A request turned away before that is not recorded: a missing or under-scoped token, another owner's run, and some input validation errors (a malformed body or missing field). A `gc_runs` record is written only when GC executes, not for a dry run, and names no run; the `run_retention_sweep` log line has the counts.
+
+The run also keeps who did it, in the run store:
+
+```json
+{ "caller_id": "ops", "surface": "rest", "client": "console", "actor_id": "u-7", "actor_name": "Robin" }
+```
+
+`caller_id` is the control token's name, or null when no token is configured. `actor_id` and `actor_name` come from [`resolveOwner`](embedding-a-host.md#who-is-asking). `client` is what the caller said in `X-Stageflow-Client`; it is not verified.
+
+- **Current engine:** `actor` is on the stage events for abandon (`failed`), cancel (`failed`, `skipped`), retry (`retry_requested`), resume (`resumed`), manual recovery and feedback-loop decisions. A gate answer is in the audit log only.
+- **Next engine:** `actor` is on the run's operator events, gate answers included.
+
+`get_run` reports `failed_by` (the actor, plus `at`) when an operator's action failed `failed_stage_id`.
+
 ## `sf mcp` vs `sf ui`
 
 | Host | Serves | Browser |

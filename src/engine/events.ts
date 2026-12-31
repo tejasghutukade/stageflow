@@ -26,6 +26,17 @@ const envelopeSchema = z.custom<StageEnvelope>((value) => {
 
 const gateKind = z.enum(STAGE_GATE_KINDS);
 
+/** Who made an operator's change. Optional, so older logs still parse; `decide` ignores it. */
+const actor = z
+  .object({
+    caller_id: z.string().nullable(),
+    surface: z.enum(["mcp", "rest", "cli", "a2a", "webhook", "trigger", "schedule", "agent", "eval", "hosted", "system"]),
+    client: z.enum(["console", "cli"]).optional(),
+    actor_id: z.string().optional(),
+    actor_name: z.string().optional(),
+  })
+  .optional();
+
 export const runEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("RunStarted"),
@@ -65,25 +76,30 @@ export const runEventSchema = z.discriminatedUnion("type", [
     type: z.literal("RetryRequested"),
     stageInstanceId: nonEmpty,
     requestedBy: z.enum(["operator", "api"]),
+    actor,
   }),
   z.object({
     type: z.literal("RecoveryDecided"),
     stageInstanceId: nonEmpty,
     action: z.enum(["retry", "stop"]),
     guidance: z.string().optional(),
+    actor,
   }),
   z.object({
     type: z.literal("ResumeRequested"),
     stageInstanceId: nonEmpty,
     attempt,
+    actor,
   }),
   z.object({
     type: z.literal("StageAbandoned"),
     stageInstanceId: nonEmpty,
+    actor,
   }),
   z.object({
     type: z.literal("RunReopened"),
     reason: z.enum(["retry", "recover", "resume"]),
+    actor,
   }),
   z.object({
     type: z.literal("GateOpened"),
@@ -93,7 +109,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
     kind: gateKind,
     prompt: z.unknown().optional(),
   }),
-  z.object({ type: z.literal("GateAnswered"), gateId: nonEmpty, answer: z.unknown() }),
+  z.object({ type: z.literal("GateAnswered"), gateId: nonEmpty, answer: z.unknown(), actor }),
   z.object({
     type: z.literal("LoopSendBackAccepted"),
     sourceId: nonEmpty,
@@ -130,6 +146,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
     loopId: nonEmpty,
     decision: z.enum(["extend", "continue", "abandon"]),
     reason: z.string().optional(),
+    actor,
   }),
   z.object({
     type: z.literal("InstancesMinted"),
@@ -153,7 +170,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("WorkspaceSnapshotted"), snapshotId: nonEmpty }),
   z.object({ type: z.literal("WorkspaceRestored"), snapshotId: nonEmpty }),
   z.object({ type: z.literal("TimerFired"), timerId: nonEmpty }),
-  z.object({ type: z.literal("RunCancelled"), reason: z.string().optional() }),
+  z.object({ type: z.literal("RunCancelled"), reason: z.string().optional(), actor }),
   z.object({
     type: z.literal("RunFinished"),
     status: z.enum(["succeeded", "failed", "cancelled"]),

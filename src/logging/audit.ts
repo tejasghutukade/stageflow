@@ -9,6 +9,9 @@ export type AuditRecord = {
   surface: CallerSurface;
   action: string;
   target_run_id?: string;
+  target_stage_id?: string;
+  /** Which client said it was calling (`console` or `cli`). Not verified. */
+  client?: string;
   outcome: AuditOutcome;
   error_code?: string;
 };
@@ -28,6 +31,12 @@ export function writeAudit(log: Logger, record: AuditRecord): void {
   if (actorId !== undefined) fields.actor_id = actorId;
   if (record.target_run_id !== undefined) {
     fields.target_run_id = record.target_run_id;
+  }
+  if (record.target_stage_id !== undefined) {
+    fields.target_stage_id = record.target_stage_id;
+  }
+  if (record.client !== undefined) {
+    fields.client = record.client;
   }
   if (record.error_code !== undefined) {
     fields.error_code = record.error_code;

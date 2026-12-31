@@ -14,7 +14,9 @@ import { parseAskOperatorAnswer } from "../tools/askOperator.js";
 import type { TaskFile } from "../types/task.js";
 import { saveRunCatalog } from "../runread/saveRunCatalog.js";
 import { mapRetryStageFailure, mapStartFailure, mapStoreLookupError } from "./operatorResults.js";
-import { writeAudit } from "../logging/audit.js";
+import { writeAudit, type AuditRecord } from "../logging/audit.js";
+import type { OperatorActor } from "../types/operatorActor.js";
+import { requestOperatorActor } from "./operatorActor.js";
 import { getRequestOwner } from "../owner/context.js";
 import { callerIdFromRequestAuth, getRequestAuth } from "./requestAuthContext.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json, decodePathSegment } from "./routeSupport.js";
@@ -30,6 +32,26 @@ export async function handleRunControlRoutes(
   json: Json,
 ): Promise<boolean> {
   const { store, manager, cwd, auditLog } = deps;
+  const operator = (): OperatorActor => requestOperatorActor("rest", req.headers);
+  const audit = (
+    actor: OperatorActor,
+    action: string,
+    result: { ok: boolean; code?: string },
+    runId: string | undefined,
+    stageId?: string,
+  ): void => {
+    const record: AuditRecord = {
+      caller_id: actor.caller_id,
+      surface: actor.surface,
+      ...(actor.client ? { client: actor.client } : {}),
+      action,
+      ...(runId !== undefined ? { target_run_id: runId } : {}),
+      ...(stageId !== undefined ? { target_stage_id: stageId } : {}),
+      outcome: result.ok ? "ok" : "error",
+      ...(!result.ok && result.code !== undefined ? { error_code: result.code } : {}),
+    };
+    writeAudit(auditLog, record);
+  };
   if (method === "POST" && pathname === "/api/runs") {
     const body = (await runsGetCall(() => readJsonBody(req))) as Record<string, unknown>;
     const tokenField = findTokenShapedField(body);
@@ -282,7 +304,9 @@ export async function handleRunControlRoutes(
       return true;
     }
 
-    const result = await runsGetCall(() => manager.deliverAnswer(runId, stageId, answer));
+    const actor = operator();
+    const result = await runsGetCall(() => manager.deliverAnswer(runId, stageId, answer, actor));
+    audit(actor, "answer_gate", result, runId, stageId);
     if (!result.ok) {
       json(res, result.status, { error: result.reason });
       return true;
@@ -337,11 +361,13 @@ export async function handleRunControlRoutes(
       json(res, 400, { error: "reason must be a string" });
       return true;
     }
+    const actor = operator();
     const result = await runsGetCall(() => manager.decideFeedbackLoop(runId, stageId, {
       decision: raw.decision as "extend" | "continue" | "abandon",
       ...(raw.loopId !== undefined ? { loopId: raw.loopId as string } : {}),
       ...(raw.reason !== undefined ? { reason: raw.reason as string } : {}),
-    }));
+    }, actor));
+    audit(actor, "decide_feedback_loop", result, runId, stageId);
     if (!result.ok) {
       json(res, result.status ?? 500, { error: result.reason });
       return true;
@@ -361,9 +387,11 @@ export async function handleRunControlRoutes(
     await runsGetCall(() => readJsonBody(req));
     const runId = decodePathSegment(retryMatch[1] ?? "");
     const stageId = decodePathSegment(retryMatch[2] ?? "");
+    const actor = operator();
     const result = await runsGetCall(() => manager.retryStage(runId, stageId, {
       awaitRoot: false,
-    }));
+    }, actor));
+    audit(actor, "retry_stage", result, runId, stageId);
     if (!result.ok) {
       json(res, result.status ?? 500, mapRetryStageFailure(result));
       return true;
@@ -383,7 +411,9 @@ export async function handleRunControlRoutes(
     await runsGetCall(() => readJsonBody(req));
     const runId = decodePathSegment(resumeMatch[1] ?? "");
     const stageId = decodePathSegment(resumeMatch[2] ?? "");
-    const result = await runsGetCall(() => manager.resumeTimedOutStage(runId, stageId));
+    const actor = operator();
+    const result = await runsGetCall(() => manager.resumeTimedOutStage(runId, stageId, undefined, actor));
+    audit(actor, "resume_stage", result, runId, stageId);
     if (!result.ok) {
       json(res, result.status ?? 500, mapRetryStageFailure(result));
       return true;
@@ -418,9 +448,11 @@ export async function handleRunControlRoutes(
     }
     const runId = decodePathSegment(recoverMatch[1] ?? "");
     const stageId = decodePathSegment(recoverMatch[2] ?? "");
+    const actor = operator();
     const result = await runsGetCall(() =>
-      manager.recoverManualStage(runId, stageId, guidance, { awaitRoot: false }),
+      manager.recoverManualStage(runId, stageId, guidance, { awaitRoot: false }, actor),
     );
+    audit(actor, "recover_stage", result, runId, stageId);
     if (!result.ok) {
       json(res, result.status ?? 500, mapRetryStageFailure(result));
       return true;
@@ -440,7 +472,9 @@ export async function handleRunControlRoutes(
     await runsGetCall(() => readJsonBody(req));
     const runId = decodePathSegment(stopRecoveryMatch[1] ?? "");
     const stageId = decodePathSegment(stopRecoveryMatch[2] ?? "");
-    const result = await runsGetCall(() => manager.stopManualRecovery(runId, stageId));
+    const actor = operator();
+    const result = await runsGetCall(() => manager.stopManualRecovery(runId, stageId, actor));
+    audit(actor, "stop_recovery", result, runId, stageId);
     if (!result.ok) {
       json(res, result.status ?? 500, { error: result.reason });
       return true;
@@ -456,7 +490,9 @@ export async function handleRunControlRoutes(
     await runsGetCall(() => readJsonBody(req));
     const runId = decodePathSegment(abandonMatch[1] ?? "");
     const stageId = decodePathSegment(abandonMatch[2] ?? "");
-    const result = await runsGetCall(() => manager.abandonStage(runId, stageId));
+    const actor = operator();
+    const result = await runsGetCall(() => manager.abandonStage(runId, stageId, actor));
+    audit(actor, "abandon_stage", result, runId, stageId);
     if (!result.ok) {
       json(res, result.status ?? 500, {
         error: (result as Extract<AbandonStageResult, { ok: false }>).reason,
@@ -480,7 +516,9 @@ export async function handleRunControlRoutes(
       return true;
     }
     const reason = body.reason;
-    const result = await runsGetCall(() => manager.cancelRun(runId, reason));
+    const actor = operator();
+    const result = await runsGetCall(() => manager.cancelRun(runId, reason, actor));
+    audit(actor, "cancel_run", result, runId);
     if (!result.ok) {
       json(res, result.status ?? 500, {
         error: (result as Extract<CancelRunResult, { ok: false }>).reason,
@@ -497,7 +535,10 @@ export async function handleRunControlRoutes(
   if (method === "POST" && pathname === "/api/runs/gc") {
     const body = (await runsGetCall(() => readJsonBody(req))) as { execute?: unknown };
     const execute = body.execute === true;
+    const actor = operator();
     const result = await runsGetCall(() => manager.gcRuns({ execute, channel: "rest" }));
+    // A dry run changes nothing. GC spans runs, so the record names none.
+    if (execute) audit(actor, "gc_runs", result, undefined);
     if (!result.ok) {
       json(res, result.status ?? 500, {
         error: (result as Extract<GcRunsResult, { ok: false }>).reason,
@@ -560,10 +601,13 @@ export async function handleRunControlRoutes(
     const runId = decodePathSegment(deleteMatch[1] ?? "");
     const forceParam = url.searchParams.get("force");
     const force = forceParam === "true" || forceParam === "1";
+    const actor = operator();
     const result = await runsGetCall(() => manager.deleteRun(runId, {
       force,
       channel: "rest",
+      actor,
     }));
+    audit(actor, "delete_run", result, runId);
     if (!result.ok) {
       json(res, result.status ?? 500, {
         error: (result as Extract<DeleteRunResult, { ok: false }>).reason,
