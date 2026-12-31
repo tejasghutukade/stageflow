@@ -272,7 +272,7 @@ export function RunDetailPageRedesign({
 
   // A gate is taller than the default lower pane, which would leave an opened file no room.
   const gateOpenOnFile =
-    workspace?.kind === "artifact" && workspace.selectedStage?.status === "waiting_for_input";
+    centerTab === "artifacts" && workspace?.selectedStage?.status === "waiting_for_input";
   useEffect(() => {
     if (gateOpenOnFile) expandWork();
   }, [gateOpenOnFile, workspace?.selectedPath, expandWork]);
@@ -526,7 +526,7 @@ export function RunDetailPageRedesign({
           </div>
         ) : null}
         {centerTab === "artifacts" ? (
-          <div className="flex min-h-40 flex-1 flex-col overflow-y-auto">
+          <div className="flex min-h-0 flex-[1_1_10rem] flex-col overflow-y-auto">
             <RunArtifactsPanel
               runId={runId}
               run={run}
@@ -538,9 +538,12 @@ export function RunDetailPageRedesign({
         ) : null}
         {stage.status === "waiting_for_input" ||
         (workspace.showFeedbackDecide && workspace.feedbackDecide) ? (
+          /* Beside an open file the gate gives up height first, down to its pinned buttons. */
           <div
-            className={`px-6 pb-3 empty:hidden ${
-              centerTab === "artifacts" ? "min-h-0 overflow-y-auto" : "shrink-0"
+            className={`px-6 empty:hidden ${
+              centerTab === "artifacts"
+                ? `shrink-[999] overflow-y-auto ${stage.status === "waiting_for_input" ? "min-h-40" : "min-h-0"}`
+                : "shrink-0 pb-3"
             }`}
           >
             <RunDetailGateSection

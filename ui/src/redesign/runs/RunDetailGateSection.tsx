@@ -161,20 +161,22 @@ export function RunDetailGateSection({
             onRegisterActions={setPanelActions}
             presentation="run-detail-inline"
           />
-          <GateDecisionBar
-            layout="run-detail-inline"
-            note={note}
-            onNoteChange={setNote}
-            noteRef={noteRef}
-            onAccept={() => void panelActions?.accept()}
-            onReject={() => void panelActions?.reject()}
-            disabled={panelActions?.locked}
-            canReject={panelActions?.canReject ?? false}
-            acceptLabel={acceptLabel}
-            onOpenArtifact={
-              artifactPath && onOpenArtifact ? () => onOpenArtifact(artifactPath) : undefined
-            }
-          />
+          <div className="sticky bottom-0 -mx-3.5 -mb-3.5 rounded-b-xl bg-[#17140f] px-3.5 pt-2 pb-3.5">
+            <GateDecisionBar
+              layout="run-detail-inline"
+              note={note}
+              onNoteChange={setNote}
+              noteRef={noteRef}
+              onAccept={() => void panelActions?.accept()}
+              onReject={() => void panelActions?.reject()}
+              disabled={panelActions?.locked}
+              canReject={panelActions?.canReject ?? false}
+              acceptLabel={acceptLabel}
+              onOpenArtifact={
+                artifactPath && onOpenArtifact ? () => onOpenArtifact(artifactPath) : undefined
+              }
+            />
+          </div>
         </div>
       </ScopeGate>
     </section>

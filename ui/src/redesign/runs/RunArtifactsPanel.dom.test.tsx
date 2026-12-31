@@ -111,4 +111,31 @@ describe("artifacts with an empty stage list", () => {
     expect(text()).toContain("Accept");
     expect(text()).not.toContain("Select a stage to view the transcript");
   });
+
+  // happy-dom does no layout, so this checks the rules that keep the buttons in view.
+  it("pins the gate's buttons when the Artifacts tab is opened by hand", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 700 } as DOMRect);
+    const text = await mount(
+      createElement(
+        RunCatalogProvider,
+        { catalog: createRunCatalog({ source: createHttpSource() }) } as never,
+        createElement(RunDetailPageRedesign, {
+          runId: "run-1",
+          view: { kind: "stream", stageId: "draft" },
+          onBack: noop,
+          onReran: noop,
+          onOpenStream: noop,
+          onOpenArtifact: noop,
+          onOpenEnvelope: noop,
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(text()).toContain("Accept"));
+    const button = (label: string) =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith(label))!;
+    await act(async () => button("Artifacts").click());
+    expect(button("Accept").closest(".sticky")).not.toBeNull();
+    const work = document.querySelector<HTMLElement>(".pane")!.lastElementChild as HTMLElement;
+    expect(work.style.height).toBe("560px");
+  });
 });
