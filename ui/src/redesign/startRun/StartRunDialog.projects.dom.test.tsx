@@ -18,6 +18,7 @@ afterEach(async () => {
   runPosts.length = 0;
   setHostInfoForTests(null);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 async function settle(): Promise<void> {
@@ -100,6 +101,21 @@ describe("Start a run with two projects", () => {
     expect(button("beta-task").textContent).toContain("beta");
     expect(button("alpha-pipe").textContent).toContain("alpha");
     expect(command()).toBe("sf run --task tasks/e2e.yaml --pipeline pipelines/a.yaml --project-root /w/alpha");
+  });
+
+  it("scrolls the selected task and pipeline into view", async () => {
+    const scrolled: string[] = [];
+    vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (this: HTMLElement, arg) {
+      expect(arg).toEqual({ block: "nearest", inline: "nearest" });
+      scrolled.push(this.textContent ?? "");
+    });
+    await renderDialog();
+    expect(scrolled).toEqual([expect.stringContaining("alpha-task"), expect.stringContaining("alpha-pipe")]);
+
+    scrolled.length = 0;
+    await click("beta-task");
+    await click("beta-pipe");
+    expect(scrolled).toEqual([expect.stringContaining("beta-task"), expect.stringContaining("beta-pipe")]);
   });
 
   it("cannot submit a mismatched pair, says why, and runs the selected task", async () => {

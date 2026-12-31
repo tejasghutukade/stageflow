@@ -11,6 +11,7 @@ import {
 } from "../overlay/overlayScrimClasses";
 import { useOverlayChrome } from "../overlay/useOverlayChrome";
 import { PipelineRunCard } from "./PipelineRunCard";
+import { scrollSelectedIntoView } from "./scrollSelectedIntoView";
 import { useStartRunForm } from "./useStartRunForm";
 import {
   LuCheck,
@@ -180,6 +181,7 @@ export function StartRunDialog({
                     return (
                       <button
                         key={`${t.path}\0${t.project_root ?? ""}`}
+                        ref={scrollSelectedIntoView}
                         type="button"
                         className="flex w-full items-start gap-2.5 bg-[var(--sf-raised)] px-3 py-[9px] text-left shadow-[inset_2px_0px_0px_rgb(236,237,238)]"
                         onClick={() => form.setTask(t.path, t.project_root)}

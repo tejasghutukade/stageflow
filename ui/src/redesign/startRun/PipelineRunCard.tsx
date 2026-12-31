@@ -5,6 +5,7 @@ import {
   formatApproxDuration,
 } from "../../catalog/stats";
 import { LuCheck } from "react-icons/lu";
+import { scrollSelectedIntoView } from "./scrollSelectedIntoView";
 
 export type PipelineRunCardProps = {
   pipeline: PipelineListing;
@@ -43,6 +44,7 @@ export function PipelineRunCard({
 
   return (
     <button
+      ref={selected ? scrollSelectedIntoView : undefined}
       type="button"
       onClick={onSelect}
       className={`flex h-fit flex-col gap-2.5 rounded-[10px] border p-3 text-left${
