@@ -65,6 +65,17 @@ function assertUnique(ids: string[]): void {
   if (new Set(ids).size !== ids.length) throw new ChannelError("CHANNEL_INVALID_INPUT");
 }
 
+/** A configuration kept as text, held to the file's size limit. */
+export function parseStoredConnections(text: string): ConnectionsFile {
+  if (Buffer.byteLength(text) > CONNECTIONS_FILE_LIMIT_BYTES) throw new ChannelError("CHANNEL_RESOURCE_LIMIT");
+  try {
+    return parseConnectionsYaml(text);
+  } catch (error) {
+    if (error instanceof ChannelError) throw error;
+    throw new ChannelError("CHANNEL_INVALID_INPUT");
+  }
+}
+
 /** A missing file is an empty configuration. Any other fault stops startup instead of half-applying. */
 export function loadConnectionsFile(file: string): ConnectionsFile {
   let descriptor: number;

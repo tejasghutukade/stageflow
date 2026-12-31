@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { createHash, randomUUID } from "node:crypto";
 import { EmailAccounts } from "./accounts.js";
 import { LocalEmailAdapter } from "./adapter.js";
@@ -12,9 +13,10 @@ export type EmailHost = {
   stop(): Promise<void>;
 };
 
-export function createEmailHost(cwd: string): EmailHost {
+/** `accounts.open()` reads the saved accounts; the mailbox does so by itself before it works. */
+export function createEmailHost(cwd: string, owner?: OwnerScope): EmailHost {
   const resolved = path.resolve(cwd);
-  const accounts = new EmailAccounts(resolved);
+  const accounts = new EmailAccounts(resolved, undefined, owner);
   const mailbox = new LocalEmailAdapter(accounts);
   return {
     cwd: resolved,

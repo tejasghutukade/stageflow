@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { isConfinedOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { shouldRegisterValue } from "../logging/redact.js";
 import { readMcpSecrets } from "../config/mcpHostCatalog.js";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -22,7 +24,7 @@ export type SecretRegistryEntry =
   | { kind: "env"; name: string }
   | { kind: "file"; name: string; source: string; pointerVar: string }
   /** A secret saved from the console (Settings → Project MCP). It only fills `${NAME}` in MCP servers; never the stage environment. */
-  | { kind: "console"; name: string };
+  | { kind: "console"; name: string; owner?: OwnerScope };
 
 export type SecretRegistry = Map<string, SecretRegistryEntry>;
 
@@ -59,13 +61,31 @@ function readEnvSecretValue(
   return undefined;
 }
 
-/** Host-owned secret registry: env NAME/_FILE plus file-credentials under $STAGEFLOW_HOME. */
+/**
+ * The secrets `owner` (default: the current one) may declare: env NAME/_FILE and file-credentials under
+ * $STAGEFLOW_HOME for the Host owner, and the owner's console secrets. Another owner gets only the latter.
+ */
 export async function loadSecretRegistry(
   env: NodeJS.ProcessEnv = process.env,
   home: string = globalStageflowHome(),
-  owner?: import("../owner/ownerScope.js").OwnerScope,
+  owner?: OwnerScope,
 ): Promise<SecretRegistry> {
   const registry: SecretRegistry = new Map();
+  if (!isConfinedOwner(owner)) addHostSecrets(registry, env, home);
+  // Console-stored MCP secrets: a stage may declare them so its `mcp:` servers can be filled.
+  try {
+    for (const name of Object.keys(await readMcpSecrets(home, undefined, owner))) {
+      if (!isForeverDeniedSecret(name) && !registry.has(name)) {
+        registry.set(name, { kind: "console", name, ...(owner !== undefined ? { owner } : {}) });
+      }
+    }
+  } catch {
+    // A corrupt host-state file is reported by the MCP routes; it must not stop other stages.
+  }
+  return registry;
+}
+
+function addHostSecrets(registry: SecretRegistry, env: NodeJS.ProcessEnv, home: string): void {
   const fileCreds = readFileCredentialRegistry(home);
   for (const [name, entry] of Object.entries(fileCreds)) {
     if (isForeverDeniedSecret(name)) continue;
@@ -98,15 +118,6 @@ export async function loadSecretRegistry(
     if (!name || isForeverDeniedSecret(name) || registry.has(name)) continue;
     registry.set(name, { kind: "env", name });
   }
-  // Console-stored MCP secrets: a stage may declare them so its `mcp:` servers can be filled.
-  try {
-    for (const name of Object.keys(await readMcpSecrets(home, undefined, owner))) {
-      if (!isForeverDeniedSecret(name) && !registry.has(name)) registry.set(name, { kind: "console", name });
-    }
-  } catch {
-    // A corrupt host-state file is reported by the MCP routes; it must not stop other stages.
-  }
-  return registry;
 }
 
 export type ResolveStageSecretsInput = {
@@ -147,7 +158,7 @@ export async function assertSecretPresent(
     return;
   }
   if (entry.kind === "console") {
-    if (!(await readMcpSecretValue(name, home))) throw new SecretUnavailableError(name);
+    if (!(await readMcpSecretValue(name, home, entry.owner))) throw new SecretUnavailableError(name);
     return;
   }
   const value = readEnvSecretValue(name, hostEnv);
@@ -156,9 +167,9 @@ export async function assertSecretPresent(
   }
 }
 
-async function readMcpSecretValue(name: string, home?: string): Promise<string | undefined> {
+async function readMcpSecretValue(name: string, home?: string, owner?: OwnerScope): Promise<string | undefined> {
   try {
-    return (await readMcpSecrets(home))[name];
+    return (await readMcpSecrets(home, undefined, owner))[name];
   } catch {
     return undefined;
   }
@@ -207,7 +218,7 @@ export async function resolveStageSecrets(
     }
 
     if (entry.kind === "console") {
-      const stored = await readMcpSecretValue(decl.name, input.home);
+      const stored = await readMcpSecretValue(decl.name, input.home, entry.owner);
       if (!stored) throw new SecretUnavailableError(decl.name);
       if (shouldRegisterValue(stored)) knownValues.push({ name: decl.name, value: stored });
       warnings.push(`secrets: ${decl.name} is a console secret; it fills MCP servers only and is not set in the stage environment`);

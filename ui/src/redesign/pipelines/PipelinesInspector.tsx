@@ -8,6 +8,7 @@ import { StatusPill } from "../StatusPill";
 import { RunsMiniTrackBar } from "../runs/RunsMiniTrackBar";
 import { runStatusPillLabel, statusSignalFromRun } from "../statusSignal";
 import type { PipelineListRow } from "./pipelineViews";
+import { useMay } from "../../access";
 
 const EM_DASH = "—";
 
@@ -55,6 +56,7 @@ export function PipelinesInspector({
   onStartRun?: () => void;
   onOpenWorkshop?: () => void;
 }) {
+  const mayDrive = useMay("drive");
   if (!initialLoadDone) {
     return (
       <InspectorShell>
@@ -217,21 +219,25 @@ export function PipelinesInspector({
           Open editor
           <Keycap className="border-[#0c0d0f2e] text-[#5a5d66]">Enter</Keycap>
         </button>
-        <button
-          type="button"
-          className="sf-btn sf-btn--secondary w-full"
-          onClick={onStartRun}
-        >
-          Start a run
-          <Keycap>S</Keycap>
-        </button>
-        <button
-          type="button"
-          className="sf-btn sf-btn--secondary w-full"
-          onClick={onOpenWorkshop}
-        >
-          Open in Workshop
-        </button>
+        {mayDrive ? (
+          <button
+            type="button"
+            className="sf-btn sf-btn--secondary w-full"
+            onClick={onStartRun}
+          >
+            Start a run
+            <Keycap>S</Keycap>
+          </button>
+        ) : null}
+        {mayDrive ? (
+          <button
+            type="button"
+            className="sf-btn sf-btn--secondary w-full"
+            onClick={onOpenWorkshop}
+          >
+            Open in Workshop
+          </button>
+        ) : null}
       </div>
     </InspectorShell>
   );

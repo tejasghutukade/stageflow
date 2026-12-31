@@ -3,6 +3,7 @@ import { LuDownload, LuPlus, LuSearch } from "react-icons/lu";
 import { catalogPath, navigate } from "../../routes";
 import { PageHeader } from "../shell/PageHeader";
 import type { CatalogTabId } from "./CatalogTabs";
+import { useMay } from "../../access";
 
 const MONO = "[font-family:'Geist_Mono',_monospace]";
 const PRIMARY_KEYCAP = `rounded-sm border border-[#0c0d0f2e] px-[5px] py-0 ${MONO} text-[11px] leading-normal text-[#5a5d66]`;
@@ -68,6 +69,7 @@ export function CatalogHeaderBar({
   onNewStage,
   onInstallSkill,
 }: CatalogHeaderBarProps) {
+  const mayDrive = useMay("drive");
   const visibleTab: "stages" | "skills" =
     active === "skills" ? "skills" : "stages";
 
@@ -99,7 +101,7 @@ export function CatalogHeaderBar({
       }
       actions={
         <>
-          {active === "stages" ? (
+          {active === "stages" && mayDrive ? (
             <button
               type="button"
               onClick={onNewStage}
@@ -112,7 +114,7 @@ export function CatalogHeaderBar({
               <span className={PRIMARY_KEYCAP}>N</span>
             </button>
           ) : null}
-          {active === "skills" ? (
+          {active === "skills" && mayDrive ? (
             <button
               type="button"
               onClick={onInstallSkill}

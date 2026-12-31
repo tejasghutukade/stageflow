@@ -55,6 +55,11 @@ import { createPiAgentRuntime } from "../src/agents/runtime/piRuntime.js";
 import type { TurnHooks } from "../src/agents/runtime/types.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
+import { getCursorHostStatus } from "../src/agent/cursorProvider.js";
+import { openDefaultPiSession } from "../src/operatorAgent/piModel.js";
+import { runInHost, runWithOwner } from "../src/owner/context.js";
+import { claimSecretSource } from "../src/secrets/hostSecretSource.js";
+import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
 
 const CREDENTIAL_HOME_ENV = "STAGEFLOW_CREDENTIAL_HOME";
 
@@ -206,6 +211,80 @@ describe("cursor runtime API key (no process.env write)", () => {
       restoreEnv(CREDENTIAL_HOME_ENV, prev.credentialHome);
       restoreEnv("STAGEFLOW_CURSOR_EXTENSION", prev.STAGEFLOW_CURSOR_EXTENSION);
       restoreEnv("STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS", prev.STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS);
+      resetGlobalStageflowHomeForTests();
+    }
+  });
+
+  it("gives another owner's agent and Workshop sessions only their own Cursor key", async () => {
+    const data = await mkdtemp(path.join(tmpdir(), "sf-cursor-own-data-"));
+    const project = await mkdtemp(path.join(tmpdir(), "sf-cursor-own-proj-"));
+    const extensionPath = path.join(data, "fake-cursor-extension.js");
+    const saved = { ...process.env };
+    process.env.STAGEFLOW_HOME = data;
+    process.env[CREDENTIAL_HOME_ENV] = data;
+    process.env.CURSOR_API_KEY = "host-cursor-value";
+    delete process.env.CURSOR_API_KEY_FILE;
+    process.env.STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS = "1";
+    process.env.STAGEFLOW_CURSOR_EXTENSION = extensionPath;
+    resetGlobalStageflowHomeForTests();
+    await writeFile(extensionPath, "export default {};\n");
+
+    const hostOwner = { id: "host" };
+    const alice = { id: "alice" };
+    const bob = { id: "bob" };
+    const source = new MemorySecretSource();
+    await source.set(alice, "cursor", "api-key", "alice-cursor-value");
+    const release = claimSecretSource(source);
+    const modelAccess = { openModelRuntime: async () => ({ setRuntimeApiKey: mocks.setRuntimeApiKey }) as never };
+    const agentTurn = async (owner: { id: string }) => {
+      const runtime = createPiAgentRuntime({ owner, cwd: project, agentDir: path.join(data, "agent"), modelAccess });
+      await runtime.complete({
+        sessionId: `session-${owner.id}`,
+        projectRoot: project,
+        definition: definition({ model: { id: "cursor/auto" } }),
+        messages: [{ role: "user", text: "hi" }],
+        signal: new AbortController().signal,
+        onDelta: () => undefined,
+        hooks: hooks(),
+      });
+      await runtime.release?.(`session-${owner.id}`);
+    };
+    const workshopSession = async (owner: { id: string }) => {
+      const handle = await openDefaultPiSession(
+        {
+          cwd: project,
+          agentDir: path.join(data, "workshop"),
+          systemPrompt: "Help.",
+          toolNames: [],
+          customTools: [],
+          modelId: "cursor/auto",
+          authPath: path.join(data, "auth.json"),
+          owner,
+        },
+        modelAccess,
+      );
+      await handle.shutdown?.();
+    };
+    const asWork = <T>(owner: { id: string }, fn: () => Promise<T>) =>
+      runInHost(hostOwner, () => runWithOwner(owner, fn));
+
+    try {
+      for (const open of [agentTurn, workshopSession]) {
+        for (const [owner, key] of [[hostOwner, "host-cursor-value"], [alice, "alice-cursor-value"]] as const) {
+          mocks.setRuntimeApiKey.mockClear();
+          await asWork(owner, () => open(owner));
+          expect(mocks.setRuntimeApiKey.mock.calls).toEqual([["cursor", key]]);
+        }
+        mocks.setRuntimeApiKey.mockClear();
+        await expect(asWork(bob, () => open(bob))).rejects.toThrow("Cursor API key is missing");
+        expect(mocks.setRuntimeApiKey).not.toHaveBeenCalled();
+      }
+      expect((await asWork(bob, () => getCursorHostStatus())).cursorApiKeyConfigured).toBe(false);
+      expect((await asWork(hostOwner, () => getCursorHostStatus())).cursorApiKeyConfigured).toBe(true);
+    } finally {
+      release();
+      for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+      Object.assign(process.env, saved);
       resetGlobalStageflowHomeForTests();
     }
   });

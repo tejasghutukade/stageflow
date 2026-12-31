@@ -13,6 +13,7 @@ import { loadPipelineOutcome } from "./loadPipeline.js";
 import type { PipelineListing } from "./listConfig.js";
 import { parseTaskFile } from "./loadTask.js";
 import { commitPackageFiles, contentHash, withPackageDirLock } from "./atomicWrite.js";
+import { callerMayWriteCatalogPath, HOST_CONFIG_FILE_REFUSAL } from "./hostConfigFileScope.js";
 import { renderCatalogYaml } from "./preserveCatalogYaml.js";
 import { stringifyTargetYaml } from "./printTargetYaml.js";
 import { readYamlObject } from "./readYamlObject.js";
@@ -104,7 +105,7 @@ export type DraftPackageWriteResult =
     }
   | {
       ok: false;
-      status: 400 | 404 | 409 | 422 | 500;
+      status: 400 | 403 | 404 | 409 | 422 | 500;
       error: string;
       code?: "FILE_CHANGED";
       fileHashes?: DraftFileHashes;
@@ -800,7 +801,7 @@ type DraftWriteFile = {
 async function resolveDraftWriteFiles(
   projectRoot: string,
   target: ResolvedDraftWrite,
-): Promise<{ ok: true; files: DraftWriteFile[] } | { ok: false; status: 400; error: string }> {
+): Promise<{ ok: true; files: DraftWriteFile[] } | { ok: false; status: 400 | 403; error: string }> {
   const { packageDirectory, draft, pipelineAbsPath, pipelineRelPath } = target;
   const toRel = (abs: string) => path.relative(projectRoot, abs).replace(/\\/g, "/");
   const files: DraftWriteFile[] = [
@@ -858,6 +859,9 @@ async function resolveDraftWriteFiles(
 
   const outside = files.find((file) => escapesConfinedRoot(projectRoot, file.absPath));
   if (outside) return { ok: false, status: 400, error: `File path escapes project root (${outside.relPath})` };
+  if (files.some((file) => !callerMayWriteCatalogPath(file.absPath))) {
+    return { ok: false, status: 403, error: HOST_CONFIG_FILE_REFUSAL };
+  }
 
   return { ok: true, files };
 }
@@ -1160,7 +1164,7 @@ export async function planDraftPackage(
   projectRoot: string,
   input: CreateDraftPackageInput,
   options: PlanDraftPackageOptions = {},
-): Promise<({ ok: true } & DraftPlanResult) | { ok: false; status: 400; error: string }> {
+): Promise<({ ok: true } & DraftPlanResult) | { ok: false; status: 400 | 403; error: string }> {
   const resolved = resolveDraftWriteTarget(projectRoot, input);
   if (!resolved.ok) return resolved;
   const writeFiles = await resolveDraftWriteFiles(projectRoot, resolved.value);

@@ -303,7 +303,7 @@ export class EmailSource implements TriggerSourcePort {
 
     let password: string | undefined;
     try {
-      password = await resolveTriggerSecret(group.config.secretRef, { env: this.env, secrets: this.secrets });
+      password = await resolveTriggerSecret(group.config.secretRef, { env: this.env, secrets: this.secrets, owner: this.owner });
     } catch (err) {
       this.logError(
         `email: failed to read secret "${group.config.secretRef}" for mailbox "${mailboxKey}": ${errMsg(err)}`,

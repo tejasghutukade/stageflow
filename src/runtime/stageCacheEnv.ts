@@ -1,3 +1,5 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
+import { ownerSecretsDirName } from "../secrets/fileSecretSource.js";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -42,4 +44,11 @@ export function ensureStageCacheDirs(
 
 export function resetStageCacheDirsForTests(): void {
   cacheEnsured = false;
+}
+
+/** The `HOME` of an owner's agent shells on a Host where the Host's own `HOME` is not theirs to read. */
+export function ensureOwnerShellHome(stageflowHome: string, owner: OwnerScope): string {
+  const home = path.join(stageflowHome, "owners", ownerSecretsDirName(owner), "home");
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  return home;
 }

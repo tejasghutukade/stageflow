@@ -38,7 +38,14 @@
  * environment/auth (ANTHROPIC_API_KEY or a logged-in session) — the same
  * story as running `claude` by hand.
  */
-import { query, type ModelUsage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import path from "node:path";
+import {
+  query,
+  type HookCallback,
+  type ModelUsage,
+  type Options,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { isAdvancingEnvelope } from "../envelope/check.js";
 import type { EmitCapture } from "../tools/emitStageEnvelope.js";
 import {
@@ -61,6 +68,7 @@ import {
   type AskOperatorCapture,
 } from "./claudeTools.js";
 import { claudeFunctionToolReason, functionCatalogRoot, resolveFunctionTools } from "../functions/toolCall.js";
+import { createLocalToolExecutor } from "../toolExecutor/local.js";
 import { createClaudeActivityMapper } from "./claudeActivity.js";
 import {
   contentLeakedToolCall,
@@ -73,7 +81,8 @@ import {
 } from "./stageTurnDriver.js";
 import { readActivityVerbose } from "./activity.js";
 import { readCheckoutAgentsContext } from "./checkoutContext.js";
-import { composeStageUserPrompt } from "./piAdapter.js";
+import { browserNeedsBash, composeStageUserPrompt, stageArtifactNameHint } from "./piAdapter.js";
+import { stageBuiltinToolNames } from "../tools/stageToolNames.js";
 import { bindableFunctionsFromAttachments } from "../artifacts/bindable.js";
 import { appendArtifactPublishPrompt } from "../tools/publishArtifact.js";
 import {
@@ -107,7 +116,50 @@ import { addModelUsage, emptyStageUsage, type StageUsage } from "../types/usage.
 import { inProcessBrowserEnv, sandboxBrowserEnv } from "../runtime/sandboxContainer.js";
 
 /** Built-in tool allowlist, mirroring Pi's sealed-session base set (read/bash/write/edit). */
-const CLAUDE_BUILTIN_TOOLS = ["Read", "Write", "Edit", "Bash"];
+const CLAUDE_BUILTIN_TOOLS = [
+  ["read", "Read", SANDBOX_READ_TOOL_NAME],
+  ["write", "Write", SANDBOX_WRITE_TOOL_NAME],
+  ["edit", "Edit", SANDBOX_EDIT_TOOL_NAME],
+  ["bash", "Bash", SANDBOX_BASH_TOOL_NAME],
+] as const;
+
+/** What the Claude backend calls the built-in tools; the search tools keep their names. */
+const CLAUDE_TOOL_DISPLAY_NAMES = { read: "Read", write: "Write", edit: "Edit", bash: "Bash" } as const;
+
+function claudeBuiltins(input: StageRunInput) {
+  const allowed = stageBuiltinToolNames(input.builtinTools);
+  return CLAUDE_BUILTIN_TOOLS.filter(([name]) => allowed.includes(name));
+}
+
+/**
+ * The SDK runs Read and Edit itself, so a path with no file is answered before the call: an artifact's bare name is
+ * denied with the hint that names the artifact tool.
+ */
+function artifactNameHooks(input: StageRunInput): Pick<Options, "hooks"> {
+  const names = claudeBuiltins(input).map(([, sdkName]) => sdkName as string);
+  const matched = ["Read", "Edit"].filter((name) => names.includes(name));
+  if (matched.length === 0 || input.roots.containerName !== undefined) return {};
+  const hint = stageArtifactNameHint(input, WRITE_STAGE_ARTIFACT_TOOL_NAME);
+  const executor = createLocalToolExecutor({
+    workspace: { owner: input.owner, id: input.roots.runWorkspaceDir, root: input.roots.cwd },
+  });
+  const exists = (file: string) =>
+    executor.access(path.resolve(input.roots.cwd, file)).then(
+      () => true,
+      () => false,
+    );
+  const check: HookCallback = async (hookInput) => {
+    if (hookInput.hook_event_name !== "PreToolUse") return {};
+    const requested = (hookInput.tool_input as { file_path?: unknown } | undefined)?.file_path;
+    if (typeof requested !== "string" || (await exists(requested))) return {};
+    const reason = await hint(requested);
+    if (reason === undefined) return {};
+    return {
+      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
+    };
+  };
+  return { hooks: { PreToolUse: [{ matcher: matched.join("|"), hooks: [check] }] } };
+}
 
 type Preflight = { ok: true; model: string } | { ok: false; reason: string };
 
@@ -161,6 +213,10 @@ async function preflight(input: StageRunInput): Promise<Preflight> {
       ok: false,
       reason: `stage declares skill "${input.stage.skill}"; the claude agent backend does not support skills yet`,
     };
+  }
+  const browserRefusal = browserNeedsBash(input);
+  if (browserRefusal !== undefined) {
+    return { ok: false, reason: browserRefusal };
   }
   if (input.stage.channels?.length) {
     return {
@@ -401,9 +457,11 @@ async function runTurn(
             },
           }
         : {}),
+      ...(input.builtinTools !== undefined ? { builtinTools: input.builtinTools } : {}),
       ...(containerName !== undefined
         ? {
             sandboxBash: {
+              missingFileHint: stageArtifactNameHint(input, WRITE_STAGE_ARTIFACT_TOOL_NAME),
               owner: input.owner,
               containerName,
               dockerBin: input.roots.containerDockerBin,
@@ -442,7 +500,8 @@ async function runTurn(
         },
         settingSources: [],
         settings: { autoCompactEnabled: true },
-        tools: CLAUDE_BUILTIN_TOOLS,
+        tools: claudeBuiltins(input).map(([, sdkName]) => sdkName),
+        ...artifactNameHooks(input),
         mcpServers: { [STAGEFLOW_MCP_SERVER_NAME]: mcpServer, ...passedServers },
         permissionMode: "bypassPermissions",
         allowDangerouslySkipPermissions: true,
@@ -454,12 +513,9 @@ async function runTurn(
           : {}),
         ...(containerName !== undefined
           ? {
-              toolAliases: {
-                Bash: SANDBOX_BASH_TOOL_NAME,
-                Read: SANDBOX_READ_TOOL_NAME,
-                Write: SANDBOX_WRITE_TOOL_NAME,
-                Edit: SANDBOX_EDIT_TOOL_NAME,
-              },
+              toolAliases: Object.fromEntries(
+                claudeBuiltins(input).map(([, sdkName, sandboxName]) => [sdkName, sandboxName]),
+              ),
             }
           : {}),
       },
@@ -771,6 +827,7 @@ export class ClaudeAgentAdapter implements StagePort {
           EMIT_STAGE_ENVELOPE_TOOL_NAME,
           undefined,
           WRITE_STAGE_ARTIFACT_TOOL_NAME,
+          CLAUDE_TOOL_DISPLAY_NAMES,
         );
         const outcome = await runTurn(
           input,

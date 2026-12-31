@@ -17,12 +17,19 @@ export function runInHost<T>(hostOwner: OwnerScope, fn: () => T): T {
 }
 
 /**
- * True when the current work serves an owner other than the serving Host's owner. Catalog paths are then held inside
- * their root after links are followed. A single-owner Host is never confined.
+ * True when the work serves an owner (`of`, else the current one) other than the serving Host's owner. Catalog paths
+ * are then held inside their root after links are followed, and the Host's environment and secret files are not used
+ * for it. A single-owner Host is never confined.
  */
-export function isConfinedOwner(): boolean {
+export function isConfinedOwner(of?: OwnerScope): boolean {
   const { owner, hostOwnerId } = storage.getStore() ?? {};
-  return owner !== undefined && hostOwnerId !== undefined && owner.id !== hostOwnerId;
+  const id = of?.id ?? owner?.id;
+  return id !== undefined && hostOwnerId !== undefined && id !== hostOwnerId;
+}
+
+/** The serving Host's owner id, to hand to a child process that runs its work. Undefined outside a Host. */
+export function servingHostOwnerId(): string | undefined {
+  return storage.getStore()?.hostOwnerId;
 }
 
 export function runWithWorkshopRoots<T>(workshop: WorkshopRoots, fn: () => T): T {

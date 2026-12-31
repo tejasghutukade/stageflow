@@ -3,6 +3,7 @@ import { LuCheck, LuUserCheck, LuX } from "react-icons/lu";
 import { AgentApiError, agentsApi, type AgentApproval } from "../../api/agents";
 import { approvalPartHeadline, parseUiPartApproval, UI_PART_KIND_APPROVAL } from "../../../../src/artifacts/uiPartApproval.ts";
 import { lookupUiPart, registerUiPart, type UiPartRendererProps } from "./registry";
+import { useMay } from "../../access";
 
 const RISK_LABEL: Record<"read" | "write" | "destructive" | "external", string> = {
   read: "Read-only",
@@ -12,6 +13,7 @@ const RISK_LABEL: Record<"read" | "write" | "destructive" | "external", string> 
 };
 
 function ApprovalPart({ part, context }: UiPartRendererProps) {
+  const mayDrive = useMay("drive");
   const parsed = parseUiPartApproval(part);
   const [approval, setApproval] = useState<AgentApproval | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,7 +47,7 @@ function ApprovalPart({ part, context }: UiPartRendererProps) {
 
   const status = localStatus ?? approval?.status ?? card.status ?? "pending";
   const pending = status === "pending";
-  const interactive = Boolean(context.chat) && pending;
+  const interactive = mayDrive && Boolean(context.chat) && pending;
 
   async function decide(decision: "approve" | "deny") {
     if (!context.chat || busy || !pending) return;

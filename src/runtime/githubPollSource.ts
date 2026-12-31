@@ -519,7 +519,7 @@ export class GithubPollSource implements TriggerSourcePort {
     const secretRef = firstSecretRef(matches) ?? DEFAULT_GITHUB_TOKEN_SECRET;
     let token: string | undefined;
     try {
-      token = await resolveTriggerSecret(secretRef, { env: this.env, secrets: this.secrets });
+      token = await resolveTriggerSecret(secretRef, { env: this.env, secrets: this.secrets, owner: this.owner });
     } catch (err) {
       this.logError(
         `github poll: failed to read secret "${secretRef}" for repo "${repo}": ${

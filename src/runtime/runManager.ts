@@ -2,7 +2,7 @@ import { isPathWithin, realpathOfNearest } from "../agents/projectRoot.js";
 import type { OwnerRoots } from "../agents/ownerRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
 import { catalogPolicy, checkoutPermit } from "../config/catalogPolicy.js";
-import { getRequestOwner, runWithOwner } from "../owner/context.js";
+import { getRequestOwner, runInHost, runWithOwner } from "../owner/context.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { randomUUID } from "node:crypto";
 import { hostWorkRefusal } from "./hostWorkGate.js";
@@ -484,6 +484,18 @@ function outsideRunRoot(root: string, files: Array<string | undefined>): Extract
   return { ok: false, reason: "The pipeline and task must be inside the project root", status: 400, code: "project_root_not_owned" };
 }
 
+/** Public `RunManager` methods that run stages for the calling owner and do not name it. */
+const CALLER_WORK = [
+  "rerun",
+  "retryStage",
+  "retryStageUntilStop",
+  "resumeTimedOutStage",
+  "recoverManualStage",
+  "recoverManualStageUntilStop",
+  "deliverAnswer",
+  "decideFeedbackLoop",
+] as const satisfies ReadonlyArray<keyof RunManager>;
+
 export class RunManager {
   private readonly submissionsInFlight = new Map<string, { requestHash: string; result: Promise<StartRunOnceResult> }>();
   private readonly active = new Map<string, ActiveEntry>();
@@ -522,8 +534,9 @@ export class RunManager {
   private a2aStore: A2aStorage | undefined;
   private readonly hitl: StageHitlController;
   private readonly nextEngine = new NextEngineHost(
-    (owner, runId) => this.loadNextEngineContext(owner, runId),
+    (owner, runId) => this.asRunOwner(owner, () => this.loadNextEngineContext(owner, runId)),
     (store) => this.runEvents(store),
+    (owner, turn) => this.asRunOwner(owner, turn),
   );
   private readonly attachedWaiting = new Set<string>();
   private readonly retryCoordinator = new RunRetryCoordinator();
@@ -641,6 +654,19 @@ export class RunManager {
       store: options.store,
       seams: options.seams,
     });
+    this.holdCallerWork();
+  }
+
+  /**
+   * Makes what a caller asks of a run work of the Host serving the store, also when an embedding Host calls outside
+   * a request, so an owner other than the Host owner is held to its limits.
+   */
+  private holdCallerWork(): void {
+    const methods = this as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    for (const name of CALLER_WORK) {
+      const run = methods[name]!.bind(this);
+      methods[name] = (...args) => this.asRunOwner(this.callerOwner(), () => run(...args));
+    }
   }
 
   getMaxConcurrent(): number {
@@ -1278,7 +1304,7 @@ export class RunManager {
         await this.options.store.updateStageExecution(owner, runId, stageId, attempt, {
           auto_resume_count: execution.auto_resume_count + 1,
         });
-        const result = await runWithOwner(owner, () =>
+        const result = await this.asRunOwner(owner, () =>
           this.resumeTimedOutStage(runId, stageId, {
             source: "auto",
           }),
@@ -1313,7 +1339,7 @@ export class RunManager {
       const meta = await this.options.store.readRunMeta(owner, runId).catch(() => undefined);
       if (meta?.engine === "next") continue;
       try {
-        if (await this.tryResumeStalledSchedule(owner, runId)) {
+        if (await this.asRunOwner(owner, () => this.tryResumeStalledSchedule(owner, runId))) {
           resumed.push({ runId });
         }
       } catch (err) {
@@ -1942,7 +1968,13 @@ export class RunManager {
     submission?: RunSubmission,
   ): Promise<StartRunResult> {
     // Starting a run is the run owner's work wherever it comes from (request, trigger, A2A, email).
-    return runWithOwner(input.owner, () => this.startRunAsOwner(input, submission));
+    return this.asRunOwner(input.owner, () => this.startRunAsOwner(input, submission));
+  }
+
+  /** Runs `fn` as work of the run's owner on the Host that serves the store, so another owner is held to its limits. */
+  private asRunOwner<T>(owner: OwnerScope, fn: () => T): T {
+    const hostOwner = catalogPolicy(this.options.store)?.hostOwner;
+    return hostOwner === undefined ? runWithOwner(owner, fn) : runInHost(hostOwner, () => runWithOwner(owner, fn));
   }
 
   private async startRunAsOwner(
@@ -2978,6 +3010,7 @@ export class RunManager {
           attempt,
           secrets: resumedStage?.secrets,
           hostEnv: process.env,
+          owner,
           logContext: { run_id: runId, stage_id: stageId },
         });
       } catch (err) {
@@ -3244,7 +3277,7 @@ export class RunManager {
     opaqueAnswer: OpaqueAnswer,
   ): Promise<{ ok: boolean; reason?: string }> {
     try {
-      return await runWithOwner(owner, () => resumeReconstructAndContinue({
+      return await this.asRunOwner(owner, () => resumeReconstructAndContinue({
         owner,
         runId,
         stageId,
@@ -3951,7 +3984,8 @@ export class RunManager {
         this.queuedIds.delete(next.entry.runId);
         let outcome: Awaited<ReturnType<RunManager["startDequeuedAdmission"]>>;
         try {
-          outcome = await this.startDequeuedAdmission(next, blockedCallers);
+          // The drain runs in whatever work freed the slot; the queued run starts as its own owner's.
+          outcome = await this.asRunOwner(next.owner, () => this.startDequeuedAdmission(next, blockedCallers));
         } catch (err) {
           await this.releaseClaim(next, "removed");
           throw err;
@@ -4013,13 +4047,13 @@ export class RunManager {
     }
 
     if (!(await this.isProjectRootAvailable(next.entry.projectRoot))) {
-      await this.cancelRunAs(owner, runId, PROJECT_ROOT_UNAVAILABLE_REASON);
+      await this.cancelRun(runId, PROJECT_ROOT_UNAVAILABLE_REASON);
       return "cancelled";
     }
 
     const diskGate = await this.checkDiskFloorAdmission();
     if (diskGate !== undefined) {
-      await this.cancelRunAs(owner, runId, INSUFFICIENT_DISK_CANCEL_REASON);
+      await this.cancelRun(runId, INSUFFICIENT_DISK_CANCEL_REASON);
       return "cancelled";
     }
 
@@ -4069,9 +4103,7 @@ export class RunManager {
         callerId = pending.callerId ?? meta.caller_id ?? null;
         const loadedTask = loadTaskFromYamlOutcome(taskYaml, pending.taskLabel);
         if (!loadedTask.ok) {
-          await this.cancelRunAs(
-            owner,
-            runId,
+          await this.cancelRun(runId,
             loadedTask.issues[0]?.message ?? "Invalid task",
           );
           return "cancelled";
@@ -4084,9 +4116,7 @@ export class RunManager {
           `run ${runId} task`,
         );
         if (!loadedTask.ok) {
-          await this.cancelRunAs(
-            owner,
-            runId,
+          await this.cancelRun(runId,
             loadedTask.issues[0]?.message ?? "Invalid task",
           );
           return "cancelled";
@@ -4094,9 +4124,7 @@ export class RunManager {
         task = loadedTask.value;
         const bindingOutcome = resolveWorkspaceBinding(task, {});
         if (!bindingOutcome.ok) {
-          await this.cancelRunAs(
-            owner,
-            runId,
+          await this.cancelRun(runId,
             bindingOutcome.issues[0]?.message ?? "Invalid workspace binding",
           );
           return "cancelled";
@@ -4114,19 +4142,19 @@ export class RunManager {
         if (meta.pipeline_source === "inline") {
           const body = await this.options.store.readPipelineBody(owner, runId);
           if (body === null || body === "") {
-            await this.cancelRunAs(owner, runId, "pipeline_body unavailable after restart");
+            await this.cancelRun(runId, "pipeline_body unavailable after restart");
             return "cancelled";
           }
           try {
             pipeline = JSON.parse(body) as InlinePipelineDefinition;
           } catch {
-            await this.cancelRunAs(owner, runId, "pipeline_body invalid after restart");
+            await this.cancelRun(runId, "pipeline_body invalid after restart");
             return "cancelled";
           }
         } else if (meta.pipeline_path) {
           pipeline = normalizeCatalogPath(meta.pipeline_path);
         } else {
-          await this.cancelRunAs(owner, runId, "pipeline_path unavailable after restart");
+          await this.cancelRun(runId, "pipeline_path unavailable after restart");
           return "cancelled";
         }
         taskPath = meta.task_path;
@@ -4138,9 +4166,7 @@ export class RunManager {
         };
       }
     } catch (err) {
-      await this.cancelRunAs(
-        owner,
-        runId,
+      await this.cancelRun(runId,
         err instanceof Error ? err.message : String(err),
       );
       return "cancelled";
@@ -4253,14 +4279,9 @@ export class RunManager {
           : err instanceof Error
             ? err.message
             : String(err);
-      await this.cancelRunAs(owner, runId, reason);
+      await this.cancelRun(runId, reason);
       return "cancelled";
     }
-  }
-
-  /** Cancels a run as its owner, for Host work (the admission drain) that holds the owner but runs outside its context. */
-  private cancelRunAs(owner: OwnerScope, runId: string, reason: string): Promise<CancelRunResult> {
-    return runWithOwner(owner, () => this.cancelRun(runId, reason));
   }
 
   private clearReservation(provisionalId: string): void {

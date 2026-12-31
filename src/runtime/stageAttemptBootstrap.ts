@@ -1,3 +1,4 @@
+import { isConfinedOwner, runWithOwner } from "../owner/context.js";
 import { Cause, Effect, Exit } from "effect";
 import type { MemoryStorePort } from "../memory/store.js";
 import { ownerScope } from "../owner/ownerScope.js";
@@ -953,12 +954,16 @@ export async function openStageAttempt(
     input.trustWorkspaceConfig,
   );
 
+  // The Host's email accounts are its owner's alone.
+  if (input.stage.email?.length && runWithOwner(ownerScope(meta.ownerScope), isConfinedOwner)) {
+    return { ok: false, reason: "EMAIL_UNAUTHORIZED" };
+  }
   const hostEmail =
     process.env.SF_STAGE_WORKER !== "1" && input.stage.email?.length
-      ? (input.email ?? createEmailHost(input.factoryCwd ?? process.cwd()))
+      ? (input.email ?? createEmailHost(input.factoryCwd ?? process.cwd(), ownerScope(meta.ownerScope)))
       : undefined;
   if (hostEmail) {
-    try { validateStageEmailAccounts(hostEmail.accounts, input.stage); }
+    try { validateStageEmailAccounts(await hostEmail.accounts.open(), input.stage); }
     catch (error) {
       if (error instanceof EmailError) return { ok: false, reason: error.code };
       throw error;
@@ -969,7 +974,7 @@ export async function openStageAttempt(
       ? (input.channelHost ?? createChannelHost(input.factoryCwd ?? process.cwd(), { owner: ownerScope(meta.ownerScope) }))
       : undefined;
   if (hostChannels) {
-    try { validateStageChannelConnections(hostChannels, input.stage); }
+    try { validateStageChannelConnections(await hostChannels.open(), input.stage); }
     catch (error) {
       if (error instanceof ChannelError) return { ok: false, reason: error.code };
       throw error;

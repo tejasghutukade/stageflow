@@ -10,7 +10,7 @@ import {
 import { Type } from "typebox";
 import { createHostModelAccess } from "../../models/localModelAccess.js";
 import type { ModelAccess } from "../../models/modelAccess.js";
-import { requestOwnerOr } from "../../owner/context.js";
+import { requestOwnerOr, runWithOwner } from "../../owner/context.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
 import { collectMcpExtensionToolNames } from "../../agent/piAdapter.js";
 import { prepareProviderForSession } from "../../agent/piSessionAssembly.js";
@@ -20,6 +20,7 @@ import { createAgentToolExecutor, type AgentToolExecutor } from "./agentExecutor
 import {
   cursorCredentialMissingReason,
   isCursorModelRef,
+  cursorKeyEnv,
   readCursorApiKey,
 } from "../../agent/cursorProvider.js";
 import { findProviderSupport } from "../../agent/providerSupport.js";
@@ -243,7 +244,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
     const mcpServers = Object.keys(definition.tools.mcp);
     const resolvedMcp =
       mcpServers.length > 0
-        ? await resolveStageMcpServers({ projectRoot, allowlist: mcpServers, env: {}, scope: { kind: "agent" } })
+        ? await runWithOwner(owner, () => resolveStageMcpServers({ projectRoot, allowlist: mcpServers, env: {}, scope: { kind: "agent" } }))
         : undefined;
 
     const skillPaths: string[] = [];
@@ -284,7 +285,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       mcp: { servers: resolvedMcp, lifecycle: "lazy" },
       onModelRuntime: async (modelRuntime) => {
         if (!isCursorModelRef(modelId)) return;
-        const key = await readCursorApiKey(process.env, undefined, owner);
+        const key = await readCursorApiKey(cursorKeyEnv(owner), undefined, owner);
         if (!key) throw new AgentError("agent.backend_unavailable", cursorCredentialMissingReason());
         await modelRuntime.setRuntimeApiKey("cursor", key);
       },

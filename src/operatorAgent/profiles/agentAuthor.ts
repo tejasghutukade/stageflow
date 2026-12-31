@@ -22,8 +22,9 @@ import type {
 } from "../types.js";
 import { AGENT_AUTHOR_PLAYBOOK } from "./agentAuthorPlaybook.js";
 import { authorReadRefusal } from "./authorReadable.js";
-import { connectionsFilePath } from "../../channels/registry.js";
-import { loadConnectionsFile } from "../../channels/config.js";
+import { getRequestOwner } from "../../owner/context.js";
+import { parseStoredConnections } from "../../channels/config.js";
+import { hostConfigStore } from "../../config/hostConfigSelection.js";
 import { listSkills } from "../../config/listSkills.js";
 import { globalStageflowHome } from "../../project/globalHome.js";
 
@@ -284,8 +285,8 @@ const listAuthorCatalog: OperatorAgentTool = {
     if (!root) return { ok: false, content: null, error: "project root is not set" };
     let connections: Array<{ id: string; provider: string }> = [];
     try {
-      const loaded = loadConnectionsFile(connectionsFilePath(root));
-      connections = loaded.connections.map((entry) => ({ id: entry.id, provider: entry.provider }));
+      const text = await hostConfigStore({ cwd: root }).get(getRequestOwner(), "connections");
+      connections = (text === undefined ? [] : parseStoredConnections(text).connections).map((entry) => ({ id: entry.id, provider: entry.provider }));
     } catch {
       connections = [];
     }

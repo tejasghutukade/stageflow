@@ -19,7 +19,7 @@ async function registry(yaml: string | undefined, options: { env?: NodeJS.Proces
   const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
   roots.push(root);
   if (yaml !== undefined) await writeFile(path.join(root, "connections.yaml"), yaml);
-  return { root, registry: new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: options.env ?? {}, providers: options.providers ?? [fakeChannelProvider()] }) };
+  return { root, registry: await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: root, env: options.env ?? {}, providers: options.providers ?? [fakeChannelProvider()] }) };
 }
 function code(fn: () => unknown): { code?: string; detail?: unknown } {
   try { fn(); } catch (error) {
@@ -27,6 +27,10 @@ function code(fn: () => unknown): { code?: string; detail?: unknown } {
     return { code: "other" };
   }
   return {};
+}
+
+async function openCode(options: Parameters<typeof ChannelRegistry.open>[0]): Promise<{ code?: string; detail?: unknown }> {
+  return rejected(ChannelRegistry.open(options));
 }
 
 async function rejected(work: Promise<unknown>): Promise<{ code?: string; detail?: unknown }> {
@@ -52,7 +56,7 @@ describe("ChannelRegistry loading", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), base());
-    const r = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, scope: "tenant-1", env: {}, providers: [fakeChannelProvider()] });
+    const r = await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: root, scope: "tenant-1", env: {}, providers: [fakeChannelProvider()] });
     expect(r.list()[0]).toMatchObject({ displayName: "box", scope: "tenant-1" });
   });
 
@@ -60,7 +64,7 @@ describe("ChannelRegistry loading", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), base());
-    expect(code(() => new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, providers: [] })).code).toBe("CHANNEL_PROVIDER_UNSUPPORTED");
+    expect((await openCode({ owner: LOCAL_OWNER, cwd: root, providers: [] })).code).toBe("CHANNEL_PROVIDER_UNSUPPORTED");
   });
 
   it("rejects provider config the provider refuses", async () => {
@@ -68,7 +72,7 @@ describe("ChannelRegistry loading", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), yaml);
-    expect(code(() => new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider()] }))).toEqual({ code: "CHANNEL_INVALID_INPUT", detail: { connectionId: "box", field: "config" } });
+    expect((await openCode({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider()] }))).toEqual({ code: "CHANNEL_INVALID_INPUT", detail: { connectionId: "box", field: "config" } });
   });
 
   it.each([
@@ -78,7 +82,7 @@ describe("ChannelRegistry loading", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), `version: 1\nconnections:\n  - id: box\n    provider: fake\n    config: { inbox: a }\n${secrets}`);
-    expect(code(() => new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider()] }))).toEqual({ code: "CHANNEL_INVALID_INPUT", detail: { connectionId: "box", field } });
+    expect((await openCode({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider()] }))).toEqual({ code: "CHANNEL_INVALID_INPUT", detail: { connectionId: "box", field } });
   });
 });
 
@@ -90,7 +94,7 @@ describe("credentials", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), withCredential("photon", "photon-main"));
-    const r = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: { T: "tok", PID: "proj" }, providers: [fakeChannelProvider({ credentialProvider: "photon" })] });
+    const r = await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: root, env: { T: "tok", PID: "proj" }, providers: [fakeChannelProvider({ credentialProvider: "photon" })] });
     expect((await r.resolve("box")).credential?.secrets).toEqual({ projectId: "proj" });
     expect(r.list()[0]?.credential).toBe("photon-main");
   });
@@ -102,21 +106,21 @@ describe("credentials", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), yaml);
-    expect(code(() => new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider({ credentialProvider: "photon" })] })).code).toBe("CHANNEL_INVALID_INPUT");
+    expect((await openCode({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider({ credentialProvider: "photon" })] })).code).toBe("CHANNEL_INVALID_INPUT");
   });
 
   it("rejects a credential on a provider that takes none", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), withCredential("photon", "photon-main"));
-    expect(code(() => new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider()] })).code).toBe("CHANNEL_INVALID_INPUT");
+    expect((await openCode({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider()] })).code).toBe("CHANNEL_INVALID_INPUT");
   });
 
   it("requires a credential when the provider needs one", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), base());
-    expect(code(() => new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider({ credentialProvider: "photon" })] })).code).toBe("CHANNEL_INVALID_INPUT");
+    expect((await openCode({ owner: LOCAL_OWNER, cwd: root, providers: [fakeChannelProvider({ credentialProvider: "photon" })] })).code).toBe("CHANNEL_INVALID_INPUT");
   });
 });
 
@@ -135,7 +139,7 @@ describe("lookup and resolution", () => {
     const file = path.join(root, "token.txt");
     await writeFile(file, "from-file\n");
     const env: NodeJS.ProcessEnv = {};
-    const r = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env, providers: [fakeChannelProvider()] });
+    const r = await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: root, env, providers: [fakeChannelProvider()] });
     env.BOX_TOKEN = "first";
     expect((await r.resolve("box")).secrets.token).toBe("first");
     delete env.BOX_TOKEN;
@@ -149,7 +153,7 @@ describe("lookup and resolution", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), base());
-    const both = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: { BOX_TOKEN: "plain-secret-value", BOX_TOKEN_FILE: "/nope" }, providers: [fakeChannelProvider()] });
+    const both = await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: root, env: { BOX_TOKEN: "plain-secret-value", BOX_TOKEN_FILE: "/nope" }, providers: [fakeChannelProvider()] });
     const out = await rejected(both.resolve("box"));
     expect(out.code).toBe("CHANNEL_SECRET_UNAVAILABLE");
     try { await both.resolve("box"); } catch (error) { expect(JSON.stringify(error) + String(error)).not.toContain("plain-secret-value"); }
@@ -188,13 +192,13 @@ describe("owner", () => {
     await writeFile(path.join(root, "connections.yaml"), yaml);
     const source = createFileSecretSource({ credentialRoot: path.join(root, "cred"), home: path.join(root, "home") });
     await new ChannelSecretStore(source, LOCAL_OWNER).set("box-token", "tok");
-    const local = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: {}, providers: [fakeChannelProvider()], secretSource: source });
+    const local = await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: root, env: {}, providers: [fakeChannelProvider()], secretSource: source });
     expect(local.scope).toBe(path.resolve(root));
     expect((await local.resolve("box")).secrets.token).toBe("tok");
     // Another owner never reads the project's (or the Host's) connections: it has its own file.
     const tenant = ownerScope("tenant-9");
     const home = path.join(root, "home");
-    const other = new ChannelRegistry({ owner: tenant, cwd: root, env: { STAGEFLOW_HOME: home }, providers: [fakeChannelProvider()], secretSource: source });
+    const other = await ChannelRegistry.open({ owner: tenant, cwd: root, env: { STAGEFLOW_HOME: home }, providers: [fakeChannelProvider()], secretSource: source });
     expect(other.owner).toBe(tenant);
     expect(other.scope).toBe(path.resolve(root));
     expect(other.list()).toEqual([]);
@@ -211,15 +215,15 @@ describe("owner", () => {
     await writeFile(file, yaml.replace("store:box-token", "env:BOX_TOKEN"));
     const source = createFileSecretSource({ credentialRoot: path.join(root, "cred"), home });
     const env = { STAGEFLOW_HOME: home, BOX_TOKEN: "host-token" };
-    const local = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
+    const local = await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
     expect(local.list()).toEqual([]);
-    const other = new ChannelRegistry({ owner: tenant, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
+    const other = await ChannelRegistry.open({ owner: tenant, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
     expect(other.list().map((connection) => connection.id)).toEqual(["box"]);
     // The Host's environment is not this owner's: an env: reference never resolves.
     expect((await rejected(other.resolve("box"))).code).toBe("CHANNEL_SECRET_UNAVAILABLE");
     await writeFile(file, yaml);
     await new ChannelSecretStore(source, tenant).set("box-token", "tenant-tok");
-    const reread = new ChannelRegistry({ owner: tenant, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
+    const reread = await ChannelRegistry.open({ owner: tenant, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
     expect((await reread.resolve("box")).secrets.token).toBe("tenant-tok");
   });
 });

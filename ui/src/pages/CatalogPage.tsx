@@ -9,6 +9,7 @@ import { InstallSkillDialog } from "../redesign/catalog/InstallSkillDialog";
 import { NewStageDialog } from "../redesign/catalog/NewStageDialog";
 import type { NewStageInitial } from "../redesign/catalog/catalogStageModel";
 import { useHotkeys } from "../redesign/keys";
+import { useMay } from "../access";
 
 export function CatalogPage({
   tab = "stages",
@@ -49,6 +50,7 @@ function CatalogPageMain({
   tab: CatalogTabId;
   skillName?: string;
 }) {
+  const mayDrive = useMay("drive");
   const [query, setQuery] = useState("");
   const [stageDialog, setStageDialog] = useState<{
     initial: NewStageInitial | null;
@@ -104,7 +106,7 @@ function CatalogPageMain({
       {
         key: "n",
         scope: "catalog",
-        when: () => tab === "stages" && stageDialog === null,
+        when: () => mayDrive && tab === "stages" && stageDialog === null,
         handler: (e) => {
           e.preventDefault();
           openNewStage();
@@ -113,7 +115,7 @@ function CatalogPageMain({
       {
         key: "i",
         scope: "catalog",
-        when: () => tab === "skills" && !installOpen && stageDialog === null,
+        when: () => mayDrive && tab === "skills" && !installOpen && stageDialog === null,
         handler: (e) => {
           e.preventDefault();
           openInstallSkill();

@@ -1,4 +1,4 @@
-import { createFauxCore, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -52,9 +52,11 @@ export async function project(prefix: string): Promise<string> {
 }
 
 /** Model access an embedding Host might give, served by a scripted fake: every call answers "hello back". */
-export function stubModelAccess(): ModelAccess {
+export function stubModelAccess(callsFirst?: string): ModelAccess {
   const faux = createFauxCore({ models: [{ id: MODEL, contextWindow: 100_000, maxTokens: 1000 }] });
-  faux.setResponses(Array.from({ length: 40 }, () => fauxAssistantMessage("hello back")));
+  const answers = Array.from({ length: 40 }, () => fauxAssistantMessage("hello back"));
+  if (callsFirst !== undefined) answers.unshift(fauxAssistantMessage([fauxToolCall(callsFirst, {})], { stopReason: "toolUse" }));
+  faux.setResponses(answers);
   return {
     async openModelRuntime() {
       const runtime = await ModelRuntime.create({ refreshOnCreate: false });

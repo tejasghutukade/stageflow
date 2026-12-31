@@ -38,6 +38,8 @@ Paste JSON accepts a full `.mcp.json` (`{ "mcpServers": { … } }`), a bare map 
 
 **Names:** 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit. `stageflow` is reserved. A console server with the same name as a project `.mcp.json` server **wins**.
 
+With the Host capability `local_tool_servers` switched off, `command` servers are refused, and so are URL servers that run a command or read the Host's environment, for every owner: see [MCP entries with `local_tool_servers` off](host-capabilities.md#mcp-entries-with-local_tool_servers-off).
+
 **Never allowed:**
 
 - A `url` pointing at a link-local or cloud-metadata address (for example `169.254.169.254`).
@@ -142,7 +144,7 @@ All routes take the same control token as the rest of `/api`. Names in paths are
 | `POST /api/project-mcp/:name/oauth/start` | `{ name, … }` with the address to open | 200; 400 `not_http`, `blocked_url`, `flow_failed`; 404; 409; 500 `store_unavailable` |
 | `POST /api/project-mcp/:name/oauth/complete` | Body `{ input }`: the full redirected address | 200; 400 `invalid_body`, `invalid_input`, `flow_failed`; 404; 409; 500 |
 
-OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / `invalid_input` / `blocked_url` 400, `host_state_corrupt` 409, `store_unavailable` 500, `secret_store_unavailable` 503.
+OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / `invalid_input` / `blocked_url` 400, `host_state_corrupt` 409, `store_unavailable` 500, `secret_store_unavailable` 503, `config_store_unavailable` 503, `config_conflict` 409, `local_owner_only` 403.
 
 ## Troubleshooting
 
@@ -157,5 +159,8 @@ OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / 
 | `sf validate`: `stage.unknown_secret` | The name is neither a console secret nor a registered Host secret ([Stage secrets](yaml-catalog.md#stage-secrets)) |
 | 409 `host_state_corrupt` | `mcp/.mcp.json`, `secrets/mcp-secrets.json` or the OAuth store is unreadable or the wrong shape. Fix or remove the named file; nothing was changed |
 | 503 `secret_store_unavailable` | The Host keeps its secrets in the embedder's own store (`createHost({ secrets })`), and that store could not be read. Nothing was changed; try again |
-| 403 `host_owner_only` | On a Host serving several owners, only the Host's owner can save, import or remove console servers, because every owner shares them. Add the server to your project's `.mcp.json` |
+| 403 `host_owner_only` | On a Host serving several owners, only the Host owner may use a server that runs a command on the Host or reads its environment. Use a URL server with its own headers ([MCP servers of several owners](embedding-a-host.md#mcp-servers-of-several-owners)) |
+| 400 `unsupported_auth` | On a Host serving several owners, another owner than the Host owner saved `bearerToken`, `auth` or `oauth`. Send the token in an `Authorization` header |
+| 403 `local_owner_only` | On a Host serving several owners, only the local owner signs in to a server. Send a token in an `Authorization` header ([MCP servers of several owners](embedding-a-host.md#mcp-servers-of-several-owners)) |
+| 409 `config_conflict`, 503 `config_store_unavailable` | The Host keeps console servers in the embedder's store (`createHost({ stores: { config } })`), which changed during the save or could not be reached. Nothing was changed; try again |
 | Server was saved but an agent warns `agent.mcp_server_unknown` | The name in the agent's `tools.mcp` differs from the saved name (names are case-sensitive) |

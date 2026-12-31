@@ -11,6 +11,7 @@ import { DiffDialog, diffText, YamlDialog } from "../editor/Dialogs";
 import { useSectionSpy } from "../editor/useSectionSpy";
 import { changedFields, changedSections, webChatLink } from "../model/definition";
 import { useAgentDetail, useDefinitionValidation, useEditorOptions } from "../model/hooks";
+import { useMay } from "../../../access";
 import { Button, ChangedDot, PageFooter } from "../ui"
 import { PageHeader } from "../../shell/PageHeader";;
 
@@ -23,6 +24,7 @@ function summaryFor(labels: string[]): string {
 }
 
 function EditView({ initial, onReload }: { initial: AgentDetail & { definition: AgentDefinition }; onReload: () => Promise<void> }) {
+  const mayDrive = useMay("drive");
   const [detail, setDetail] = useState(initial);
   const saved = detail.definition;
   const [draft, setDraft] = useState<AgentDefinition>(saved);
@@ -77,7 +79,7 @@ function EditView({ initial, onReload }: { initial: AgentDetail & { definition: 
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        void onSave();
+        if (mayDrive) void onSave();
       }
     };
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -89,7 +91,7 @@ function EditView({ initial, onReload }: { initial: AgentDetail & { definition: 
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("beforeunload", onBeforeUnload);
     };
-  }, [dirty, onSave]);
+  }, [dirty, onSave, mayDrive]);
 
   async function onToggle() {
     try {

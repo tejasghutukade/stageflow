@@ -28,6 +28,7 @@ import { isAgentRun } from "../agentRun";
 import { useAllResultsFor, useResultsPage } from "./useResultsData";
 import { BUCKETS, BUCKET_LABEL, bucketChip, caseIdsForSuggestionFilter, suggestionByCase, suggestionFilterActive } from "./triageModel";
 import type { EvalBucket, EvalSuggestion } from "../../../api/evalTypes";
+import { useMay } from "../../../access";
 
 const SELECT =
   "h-8 rounded-lg border border-[var(--sf-hairline-strong)] bg-[var(--sf-panel)] px-2 text-[13px] text-[var(--sf-text-1)]";
@@ -49,6 +50,7 @@ export function CasesTab({
   onOpen: (caseId: string) => void;
   suggestions: EvalSuggestion[];
 }) {
+  const mayDrive = useMay("drive");
   const [paging, setPaging] = useState<Paging>(FIRST_PAGE);
   const [search, setSearch] = useState(filter.q);
   const [labeling, setLabeling] = useState(false);
@@ -171,7 +173,7 @@ export function CasesTab({
                 </option>
               ))}
             </select>
-            {labelNeeded ? (
+            {labelNeeded && mayDrive ? (
               <button
                 type="button"
                 className="flex h-8 items-center rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] text-[var(--sf-ground)]"

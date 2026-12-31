@@ -16,6 +16,7 @@ import { defaultSpanId, filterCounts, KIND_LABEL, kindGroup, type FilterId } fro
 import { SpanPanel } from "./SpanPanel";
 import { AgentSessionEvalBanner } from "../../evals/AgentSessionEvalBanner";
 import { Waterfall } from "./traceViews";
+import { useMay } from "../../../access";
 
 type Tab = "steps" | "waterfall" | "messages" | "logs" | "config";
 
@@ -67,6 +68,7 @@ function StatusChip({ run }: { run: RunView }) {
 }
 
 export function AgentRunPage({ agentId, sessionId, runId }: { agentId: string; sessionId: string; runId: string }) {
+  const mayDrive = useMay("drive");
   const [name, setName] = useState(agentId);
   const [tab, setTab] = useState<Tab>("steps");
   const [filter, setFilter] = useState<FilterId>("all");
@@ -223,12 +225,16 @@ export function AgentRunPage({ agentId, sessionId, runId }: { agentId: string; s
               <span className="text-xs leading-normal text-[var(--sf-text-2)]">{notice.detail}</span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <Button disabled={resending} onClick={() => void fixDelivery("resend")}>
-                Resend
-              </Button>
-              <Button disabled={resending} onClick={() => void fixDelivery("delivered")}>
-                Mark as delivered
-              </Button>
+              {mayDrive ? (
+                <Button disabled={resending} onClick={() => void fixDelivery("resend")}>
+                  Resend
+                </Button>
+              ) : null}
+              {mayDrive ? (
+                <Button disabled={resending} onClick={() => void fixDelivery("delivered")}>
+                  Mark as delivered
+                </Button>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -291,7 +297,7 @@ export function AgentRunPage({ agentId, sessionId, runId }: { agentId: string; s
             onSelectStep={setStepId}
             renderDetail={(step) =>
               step?.approval ? (
-                <ApprovalPane step={step} deciding={deciding} onDecide={(d) => void decide(d)} />
+                <ApprovalPane step={step} deciding={deciding || !mayDrive} onDecide={(d) => void decide(d)} />
               ) : step?.spanId ? (
                 <SpanPanel key={step.spanId} span={spans.find((s) => s.id === step.spanId) ?? null} spans={spans} onSelect={setSpanId} traceId={run.turn.traceId} />
               ) : null

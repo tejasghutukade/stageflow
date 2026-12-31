@@ -7,15 +7,17 @@ import { EmailAccounts, type EmailAccount } from "../src/email/accounts.js";
 import { EmailEvents, type ReceiveMailbox, type ReceiveOutcome } from "../src/email/events.js";
 import { messageRef } from "../src/email/messages.js";
 import { EmailError, type EmailReceivedEvent } from "../src/email/port.js";
+import { MemoryMailboxStore } from "../src/email/memoryMailboxStore.js";
+import { claimSendStores } from "../src/sends/storeSelection.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.useRealTimers(); });
 async function fixture(random = 1, afterPersist?: () => void, beforePersist?: () => void) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-email-recovery-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const accounts = new EmailAccounts(root);
+  const accounts = await new EmailAccounts(root).open();
   const connection = { host: "localhost", port: 993, username: "user", auth: { type: "password", secretRef: "env:SECRET" } };
-  const account = accounts.create({ displayName: "Inbox", address: "agent@example.com", imap: connection, smtp: connection, pollingIntervalMs: 1000, reconnectMaxDelayMs: 4000 });
+  const account = await accounts.create({ displayName: "Inbox", address: "agent@example.com", imap: connection, smtp: connection, pollingIntervalMs: 1000, reconnectMaxDelayMs: 4000 });
   let generation = "1";
   let uids = [7];
   let connectFault: EmailError | undefined;
@@ -95,7 +97,7 @@ for (const code of ["EMAIL_AUTH_FAILED", "EMAIL_TOKEN_EXPIRED"] as const) it(`pa
   await f.events.start(async () => {});
   expect(f.events.health()[0]).toMatchObject({ state: "failed", error: { code, retryable: false } });
   await vi.advanceTimersByTimeAsync(60000); expect(f.attempts()).toBe(1);
-  f.connectFault(); f.accounts.update(f.account.accountId, { displayName: "Updated" }); await settle();
+  f.connectFault(); await f.accounts.update(f.account.accountId, { displayName: "Updated" }); await settle();
   expect(f.events.health()[0].state).toBe("watching"); expect(f.attempts()).toBe(2);
 });
 
@@ -116,7 +118,7 @@ it("catches up after host restart and retains metadata faults", async () => {
   const f = await fixture(); const delivered: EmailReceivedEvent[] = [];
   await f.events.start(async event => { delivered.push(event); }); await f.events.stop();
   f.bad.add(8); f.arrive(8, 9);
-  const restarted = new EmailEvents(new EmailAccounts(f.root), f.connect);
+  const restarted = new EmailEvents(await new EmailAccounts(f.root).open(), f.connect);
   cleanups.push(() => restarted.stop());
   await restarted.start(async event => { delivered.push(event); });
   expect(delivered.map(value => value.message.subject)).toEqual(["Message 9"]);
@@ -145,7 +147,7 @@ it("faults old pending events on reset and never reroutes an old UID", async () 
 it("cancels a removed account retry and leaves no timers after stop", async () => {
   const f = await fixture(); f.connectFault(new EmailError("EMAIL_TIMEOUT", true));
   await f.events.start(async () => {});
-  f.accounts.remove(f.account.accountId); await settle();
+  await f.accounts.remove(f.account.accountId); await settle();
   expect(f.events.health()).toEqual([]);
   await vi.advanceTimersByTimeAsync(60000); expect(f.attempts()).toBe(1);
   await f.events.stop(); expect(vi.getTimerCount()).toBe(0);
@@ -190,7 +192,7 @@ it("keeps recovery active through persistent storage failure and retries from du
 it("keeps a second account active while the first consumer is failing", async () => {
   const f = await fixture();
   const { accountId: _id, scope: _scope, ...config } = f.account;
-  const second = f.accounts.create({ ...config, address: "second@example.com" });
+  const second = await f.accounts.create({ ...config, address: "second@example.com" });
   const delivered: EmailReceivedEvent[] = [];
   await f.events.start(async event => {
     delivered.push(event);
@@ -217,4 +219,73 @@ it("retries a failed acceptance persist with the same identity", async () => {
   await f.events.start(async event => { delivered.push(event); });
   expect(delivered.map(value => value.message.subject)).toEqual(["Message 8", "Message 8", "Message 9"]);
   expect(delivered[0].eventId).toBe(delivered[1].eventId);
+});
+
+it("keeps progress in an injected mailbox store, writes no file, and takes up another writer's progress after a conflict", async () => {
+  const store = new MemoryMailboxStore();
+  cleanups.push(async () => release());
+  const release = claimSendStores({ mailboxes: store });
+  const f = await fixture();
+  const received: string[] = [];
+  const consume = async (event: EmailReceivedEvent) => { received.push(event.message.subject!); };
+  await f.events.start(consume);
+  f.arrive(8); await vi.advanceTimersByTimeAsync(1000);
+  expect(received).toEqual(["Message 8"]);
+  expect(() => readFileSync(path.join(f.root, ".stageflow", "email-events.json"))).toThrow();
+
+  // Another writer moves on past message 9.
+  const stored = (await store.get(f.accounts.owner, f.accounts.scope))!;
+  const moved = JSON.parse(stored) as { progress: Record<string, { uid: number }> };
+  for (const progress of Object.values(moved.progress)) progress.uid = 9;
+  await store.put(f.accounts.owner, f.accounts.scope, JSON.stringify(moved), { expected: stored });
+  f.arrive(9, 10); await vi.advanceTimersByTimeAsync(10000);
+  expect(received).toEqual(["Message 8", "Message 10"]);
+});
+
+it("does not report a folder's progress saved when another folder's failed write is still being re-read", async () => {
+  const memory = new MemoryMailboxStore();
+  let failPut = false;
+  let holding = false;
+  let held: Promise<void> | undefined;
+  let release = () => {};
+  const reread = vi.fn();
+  cleanups.push(async () => unclaim());
+  const unclaim = claimSendStores({ mailboxes: {
+    async get(owner, scope) { if (holding) { reread(); await held; } return memory.get(owner, scope); },
+    async put(owner, scope, text, options) {
+      if (failPut) { failPut = false; holding = true; held = new Promise(resolve => { release = resolve; }); throw new Error("transient"); }
+      return memory.put(owner, scope, text, options);
+    },
+  } });
+  const f = await fixture();
+  vi.useRealTimers();
+  const account = await f.accounts.update(f.account.accountId, { folders: ["A", "B"], pollingIntervalMs: 60000 });
+  const boxes: Record<string, { generation: string; high: number; signal: () => void }> = {
+    A: { generation: "1", high: 1, signal: () => {} },
+    B: { generation: "1", high: 1, signal: () => {} },
+  };
+  const snapshots = vi.fn();
+  const events = new EmailEvents(f.accounts, async (_account, folder, signal) => {
+    const box = boxes[folder]!;
+    box.signal = signal;
+    return {
+      async snapshot() { snapshots(folder); return { generation: box.generation, high: box.high }; },
+      async next() { return undefined; },
+      async read() { return []; },
+      close() {},
+    };
+  }, { random: () => 0 });
+  cleanups.push(() => events.stop());
+  await events.start(async () => {});
+  const generation = async () => (JSON.parse((await memory.get(f.accounts.owner, f.accounts.scope))!) as { progress: Record<string, { generation: string }> })
+    .progress[JSON.stringify([account.accountId, "B"])]!.generation;
+  failPut = true;
+  boxes.A!.high = 2; boxes.A!.signal();
+  await expect.poll(() => reread.mock.calls.length).toBe(1);
+  snapshots.mockClear();
+  boxes.B!.generation = "2"; boxes.B!.signal();
+  await expect.poll(() => snapshots.mock.calls.length).toBe(1);
+  await new Promise(resolve => setImmediate(resolve));
+  holding = false; release();
+  await expect.poll(generation, { timeout: 4000 }).toBe("2");
 });

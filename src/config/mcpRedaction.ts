@@ -277,6 +277,8 @@ export function collectSecretValues(entry: Record<string, unknown>): string[] {
       if (bare !== v) add(bare);
     }
   }
+  if (typeof entry.bearerToken === "string") add(entry.bearerToken);
+  if (isPlainObject(entry.oauth) && typeof entry.oauth.clientSecret === "string") add(entry.oauth.clientSecret);
   if (typeof entry.url === "string") {
     const { secrets } = extractSecrets({ url: entry.url }, (k) => `S_${k}`);
     Object.values(secrets).forEach(add);

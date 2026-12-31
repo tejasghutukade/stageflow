@@ -40,7 +40,11 @@ let store: FakeStore;
 let validated: string[];
 let failValidate: boolean;
 const edits = () => new ConnectionEdits({
-  file: () => file,
+  read: () => readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }),
+  write: text => writeFile(file, text),
   store,
   validate: text => { validated.push(text); if (failValidate) throw new ChannelError("CHANNEL_INVALID_INPUT"); },
 });

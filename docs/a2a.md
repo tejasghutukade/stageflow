@@ -73,7 +73,7 @@ An opted-in caller (`allow_run_stage: true`) has **shell on the Host** (the same
 
 ### Management API
 
-All routes are under `/api/a2a` on the Host. They use the same control tokens as the other Host API routes: `GET` needs the `read` scope, every other method needs `drive`. Errors are `{ "error": "<message>", "code": "<code>" }`. Bodies are JSON, up to 64 KiB.
+All routes are under `/api/a2a` on the Host. They use the same control tokens as the other Host API routes: `GET` needs the `read` scope, every other method needs `manage` (the control token and named tokens are `manage`). Errors are `{ "error": "<message>", "code": "<code>" }`. Bodies are JSON, up to 64 KiB.
 
 | Method and path | Request | Response |
 |---|---|---|
@@ -95,6 +95,8 @@ All routes are under `/api/a2a` on the Host. They use the same control tokens as
 | `DELETE /api/a2a/publications/:id` | | `{ removed: true }` |
 
 A Publication is `{ id, name, description, project_root, pipeline, goal, repository?, ref?, allowed_callers, input_schema?, results: { stage, include_payload, artifacts }, caller_answerable_stages, pipeline_revision?, channel?, revision? }`. In the API, `project_root` is a catalog project (the id the console shows) and `pipeline` and `input_schema` are paths inside it; absolute paths and paths that leave the project are refused. A file you edited by hand can name a project folder that is not a catalog project; the API then shows that publication with `project_root: ""` and `root_unmanaged: true`, and never returns a server filesystem path (a file outside the project shows as `(outside project)`). `allowed_callers` must name existing callers. Each change is written to the file, loaded, and rolled back if the result does not load. Error messages from the API and `GET /api/a2a/status` show file paths relative to the project or the Host's data directory, or by file name only, never as server filesystem paths. `input_schema` set to `""` or `null` means the entry stage.
+
+Every route that changes the configuration answers `409 a2a_config_conflict` when the saved configuration changed while it was being edited; nothing is saved, so send the request again.
 
 Turning off is kept across restarts. While off, the routes that change callers or publications answer `409 a2a_not_enabled`; `POST /api/a2a/enable` removes `enabled: false` and loads the file again, which restores the callers, publications and tokens as they were. A file with `enabled: false` otherwise still validates.
 

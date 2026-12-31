@@ -232,7 +232,7 @@ describe("connection MCP tools against a local channel service", () => {
     try {
       const listed = await invoke(tools, "get_connection");
       expect(listed.isError).toBeUndefined();
-      expect(bodyOf(listed)).toEqual(service.list());
+      expect(bodyOf(listed)).toEqual(await service.list());
 
       const created = await invoke(tools, "save_connection", { mode: "create", ...createBody({ id: "box", displayName: "Box" }) });
       expect(created.isError).toBeUndefined();
@@ -248,7 +248,7 @@ describe("connection MCP tools against a local channel service", () => {
 
       const afterCreate = await invoke(tools, "get_connection");
       expect(JSON.stringify(afterCreate)).not.toContain(SECRET);
-      expect(bodyOf(afterCreate)).toEqual(service.list());
+      expect(bodyOf(afterCreate)).toEqual(await service.list());
       const summary = (bodyOf(afterCreate) as { connections: Array<{ secrets: Record<string, string> }> }).connections[0]!;
       expect(summary.secrets).toEqual({ token: "store" });
       expect(Object.values(summary.secrets).every((kind) => kind === "env" || kind === "store")).toBe(true);
@@ -326,7 +326,7 @@ describe("connection MCP tools against a local channel service", () => {
     deps.channels = service;
     const listed = await invoke(tools, "get_connection");
     expect(listed.isError).toBeUndefined();
-    expect(bodyOf(listed)).toEqual(service.list());
+    expect(bodyOf(listed)).toEqual(await service.list());
     const summary = (bodyOf(listed) as { connections: Array<{ secrets: Record<string, string> }> }).connections[0]!;
     expect(summary.secrets).toEqual({ token: "env" });
     expect(JSON.stringify(listed)).not.toContain("BOX_TOKEN");
@@ -338,7 +338,7 @@ describe("connection MCP tools against a local channel service", () => {
     expect(result.isError).toBe(true);
     expect(bodyOf(result)).toEqual({ error: "CHANNEL_INVALID_INPUT" });
     expect(JSON.stringify(result)).not.toContain(SECRET);
-    expect(service.list().connections).toEqual([]);
+    expect((await service.list()).connections).toEqual([]);
     await expect(stat(connectionsFilePath(home))).rejects.toThrow();
   });
 
@@ -352,7 +352,7 @@ describe("connection MCP tools against a local channel service", () => {
     expect(result.isError).toBeUndefined();
     expect(JSON.stringify(result)).not.toContain(SECRET);
     expect(bodyOf(result)).toMatchObject({ state: "failed", error: { code: "CHANNEL_CONNECTION_FAILED", retryable: true } });
-    expect(service.list().connections).toEqual([]);
+    expect((await service.list()).connections).toEqual([]);
     await expect(stat(connectionsFilePath(home))).rejects.toThrow();
   });
 });

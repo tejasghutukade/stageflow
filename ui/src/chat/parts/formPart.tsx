@@ -3,8 +3,10 @@ import { LuSend } from "react-icons/lu";
 import { parseUiPartForm, UI_PART_KIND_FORM, coerceFormValues, fillFormTemplate, formUiEventKey, validateFormValues } from "../../../../src/artifacts/uiPartForm.ts";
 import { lookupUiPart, registerUiPart, type UiPartRendererProps } from "./registry";
 import { postChatAction } from "./chatActions";
+import { useMay } from "../../access";
 
 function FormPart({ part, context }: UiPartRendererProps) {
+  const mayDrive = useMay("drive");
   const parsed = parseUiPartForm(part);
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [issues, setIssues] = useState<Record<string, string>>({});
@@ -12,7 +14,7 @@ function FormPart({ part, context }: UiPartRendererProps) {
   const [submitted, setSubmitted] = useState(false);
 
   const form = parsed.ok ? parsed.part : null;
-  const interactive = Boolean(context.chat) && !submitted;
+  const interactive = mayDrive && Boolean(context.chat) && !submitted;
 
   const fieldDefaults = useMemo(() => {
     if (!form) return {};

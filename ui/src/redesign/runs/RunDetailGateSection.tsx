@@ -14,6 +14,8 @@ import { liveViewHandoffUrl } from "../../liveView/handoff";
 import { GateAnswerPanel, type GateAnswerActions } from "../gate/GateAnswerPanel";
 import { GateDecisionBar } from "../inbox/GateDecisionBar";
 import { useHotkeys } from "../keys";
+import { ScopeGate } from "../../ScopeGate";
+import { useMay } from "../../access";
 
 function gatePromptAge(stage: StageSnapshot): string | undefined {
   for (let i = stage.events.length - 1; i >= 0; i -= 1) {
@@ -38,6 +40,7 @@ export function RunDetailGateSection({
   onAnswered?: () => void;
   onOpenArtifact?: (path: string) => void;
 }) {
+  const mayDrive = useMay("drive");
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState("");
   const [panelActions, setPanelActions] = useState<GateAnswerActions | null>(null);
@@ -71,7 +74,7 @@ export function RunDetailGateSection({
       {
         key: "1",
         scope: "run-detail-gate",
-        when: () => Boolean(showGate && panelActions && !panelActions.locked),
+        when: () => Boolean(mayDrive && showGate && panelActions && !panelActions.locked),
         handler: (e) => {
           e.preventDefault();
           void panelActions?.accept();
@@ -82,7 +85,8 @@ export function RunDetailGateSection({
         scope: "run-detail-gate",
         when: () =>
           Boolean(
-            showGate &&
+            mayDrive &&
+              showGate &&
               panelActions &&
               !panelActions.locked &&
               panelActions.canReject,
@@ -105,7 +109,7 @@ export function RunDetailGateSection({
         key: "mod+enter",
         scope: "run-detail-gate",
         allowInInput: true,
-        when: () => Boolean(showGate && panelActions && !panelActions.locked),
+        when: () => Boolean(mayDrive && showGate && panelActions && !panelActions.locked),
         handler: (e) => {
           e.preventDefault();
           void panelActions?.accept();
@@ -146,31 +150,33 @@ export function RunDetailGateSection({
           <span className="text-xs text-[#8b8f98]">holding 1 agent slot</span>
         ) : null}
       </header>
-      <div className="flex flex-col gap-2.5 p-3.5">
-        <GateAnswerPanel
-          run={run as unknown as RunSummary}
-          stageId={stage.stage_id}
-          pendingPrompt={pendingPrompt}
-          note={note}
-          onAnswered={onAnswered}
-          onRegisterActions={setPanelActions}
-          presentation="run-detail-inline"
-        />
-        <GateDecisionBar
-          layout="run-detail-inline"
-          note={note}
-          onNoteChange={setNote}
-          noteRef={noteRef}
-          onAccept={() => void panelActions?.accept()}
-          onReject={() => void panelActions?.reject()}
-          disabled={panelActions?.locked}
-          canReject={panelActions?.canReject ?? false}
-          acceptLabel={acceptLabel}
-          onOpenArtifact={
-            artifactPath && onOpenArtifact ? () => onOpenArtifact(artifactPath) : undefined
-          }
-        />
-      </div>
+      <ScopeGate need="drive">
+        <div className="flex flex-col gap-2.5 p-3.5">
+          <GateAnswerPanel
+            run={run as unknown as RunSummary}
+            stageId={stage.stage_id}
+            pendingPrompt={pendingPrompt}
+            note={note}
+            onAnswered={onAnswered}
+            onRegisterActions={setPanelActions}
+            presentation="run-detail-inline"
+          />
+          <GateDecisionBar
+            layout="run-detail-inline"
+            note={note}
+            onNoteChange={setNote}
+            noteRef={noteRef}
+            onAccept={() => void panelActions?.accept()}
+            onReject={() => void panelActions?.reject()}
+            disabled={panelActions?.locked}
+            canReject={panelActions?.canReject ?? false}
+            acceptLabel={acceptLabel}
+            onOpenArtifact={
+              artifactPath && onOpenArtifact ? () => onOpenArtifact(artifactPath) : undefined
+            }
+          />
+        </div>
+      </ScopeGate>
     </section>
   );
 }

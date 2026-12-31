@@ -33,8 +33,10 @@ import {
   type CaseTab,
 } from "./compareModel";
 import { useCompareData } from "./useCompareData";
+import { useMay } from "../../../access";
 
 export function ComparePage({ evalId, a, b }: { evalId: string; a?: number; b?: number }) {
+  const mayDrive = useMay("drive");
   const data = useCompareData(evalId, a, b);
   const [tab, setTab] = useState<CaseTab>("fixed");
   const [expanded, setExpanded] = useState(false);
@@ -84,13 +86,15 @@ export function ComparePage({ evalId, a, b }: { evalId: string; a?: number; b?: 
         {data.status === "empty" ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-5 py-12">
             <p className="text-[13px] text-[var(--sf-text-2)]">{EMPTY_STATE_TEXT}</p>
-            <button
-              type="button"
-              onClick={() => openRunDialog(evalId)}
-              className="flex h-8 items-center rounded-lg border border-[var(--sf-hairline-strong)] px-3 text-[13px] font-medium text-[var(--sf-text-1)]"
-            >
-              Run the eval
-            </button>
+            {mayDrive ? (
+              <button
+                type="button"
+                onClick={() => openRunDialog(evalId)}
+                className="flex h-8 items-center rounded-lg border border-[var(--sf-hairline-strong)] px-3 text-[13px] font-medium text-[var(--sf-text-1)]"
+              >
+                Run the eval
+              </button>
+            ) : null}
           </div>
         ) : null}
         {data.status === "ready" && view ? (

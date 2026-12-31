@@ -236,7 +236,8 @@ export function parsePublicationConfig(value: unknown): PublicationConfig {
 export class PublicationRegistry {
   constructor(
     readonly publicUrl: string,
-    readonly configPath: string,
+    /** Undefined when the configuration is not kept in a file. */
+    readonly configPath: string | undefined,
     private readonly publications: readonly Publication[],
     private readonly credentials: readonly { id: string; hash: Buffer; source: "store" | "env"; allow_run_stage: boolean }[],
   ) {}
@@ -283,21 +284,31 @@ export class PublicationRegistry {
   }
 }
 
-/** True when the file carries `enabled: false`: turned off by the operator, contents kept. */
-export async function isA2aConfigTurnedOff(configPath: string): Promise<boolean> {
-  const raw: unknown = parse(await readFile(configPath, "utf8"));
+/** True when the configuration carries `enabled: false`: turned off by the operator, contents kept. */
+export function isA2aConfigTurnedOff(text: string): boolean {
+  const raw: unknown = parse(text);
   return Boolean(raw && typeof raw === "object" && !Array.isArray(raw) && (raw as Record<string, unknown>).enabled === false);
 }
 
 export async function loadPublicationRegistry(
   configPath: string,
   env: NodeJS.ProcessEnv = process.env,
+  secrets?: SecretReader,
+  basePath = "",
+): Promise<PublicationRegistry> {
+  const absolute = await realpath(configPath);
+  return parsePublicationRegistry(await readFile(absolute, "utf8"), { configPath: absolute, baseDir: path.dirname(absolute) }, env, secrets, basePath);
+}
+
+export async function parsePublicationRegistry(
+  text: string,
+  source: { configPath: string | undefined; baseDir: string },
+  env: NodeJS.ProcessEnv = process.env,
   secrets: SecretReader = { get: (name) => defaultSecretStore(getRequestOwner()).get(name) },
   /** Where the endpoint is served below the public origin, such as `/a2a-owners/<key>` for an owner's own. */
   basePath = "",
 ): Promise<PublicationRegistry> {
-  const absolute = await realpath(configPath);
-  const raw: unknown = parse(await readFile(absolute, "utf8"));
+  const raw: unknown = parse(text);
   const defaultUrl = env.STAGEFLOW_PUBLIC_URL;
   const config = configSchema.parse(
     defaultUrl && raw && typeof raw === "object" && !Array.isArray(raw) && !("public_url" in raw)
@@ -329,7 +340,7 @@ export async function loadPublicationRegistry(
     if (entry.allowed_callers.some((id) => !credentials.some((caller) => caller.id === id))) {
       throw new Error(`Publication ${entry.id} refers to an unknown caller`);
     }
-    publications.push(await readPublication(await resolvePublicationPaths(entry, path.dirname(absolute))));
+    publications.push(await readPublication(await resolvePublicationPaths(entry, source.baseDir)));
   }
-  return new PublicationRegistry(origin + basePath, absolute, publications, credentials);
+  return new PublicationRegistry(origin + basePath, source.configPath, publications, credentials);
 }

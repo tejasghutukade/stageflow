@@ -30,9 +30,11 @@ import {
   loadControlTokens,
   requiredScopeFor,
   resolveClientBearerToken,
+  tokenAccessScope,
   type ControlTokens,
 } from "./controlToken.js";
 import { runInHost, runWithOwner } from "../owner/context.js";
+import { insufficientScopeBody, narrowerScope, runWithAccess, scopeAllows } from "../owner/access.js";
 import { resolveRequestOwner } from "./requestOwner.js";
 import {
   requestAuthFromBearer,
@@ -280,15 +282,20 @@ export async function createHttpHost(
       res.setTimeout(0);
       try {
         const auth = requestAuthFromBearer(mcpAuth.auth, "mcp");
-        const owner = await resolveRequestOwner(
+        const resolved = await resolveRequestOwner(
           boot.ownerResolver,
           { surface: "mcp", callerId: auth?.caller_id ?? null, request: req },
           res,
         );
-        if (owner === undefined) return;
+        if (resolved === undefined) return;
+        const { owner, actor } = resolved;
+        const tokenScope = mcpAuth.auth ? tokenAccessScope(mcpAuth.auth.scope) : "manage";
+        const access = { scope: narrowerScope(tokenScope, actor?.scope ?? "manage"), ...(actor ? { actor } : {}) };
         await hostHttpCall(() =>
           runWithRequestAuth(auth, () =>
-            runWithOwner(owner, () => hostHttpCall(() => boot.mcpHandler.handle(req, res))),
+            runWithAccess(access, () =>
+              runWithOwner(owner, () => hostHttpCall(() => boot.mcpHandler.handle(req, res))),
+            ),
           ),
         );
       } catch (err) {
@@ -320,10 +327,17 @@ export async function createHttpHost(
         json(res, 403, { error: "no control token configured" });
         return;
       }
-      const mintAuth = enforceBearerAuth(controlTokens, req, res, "drive");
+      const mintAuth = enforceBearerAuth(controlTokens, req, res, "manage");
       if (!mintAuth.ok) return;
       if (mintAuth.auth?.caller_id !== DEFAULT_CALLER_ID) {
         json(res, 403, { error: "main control token required" });
+        return;
+      }
+      // The code is traded for the full control token, so a narrowed person may not mint one.
+      const minter = await resolveRequestOwner(boot.ownerResolver, { surface: "rest", callerId: DEFAULT_CALLER_ID, request: req }, res);
+      if (minter === undefined) return;
+      if (!scopeAllows(minter.actor?.scope ?? "manage", "manage")) {
+        json(res, 403, insufficientScopeBody("manage"));
         return;
       }
       boot.consoleLogin.handleMint(req, res);

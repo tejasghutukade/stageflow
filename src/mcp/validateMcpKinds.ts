@@ -321,7 +321,7 @@ async function runValidateConnectionRecipient(deps: McpToolDeps, input: Validate
     ...(template !== undefined ? { template } : {}),
   };
   return textResult(
-    channels.validateTarget(
+    await channels.validateTarget(
       id!,
       Object.fromEntries(Object.entries(target).filter((e) => e[1] !== undefined)),
     ),

@@ -99,6 +99,8 @@ import {
   type AskOperatorWaitBridge,
 } from "../tools/askOperator.js";
 import { createWriteStageArtifactTool } from "../tools/writeStageArtifact.js";
+import { createEditStageArtifactTool } from "../tools/editStageArtifact.js";
+import { createArtifactNameHint } from "./artifactNameHint.js";
 import { createSendEmailTool } from "../tools/sendEmail.js";
 import { createSendMessageTool } from "../tools/sendMessage.js";
 import { createMemoryStoreBashDenyExtension } from "../memory/bashDeny.js";
@@ -158,7 +160,14 @@ import {
   shortenedMcpTools,
   prepareProviderForSession,
 } from "./piSessionAssembly.js";
-import { ASK_OPERATOR_TOOL_NAME, PUBLISH_ARTIFACT_TOOL_NAME } from "../tools/stageToolNames.js";
+import {
+  ASK_OPERATOR_TOOL_NAME,
+  PUBLISH_ARTIFACT_TOOL_NAME,
+  STAGE_BUILTIN_TOOL_NAMES,
+  editArtifactToolNameFor,
+  stageBuiltinToolNames,
+  type StageBuiltinToolName,
+} from "../tools/stageToolNames.js";
 import { bindableFunctionsFromAttachments } from "../artifacts/bindable.js";
 import { createPublishArtifactTool } from "../tools/publishArtifact.js";
 import { genUiPublishPrompt } from "../genui/prompt.js";
@@ -207,6 +216,29 @@ export function createDurableRootPathDenyExtension(options: {
     });
   };
 }
+/** Cursor's native tools are not Pi's, so `--tools` and the stage tool list do not take them away. */
+const CURSOR_BUILTIN_TOOLS_REASON =
+  "stage uses a cursor/... model, and Cursor runs its own file and shell tools; this Host limits its stages' built-in tools, which cannot be applied to them";
+
+/** Refusal for a browser stage on a Host that leaves out `bash`, the only way to drive the browser. */
+export function browserNeedsBash(input: StageRunInput): string | undefined {
+  if (input.stage.browser === undefined || stageBuiltinToolNames(input.builtinTools).includes("bash")) return undefined;
+  return "stage declares a browser, which runs through bash; this Host leaves bash out of its stages' tools";
+}
+
+/** The "that name is an artifact" error for this attempt's `read` and `edit`. */
+export function stageArtifactNameHint(input: StageRunInput, writeToolName: string) {
+  return createArtifactNameHint({
+    runWorkspaceDir: input.roots.runWorkspaceDir,
+    stageId: runtimeStageId(input),
+    attempt: input.roots.attempt ?? 1,
+    cwd: input.roots.containerName !== undefined ? SANDBOX_MOUNT_PATH : input.roots.cwd,
+    writeToolName,
+    editToolName: editArtifactToolNameFor(writeToolName),
+    readable: input.roots.containerName === undefined && stageBuiltinToolNames(input.builtinTools).includes("read"),
+  });
+}
+
 /**
  * Stage tool allowlist for sealed Pi sessions.
  * Includes `ask_operator` only when `gateKinds` is a non-empty list.
@@ -219,22 +251,14 @@ export function resolveStageToolNames(
   askOperatorToolName = ASK_OPERATOR_TOOL_NAME,
   gateKinds?: StageGateKind[],
   publishArtifact = false,
+  builtinTools?: readonly StageBuiltinToolName[],
 ): string[] {
-  const tools = [
-    "read",
-    "bash",
-    "write",
-    "edit",
-    "grep",
-    "find",
-    "ls",
-    emitToolName,
-  ];
+  const tools: string[] = [...stageBuiltinToolNames(builtinTools), emitToolName];
   if (Array.isArray(gateKinds) && gateKinds.length > 0) {
     tools.push(askOperatorToolName);
   }
   if (artifactToolName) {
-    tools.push(artifactToolName);
+    tools.push(artifactToolName, editArtifactToolNameFor(artifactToolName));
   }
   if (publishArtifact) {
     tools.push(PUBLISH_ARTIFACT_TOOL_NAME);
@@ -653,6 +677,7 @@ function buildUserPrompt(
   emitToolName: string,
   emitHintOverride?: string,
   artifactToolName?: string,
+  toolDisplayNames: Partial<Record<StageBuiltinToolName, string>> = {},
 ): string {
   let emitHint =
     emitHintOverride ??
@@ -699,47 +724,87 @@ function buildUserPrompt(
   ].filter((dir): dir is string => dir !== undefined);
   const skillBaseDir = skillBaseDirs.length > 0 ? skillBaseDirs.join(", ") : undefined;
   const browserGuidance = formatBrowserGuidance(input);
+  const allowed = stageBuiltinToolNames(input.builtinTools);
+  const named = (...names: StageBuiltinToolName[]) =>
+    names.filter((name) => allowed.includes(name)).map((name) => toolDisplayNames[name] ?? name);
+  const builtins = named(...STAGE_BUILTIN_TOOL_NAMES);
+  const spillReaders = [
+    ...(allowed.includes("read") ? ["Read"] : []),
+    ...(allowed.includes("grep") ? [allowed.includes("read") ? "grep" : "Grep"] : []),
+  ];
+  const readSpillGuidance = spillReaders.length > 0 ? ` ${spillReaders.join(" or ")} that file;` : "";
+  const builtinFolder = sandboxed
+    ? "/workspace inside the sandbox"
+    : input.roots.mode === "bound"
+      ? "the project checkout"
+      : `the stage working folder ${input.roots.cwd}`;
+  const artifactToolGuidance =
+    artifactToolName === undefined
+      ? []
+      : [
+          `Change artifacts only with the artifact tools: ${artifactToolName} writes a whole file and ${editArtifactToolNameFor(artifactToolName)} replaces text in one you already wrote, leaving the rest as it is. Both take a path relative to ${attemptArtifactsPath}.`,
+          ...(builtins.length > 0
+            ? [
+                `The built-in tools (${builtins.join(", ")}) work in ${builtinFolder}, not in the artifacts folder: an artifact's bare name there is a different file or none.`,
+              ]
+            : []),
+        ];
+  const deskTools = named("read", "write", "edit");
+  const searchTools = named("grep", "find", "ls");
+  const scratchWriters = named("bash", "write", "edit");
   const toolOutputGuidance =
     Object.keys(input.resolvedMcpServers ?? {}).length > 0 ||
     (input.stage.email?.length ?? 0) > 0
-      ? `Large tool results are saved automatically as stage artifacts under ${attemptArtifactsPath}${TOOL_OUTPUT_ARTIFACT_DIR}/. The tool result names the path. Read or grep that file; do not copy tool output into ${artifactToolName ?? "an artifact"}.`
+      ? `Large tool results are saved automatically as stage artifacts under ${attemptArtifactsPath}${TOOL_OUTPUT_ARTIFACT_DIR}/. The tool result names the path.${readSpillGuidance}${spillReaders.length > 0 ? " do" : " Do"} not copy tool output into ${artifactToolName ?? "an artifact"}.`
       : "";
   const artifactGuidance = sandboxed
     ? [
-        "Sandbox desk: /workspace. read, write, and edit run only inside that desk. grep, find, and ls search that desk.",
+        [
+          "Sandbox desk: /workspace.",
+          deskTools.length > 0 ? `${listNames(deskTools)} run only inside that desk.` : "",
+          searchTools.length > 0 ? `${listNames(searchTools)} search that desk.` : "",
+        ].filter(Boolean).join(" "),
         input.roots.readonlyDir
-          ? `One folder is mounted read-only at ${input.roots.readonlyDir}. Read the files there. grep, find, and ls can search that folder. ${
+          ? [
+              `One folder is mounted read-only at ${input.roots.readonlyDir}.`,
+              deskTools.length + searchTools.length > 0 ? "Read the files there." : "",
+              searchTools.length > 0 ? `${listNames(searchTools)} can search that folder.` : "",
               changeApproach
                 ? OPEN_CHANGE_APPROACH_INSTRUCTION
-                : "If a file you were given is not in that folder, stop and say so. Do not create stand-in documents."
-            }`
+                : "If a file you were given is not in that folder, stop and say so. Do not create stand-in documents.",
+            ].filter(Boolean).join(" ")
           : "The host filesystem is not mounted.",
         input.roots.checkoutRoot
           ? `Checkout: /workspace/checkout. The host checkout path is not mounted.`
           : "This stage has no checkout. Scratch files go in /workspace/work.",
-        "Scratch space is /workspace/work. Desk /workspace/artifacts is not durable — bash or builtin writes there do not persist for emit or the next stage.",
+        `Scratch space is /workspace/work. Desk /workspace/artifacts is not durable${
+          scratchWriters.length > 0 ? ` — ${scratchWriters.join(" or ")} writes there do not persist for emit or the next stage` : ""
+        }.`,
         artifactToolName !== undefined
           ? `Durable stage artifacts only via ${artifactToolName} (path relative to ${attemptArtifactsPath}). Use the returned run-relative path in ${emitToolName}.`
           : `Durable stage artifacts belong under ${attemptArtifactsPath} relative to the run folder.`,
+        ...artifactToolGuidance,
         formatGrantedArtifacts(input.roots.artifactGrants),
       ].join("\n")
     : input.roots.mode === "bound" && artifactToolName !== undefined
       ? [
           `Project checkout (agent cwd): ${input.roots.checkoutRoot}`,
           `Factory run workspace: ${input.roots.runWorkspaceDir}`,
-          `Builtin tools (read, bash, write, edit, grep, find, and ls) are for work inside the project checkout.`,
-          skillBaseDir !== undefined
-            ? `Absolute read and bash against ${skillBaseDir} are in bounds for the linked skill.`
+          builtins.length > 0
+            ? `Builtin tools (${listNames(builtins)}) are for work inside the project checkout.`
+            : undefined,
+          skillBaseDir !== undefined && named("read", "bash").length > 0
+            ? `Absolute ${named("read", "bash").join(" and ")} against ${skillBaseDir} are in bounds for the linked skill.`
             : undefined,
           `Create factory stage artifacts only with ${artifactToolName} (path relative to ${attemptArtifactsPath}). Use the returned run-relative path in ${emitToolName}.`,
-          `This is soft guidance: prefer ${artifactToolName} for factory files under the run workspace; do not rely on relative builtin writes for those files.`,
+          ...artifactToolGuidance,
         ]
           .filter(Boolean)
           .join("\n")
       : artifactToolName !== undefined
         ? [
             `Create factory stage artifacts with ${artifactToolName} (path relative to ${attemptArtifactsPath}). Use the returned run-relative path in ${emitToolName}.`,
-            `This is soft guidance: prefer ${artifactToolName} for factory files under the run workspace; do not rely on relative builtin writes for those files.`,
+            ...artifactToolGuidance,
           ].join("\n")
         : `Create factory stage artifacts under ${attemptArtifactsPath} relative to the run folder.`;
 
@@ -784,6 +849,11 @@ function buildUserPrompt(
     .join("\n");
 }
 
+function listNames(names: string[]): string {
+  if (names.length < 3) return names.join(" and ");
+  return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
+}
+
 function formatBrowserGuidance(input: StageRunInput): string {
   const browser = input.stage.browser;
   if (browser === undefined) return "";
@@ -813,12 +883,14 @@ export function composeStageUserPrompt(
   emitToolName: string,
   emitHintOverride?: string,
   artifactToolName?: string,
+  toolDisplayNames?: Partial<Record<StageBuiltinToolName, string>>,
 ): string {
   const body = buildUserPrompt(
     input,
     emitToolName,
     emitHintOverride,
     artifactToolName,
+    toolDisplayNames,
   );
   if (input.stage.skill !== undefined) {
     return `/skill:${input.stage.skill} ${body}`;
@@ -1297,6 +1369,12 @@ async function prepareStageSessionWiring(
   if (stageMcpAllowlistRestricts(input.stage) && isCursorModelRef(input.stage.model ?? "")) {
     return { ok: false, reason: STAGE_MCP_NATIVE_TOOLS_REASON };
   }
+  if (
+    isCursorModelRef(input.stage.model ?? "") &&
+    stageBuiltinToolNames(input.builtinTools).length < STAGE_BUILTIN_TOOL_NAMES.length
+  ) {
+    return { ok: false, reason: CURSOR_BUILTIN_TOOLS_REASON };
+  }
   const functionAttachments = input.stage.tools?.functions ?? [];
   if (functionAttachments.length > 0 && isCursorModelRef(input.stage.model ?? "")) {
     const projectRoot = functionCatalogRoot(input);
@@ -1384,6 +1462,16 @@ async function prepareStageSessionWiring(
     constrainedSampling: { type: "json_schema", strict: "prefer" },
   });
 
+  const editDef = createEditStageArtifactTool({
+    runWorkspaceDir: roots.runWorkspaceDir,
+    stageId: runtimeStageId(input),
+    attempt: roots.attempt ?? 1,
+  });
+  const editTool = defineTool({
+    ...editDef,
+    constrainedSampling: { type: "json_schema", strict: "prefer" },
+  });
+
   const publishOptIn = input.stage.artifacts?.publish === true && input.publishArtifact !== undefined;
   const publishDef = publishOptIn
     ? createPublishArtifactTool({
@@ -1412,6 +1500,11 @@ async function prepareStageSessionWiring(
     input.skillFilePath,
     input.stage.browser !== undefined ? input.browserSkillFilePath : undefined,
   ].filter((p, i, all): p is string => p !== undefined && all.indexOf(p) === i);
+
+  const browserRefusal = browserNeedsBash(input);
+  if (browserRefusal !== undefined) {
+    return { ok: false, reason: browserRefusal };
+  }
 
   const preparedProvider = prepareProviderForSession(provider, input.stage.model);
   if (!preparedProvider.ok) {
@@ -1488,6 +1581,7 @@ async function prepareStageSessionWiring(
         {
           name: STAGEFLOW_TOOL_OUTPUT_EXTENSION_NAME,
           factory: createToolOutputBudgetExtension({
+            builtinTools: stageBuiltinToolNames(input.builtinTools),
             runWorkspaceDir: roots.runWorkspaceDir,
             stageId: runtimeStageId(input),
             attempt: roots.attempt ?? 1,
@@ -1501,6 +1595,7 @@ async function prepareStageSessionWiring(
               ...contextWiring.budgetExemptNames,
               emitDef.name,
               artifactDef.name,
+              editDef.name,
               askDef?.name ?? ASK_OPERATOR_TOOL_NAME,
               ...(publishDef !== undefined ? [publishDef.name] : []),
             ]),
@@ -1533,8 +1628,8 @@ async function prepareStageSessionWiring(
         }
 
         const customTools: ToolDefinition[] = askTool
-          ? [emitTool, askTool, artifactTool]
-          : [emitTool, artifactTool];
+          ? [emitTool, askTool, artifactTool, editTool]
+          : [emitTool, artifactTool, editTool];
         if (publishTool) customTools.push(publishTool);
         const tools = resolveStageToolNames(
           emitDef.name,
@@ -1542,6 +1637,7 @@ async function prepareStageSessionWiring(
           askDef?.name ?? ASK_OPERATOR_TOOL_NAME,
           gateKinds,
           publishTool !== undefined,
+          input.builtinTools,
         );
         tools.push(...contextWiring.toolNames);
         if (mcpAttached) {
@@ -1590,9 +1686,12 @@ async function prepareStageSessionWiring(
             tools.push(definition.name);
           }
         }
-        const builtins = stageBuiltinTools(input, (kill) => {
-          killToolProcesses = kill;
-        });
+        const builtins: SessionBuiltinTools = {
+          ...stageBuiltinTools(input, (kill) => {
+            killToolProcesses = kill;
+          }),
+          missingFileHint: stageArtifactNameHint(input, artifactDef.name),
+        };
         if (functionAttachments.length > 0) {
           const projectRoot = functionCatalogRoot(input);
           const resolved = await resolveFunctionTools({

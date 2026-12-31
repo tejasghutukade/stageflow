@@ -2,6 +2,8 @@ import type { ZodType } from "zod";
 import { z } from "zod";
 import type { McpToolDeps } from "../mcp/deps.js";
 import { callerDefaultRoot } from "../agents/requestRoot.js";
+import { grantsManageTools } from "../agents/manageTools.js";
+import { hasAccessContext, runWithAccess } from "../owner/access.js";
 import { checkAgentCaller, type ToolCaller } from "./guard.js";
 import { isOperatorOnlyTool, stageflowGrantId, TOOL_GROUPS, TOOL_META, TOOLSETS, toolsInToolset, type ToolMeta } from "./meta.js";
 import { recordMcpTools } from "./record.js";
@@ -56,6 +58,12 @@ export function buildToolkit(deps: McpToolDeps): ToolkitTool[] {
   const missing = recorded.filter((tool) => !(tool.name in TOOL_META)).map((tool) => tool.name);
   if (missing.length > 0) throw new Error(`Toolkit metadata missing for: ${missing.join(", ")}`);
   const root = () => callerDefaultRoot(deps);
+  const holdsManageTools = async (definition: ToolCaller["definition"]) => {
+    if (grantsManageTools(definition)) return true;
+    if (definition.sub_agents.length === 0 || !deps.agentService) return false;
+    const projectRoot = await root().catch(() => undefined);
+    return projectRoot !== undefined && deps.agentService.holdsManageTools(projectRoot, definition);
+  };
   return recorded.map((tool) => {
     const meta = TOOL_META[tool.name]!;
     return {
@@ -65,20 +73,25 @@ export function buildToolkit(deps: McpToolDeps): ToolkitTool[] {
       description: plainDescription(tool.description),
       parameters: jsonSchema(tool.inputSchema),
       async run(args, ctx) {
-        const raw = args as Record<string, unknown>;
-        if (ctx.caller) {
-          // An owner with no default root still reaches tools that take no root; those that need one refuse with project_root_required.
-          const callerRoot = await root().catch(() => undefined);
-          const refused = callerRoot === undefined ? null : await checkAgentCaller(tool.name, raw, ctx.caller, deps.agentService, callerRoot);
-          if (refused) return { ok: false, text: JSON.stringify({ error: refused.message }) };
-        }
-        const parsed = tool.inputSchema ? tool.inputSchema.safeParse(args) : { success: true as const, data: args };
-        if (!parsed.success) return { ok: false, text: JSON.stringify({ error: "Invalid arguments", issues: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) }) };
-        const mcpCtx = { mcpReq: { signal: ctx.signal, _meta: undefined, notify: async () => undefined } };
-        const handlerResult = tool.inputSchema
-          ? await tool.handler(parsed.data as Record<string, unknown>, mcpCtx)
-          : await (tool.handler as unknown as (c: unknown) => unknown)(mcpCtx);
-        return toResult(handlerResult);
+        const invoke = async () => {
+          const raw = args as Record<string, unknown>;
+          if (ctx.caller) {
+            // An owner with no default root still reaches tools that take no root; those that need one refuse with project_root_required.
+            const callerRoot = await root().catch(() => undefined);
+            const refused = callerRoot === undefined ? null : await checkAgentCaller(tool.name, raw, ctx.caller, deps.agentService, callerRoot);
+            if (refused) return { ok: false, text: JSON.stringify({ error: refused.message }) };
+          }
+          const parsed = tool.inputSchema ? tool.inputSchema.safeParse(args) : { success: true as const, data: args };
+          if (!parsed.success) return { ok: false, text: JSON.stringify({ error: "Invalid arguments", issues: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) }) };
+          const mcpCtx = { mcpReq: { signal: ctx.signal, _meta: undefined, notify: async () => undefined } };
+          const handlerResult = tool.inputSchema
+            ? await tool.handler(parsed.data as Record<string, unknown>, mcpCtx)
+            : await (tool.handler as unknown as (c: unknown) => unknown)(mcpCtx);
+          return toResult(handlerResult);
+        };
+        // A turn no person started has no limit of its own; an agent without manage tools does not get one here.
+        if (!ctx.caller || hasAccessContext() || (await holdsManageTools(ctx.caller.definition))) return invoke();
+        return runWithAccess({ scope: "drive" }, invoke);
       },
     };
   });

@@ -209,6 +209,7 @@ export async function reconstructAndContinue(
     if (ctx.executionMode === "inprocess") {
       try {
         loopEnv = await prepareInprocessResumeEnv({
+          owner,
           store,
           runId,
           stageId,

@@ -32,6 +32,7 @@ const grants = {
 describe("buildInprocessStageEnv", () => {
   const { env } = buildInprocessStageEnv({
     hostEnv,
+    owner: LOCAL_OWNER,
     grants,
     attemptHome: "/attempt/home",
     binding: { env: {}, kind: "unbound" },
@@ -117,6 +118,7 @@ describe("stage MCP servers resolve against the curated environment", () => {
 
   const { env } = buildInprocessStageEnv({
     hostEnv,
+    owner: LOCAL_OWNER,
     grants,
     binding: { env: {}, kind: "unbound" },
   });

@@ -7,6 +7,7 @@ import { CatalogPathError, catalogPathErrorBody } from "../config/catalogRelativ
 import { AGENT_ID_PATTERN } from "../config/loadAgent.js";
 import type { AgentChatController } from "../agents/chatTurn.js";
 import { AgentError, isAgentError } from "../agents/errors.js";
+import { insufficientScopeBody } from "../owner/access.js";
 import type { AgentService } from "../agents/service.js";
 import {
   decideAgentActionFlatSchema,
@@ -41,6 +42,9 @@ async function call(work: () => Promise<unknown>) {
     return textResult(await agentDep(work));
   } catch (error) {
     if (error instanceof CatalogPathError) return textResult(catalogPathErrorBody(error), true);
+    if (isAgentError(error) && error.code === "agent.insufficient_scope") {
+      return textResult({ ...insufficientScopeBody("manage"), status: 403 }, true);
+    }
     if (isAgentError(error)) {
       return textResult(
         { code: error.code, message: error.message, ...(error.issues.length ? { issues: error.issues } : {}) },

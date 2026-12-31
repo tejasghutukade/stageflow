@@ -4258,7 +4258,7 @@ describe("project MCP catalog HTTP", () => {
       expect(called.some((url) => /token|live\.example|old\.example|secret-host|fresh\.example/.test(url))).toBe(false);
     } finally {
       fetchSpy.mockRestore();
-      for (const name of ["u5live", "u5old", "u5fresh"]) removeHostMcpServer(name);
+      for (const name of ["u5live", "u5old", "u5fresh"]) await removeHostMcpServer(name);
       if (previousCache === undefined) await rm(cachePath, { force: true });
       else await writeFile(cachePath, previousCache);
       await closeServer(server);

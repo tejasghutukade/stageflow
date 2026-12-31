@@ -9,7 +9,7 @@ export function channelInboundConnections(hostFor: () => ChannelHost | undefined
   return {
     async find(connectionId) {
       try {
-        const host = hostFor();
+        const host = await hostFor()?.open();
         if (!host) return undefined;
         const connection = await host.registry.resolve(connectionId);
         return { provider: connection.provider, secret: connection.secrets.inboundSecret };
@@ -18,7 +18,7 @@ export function channelInboundConnections(hostFor: () => ChannelHost | undefined
       }
     },
     async reply(connectionId, to, text, operationKey) {
-      const host = hostFor();
+      const host = await hostFor()?.open();
       if (!host) return;
       const provider = host.registry.providerFor(connectionId);
       const connection = await host.registry.resolve(connectionId);
@@ -31,7 +31,7 @@ export function channelInboundConnections(hostFor: () => ChannelHost | undefined
     },
     async contact(connectionId) {
       try {
-        const host = hostFor();
+        const host = await hostFor()?.open();
         if (!host) return undefined;
         const provider = host.registry.providerFor(connectionId);
         if (!provider.contact) return undefined;
@@ -42,7 +42,7 @@ export function channelInboundConnections(hostFor: () => ChannelHost | undefined
     },
     async resolve(connectionId) {
       try {
-        const host = hostFor();
+        const host = await hostFor()?.open();
         if (!host) return undefined;
         const connection = await host.registry.resolve(connectionId);
         return { id: connection.id, provider: connection.provider, config: connection.config, secrets: connection.secrets, credential: connection.credential ? { secrets: connection.credential.secrets } : undefined };

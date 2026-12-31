@@ -44,7 +44,7 @@ describe("provider meta", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-meta-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), `version: 1\n${provider.meta.yamlExample}`);
-    const registry = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: {}, providers: [provider] });
+    const registry = await ChannelRegistry.open({ owner: LOCAL_OWNER, cwd: root, env: {}, providers: [provider] });
     expect(registry.list().map(entry => entry.provider)).toEqual([provider.id]);
     for (const name of provider.meta.envNames) expect(provider.meta.yamlExample).toContain(`env:${name}`);
   });

@@ -1,3 +1,4 @@
+import { requestAccess } from "../owner/access.js";
 import type { Logger } from "./logger.js";
 import type { CallerSurface } from "../server/requestAuthContext.js";
 
@@ -23,6 +24,8 @@ export function writeAudit(log: Logger, record: AuditRecord): void {
     action: record.action,
     outcome: record.outcome,
   };
+  const actorId = requestAccess().actor?.id;
+  if (actorId !== undefined) fields.actor_id = actorId;
   if (record.target_run_id !== undefined) {
     fields.target_run_id = record.target_run_id;
   }

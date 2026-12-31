@@ -19,8 +19,8 @@ async function setup(kind: "local" | "memory", faults: Parameters<typeof mailSer
   cleanup.push(() => imap.close(), () => smtp.close());
   imap.mailboxes.set("Sent", { generation: "1", messages: [] });
   const connection = { host: "127.0.0.1", username: "agent", tls: "none" as const, auth: { type: "password" as const, secretRef: "env:SECRET" } };
-  const accounts = new EmailAccounts(root);
-  const account = accounts.create({ displayName: "Agent", address: "agent@example.com", imap: { ...connection, port: imap.port },
+  const accounts = await new EmailAccounts(root).open();
+  const account = await accounts.create({ displayName: "Agent", address: "agent@example.com", imap: { ...connection, port: imap.port },
     smtp: { ...connection, port: smtp.port }, allowInsecureLocalDevelopment: true, connectionTimeoutMs: 300,
     sentFolder: "Sent", sentCopyPolicy: "imap-append" });
   const adapter = kind === "local" ? new LocalEmailAdapter(accounts, { SECRET: "fixture-secret" }) : new InMemoryEmailAdapter(accounts);
@@ -58,16 +58,16 @@ for (const kind of ["local", "memory"] as const) describe(`${kind} sent copies`,
   });
   it("uses provider-managed filing by default and enforces MIME limits before SMTP", async () => {
     const { accounts, adapter, input, account, imap, smtp } = await setup(kind);
-    accounts.update(account.accountId, { sentCopyPolicy: "provider-managed" });
+    await accounts.update(account.accountId, { sentCopyPolicy: "provider-managed" });
     expect((await adapter.send(input)).sentCopy).toBeUndefined();
     expect(imap.appendedMime).toHaveLength(0);
-    accounts.update(account.accountId, { sentCopyPolicy: "imap-append", sentCopyMaxBytes: 10 });
+    await accounts.update(account.accountId, { sentCopyPolicy: "imap-append", sentCopyMaxBytes: 10 });
     await expect(adapter.send({ ...input, operationKey: "limit" })).rejects.toMatchObject({ code: "EMAIL_RESOURCE_LIMIT" });
     if (kind === "local") expect(smtp.messages).toHaveLength(1);
   });
   it("returns SMTP success with a stable warning for a missing folder", async () => {
     const { accounts, adapter, input, account, smtp } = await setup(kind);
-    accounts.update(account.accountId, { sentFolder: "Missing" });
+    await accounts.update(account.accountId, { sentFolder: "Missing" });
     const receipt = await adapter.send(input);
     expect(receipt.accepted).toContain("recipient@example.com");
     expect(receipt.sentCopy).toEqual({ state: "failed", error: "EMAIL_INVALID_INPUT" });
@@ -112,7 +112,10 @@ describe("sent copy recovery", () => {
         message.createReadStream = (...args) => {
           const result = stream(...args);
           result.once("data", () => {
-            if (action === "change") accounts.update(input.accountId, { displayName: "Changed during compile" });
+            if (action === "change") {
+              const changed = { ...accounts.get(input.accountId), displayName: "Changed during compile" };
+              vi.spyOn(accounts, "get").mockReturnValue(changed);
+            }
             else stopping = adapter.stop();
           });
           return result;
@@ -129,12 +132,12 @@ describe("sent copy recovery", () => {
   for (const failureAt of [2, 3]) {
     it(`keeps a known SMTP receipt when ledger write ${failureAt} fails`, async () => {
       const { accounts, adapter, input, smtp, imap } = await setup("local");
-      const writable = adapter.submissions as unknown as { persist(): void };
-      const persist = writable.persist.bind(adapter.submissions);
+      const writable = (adapter.submissions as unknown as { store: { persist(ledger: unknown): void } }).store;
+      const persist = writable.persist.bind(writable);
       let writes = 0;
       const spy = vi.spyOn(writable, "persist").mockImplementation(() => {
         if (++writes >= failureAt) throw new Error("storage failed");
-        persist();
+        persist(spy.mock.calls.at(-1)![0]);
       });
       const receipt = await adapter.send(input);
       expect(receipt.accepted).toContain("recipient@example.com");
@@ -154,7 +157,7 @@ describe("sent copy recovery", () => {
       const { adapter, accounts, input, smtp, imap } = await setup("local", { stallAppend: true });
       const pending = adapter.send(input);
       await expect.poll(() => imap.appendedMime.length).toBe(1);
-      if (action === "change") accounts.update(input.accountId, { displayName: "Updated" }); else await adapter.stop();
+      if (action === "change") await accounts.update(input.accountId, { displayName: "Updated" }); else await adapter.stop();
       const receipt = await pending;
       expect(receipt.accepted).toContain("recipient@example.com"); expect(receipt.sentCopy?.state).toBe("unknown");
       expect(smtp.messages).toHaveLength(1); expect(imap.appendedMime).toHaveLength(1);
@@ -163,12 +166,12 @@ describe("sent copy recovery", () => {
   it("preserves conservative provider-managed storage failure behavior", async () => {
     const { root, input } = await setup("memory");
     const ledger = new EmailSubmissions(root);
-    const writable = ledger as unknown as { persist(): void };
-    const persist = writable.persist.bind(ledger);
+    const writable = (ledger as unknown as { store: { persist(ledger: unknown): void } }).store;
+    const persist = writable.persist.bind(writable);
     vi.spyOn(writable, "persist").mockImplementationOnce(persist).mockImplementation(() => { throw new Error("storage failed"); });
     await expect(ledger.send(input, async operationId => ({ operationId, accepted: ["recipient@example.com"], rejected: [], submittedAt: new Date().toISOString() })))
       .rejects.toMatchObject({ code: "EMAIL_SEND_OUTCOME_UNKNOWN" });
-    expect(ledger.list()[0].receipt).toBeUndefined();
+    expect((await ledger.list())[0].receipt).toBeUndefined();
     await expect(new EmailSubmissions(root).send(input, async () => { throw new Error("must not submit"); })).rejects.toMatchObject({ code: "EMAIL_SEND_OUTCOME_UNKNOWN" });
   });
   for (const faults of [{ rejectAuth: true }, { rejectAppend: true }, { stallAppend: true }, { dropAfterAppend: true }]) {

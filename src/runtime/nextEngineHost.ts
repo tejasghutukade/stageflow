@@ -90,6 +90,8 @@ export class NextEngineHost {
   constructor(
     private readonly load: (owner: OwnerScope, runId: string) => Promise<NextEngineRunContext | undefined>,
     private readonly events: (store: RunStore) => RunEventStore | undefined = runEventStoreFromStore,
+    /** Runs a turn of a run's loop as that owner's work, whoever woke the loop. */
+    private readonly asOwner: <T>(owner: OwnerScope, turn: () => T) => T = (_owner, turn) => turn(),
   ) {}
 
   async run(ctx: NextEngineRunContext): Promise<PipelineRunResult> {
@@ -310,7 +312,7 @@ export class NextEngineHost {
     if (live === undefined) {
       return { ok: false, outcome: "failed", runId, runDir: "", reason: `Run not found: ${runId}` };
     }
-    const turn = live.tail.then(() => this.once(live));
+    const turn = live.tail.then(() => this.asOwner(live.ctx.owner, () => this.once(live)));
     live.tail = turn.then(() => undefined, () => undefined);
     return turn;
   }

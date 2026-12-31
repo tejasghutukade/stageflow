@@ -1,3 +1,5 @@
+import { isConfinedOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { SF_STAGE_WORKER } from "./stageWorkerProtocol.js";
 
 export const STAGE_ENV_PASSTHROUGH = "STAGEFLOW_STAGE_ENV_PASSTHROUGH";
@@ -107,6 +109,8 @@ export type ResolvedStageGrants = {
 
 export type BuildStageEnvironmentInput = {
   hostEnv: NodeJS.ProcessEnv;
+  /** Whose work this is; default: the current owner. Only the Host owner's gets ALLOW and PASSTHROUGH names. */
+  owner?: OwnerScope;
   runVars?: Record<string, string>;
   cacheVars?: Record<string, string>;
   grants?: ResolvedStageGrants;
@@ -178,6 +182,7 @@ function passthroughDeprecationTarget(version: string): string {
 /**
  * Construct the stage child environment. Exact-name allowlist only — never a
  * raw spread of Host env, and never a STAGEFLOW_* prefix passthrough.
+ * An owner other than the Host owner gets the fixed allowlist and no other Host name.
  */
 export function buildStageEnvironment(
   input: BuildStageEnvironmentInput,
@@ -204,7 +209,8 @@ export function buildStageEnvironment(
     Object.assign(env, input.runVars);
   }
 
-  const allowNames = parseAllowList(hostEnv[STAGE_ENV_ALLOW]);
+  const confined = isConfinedOwner(input.owner);
+  const allowNames = confined ? [] : parseAllowList(hostEnv[STAGE_ENV_ALLOW]);
   for (const name of allowNames) {
     if (AMBIENT_BLOCKED_ENV_NAMES.has(name)) continue;
     const value = hostEnv[name];
@@ -214,7 +220,7 @@ export function buildStageEnvironment(
   }
 
   const passthroughRaw = hostEnv[STAGE_ENV_PASSTHROUGH]?.trim();
-  const passthroughActive = passthroughRaw === "all";
+  const passthroughActive = !confined && passthroughRaw === "all";
   if (passthroughActive) {
     const version = input.packageVersion ?? "0.24.0";
     const removeBy = passthroughDeprecationTarget(version);
@@ -245,6 +251,10 @@ export function buildStageEnvironment(
     env.HOME = input.attemptHome;
   }
 
+  // After grants: a stage cannot switch a capability back on in its worker.
+  if (hostEnv.STAGEFLOW_DISABLED_CAPABILITIES !== undefined) {
+    env.STAGEFLOW_DISABLED_CAPABILITIES = hostEnv.STAGEFLOW_DISABLED_CAPABILITIES;
+  }
   env[SF_STAGE_WORKER] = "1";
 
   return {

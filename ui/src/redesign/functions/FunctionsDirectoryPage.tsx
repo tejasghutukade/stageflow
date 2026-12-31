@@ -15,6 +15,7 @@ import { Callout, IconButton } from "./FunctionFields";
 import { filterFunctions, kindCounts, searchFunctions, type FunctionDirectoryKind } from "./functionsDirectoryModel";
 import { FUNCTION_KINDS, KIND_META, KindPill, relativeTime } from "./functionKinds";
 import { deleteUnreferenced } from "./functionsPageModel";
+import { useMay } from "../../access";
 
 const GRID = "grid grid-cols-[minmax(0,1fr)_150px_90px_110px_28px_14px] items-center gap-4 px-4 min-w-[720px]";
 
@@ -94,6 +95,7 @@ function DirectoryRow({
   onFocusRow: () => void;
   onDelete: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const name = displayName(row);
   const problem = row.issues[0];
   return (
@@ -139,13 +141,15 @@ function DirectoryRow({
       <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]" title={row.updatedAt}>
         {relativeTime(row.updatedAt)}
       </span>
-      <IconButton
-        label={`Delete ${name}`}
-        onClick={onDelete}
-        className="relative z-10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-      >
-        <LuTrash2 aria-hidden />
-      </IconButton>
+      {mayDrive ? (
+        <IconButton
+          label={`Delete ${name}`}
+          onClick={onDelete}
+          className="relative z-10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+        >
+          <LuTrash2 aria-hidden />
+        </IconButton>
+      ) : <span />}
       <LuChevronRight aria-hidden className="size-3.5 text-[var(--sf-text-3)]" />
     </div>
   );
@@ -225,6 +229,7 @@ export function FunctionsDirectoryPage({
   kind?: FunctionDirectoryKind;
   pendingDeleteId?: string | null;
 }) {
+  const mayDrive = useMay("drive");
   const seeded = loaded !== undefined;
   const [rows, setRows] = useState<FunctionSummary[]>(loaded ?? []);
   const [loading, setLoading] = useState(!seeded);
@@ -322,9 +327,11 @@ export function FunctionsDirectoryPage({
         title="Functions"
         titleAddon={<span className={`${MONO} text-[13px] text-[var(--sf-text-2)]`}>{rows.length}</span>}
         actions={
-          <Button variant="primary" icon={<LuPlus aria-hidden />} onClick={() => navigate(functionNewPath())}>
-            New function
-          </Button>
+          mayDrive ? (
+            <Button variant="primary" icon={<LuPlus aria-hidden />} onClick={() => navigate(functionNewPath())}>
+              New function
+            </Button>
+          ) : null
         }
       />
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5">

@@ -229,14 +229,14 @@ describe("composeStageUserPrompt sandbox artifact guidance", () => {
     expect(prompt).not.toContain("Attempt artifacts are at /workspace/artifacts");
   });
 
-  it("non-sandbox soft guidance prefers write_stage_artifact without claiming grants", () => {
+  it("non-sandbox guidance names the artifact tools without claiming grants", () => {
     const prompt = composeStageUserPrompt(
       baseInput(),
       "emit_stage_envelope",
       undefined,
       "write_stage_artifact",
     );
-    expect(prompt).toContain("prefer write_stage_artifact");
+    expect(prompt).toContain("Change artifacts only with the artifact tools: write_stage_artifact");
     expect(prompt).not.toContain("/workspace/grants");
     expect(prompt).not.toContain("Desk /workspace/artifacts is not durable");
   });

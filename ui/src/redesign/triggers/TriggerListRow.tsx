@@ -22,6 +22,7 @@ import {
   type RunOutcome,
   type TriggerSourceIcon,
 } from "./triggerListModel";
+import { useMay } from "../../access";
 
 const MONO = "font-['Geist_Mono',monospace]";
 
@@ -114,6 +115,7 @@ export function TriggerListRow({
   onToggle: () => void;
   onFire: () => void;
 }) {
+  const mayDrive = useMay("drive");
   const summary = triggerSummaryLine(trigger);
   const next = triggerNextCell(trigger, now);
   const fire = triggerFireState(trigger);
@@ -208,7 +210,7 @@ export function TriggerListRow({
       <div className="flex w-8 shrink-0">
         <TriggerSwitch
           on={trigger.enabled}
-          disabled={toggling}
+          disabled={!mayDrive || toggling}
           label={trigger.enabled ? `Disable ${trigger.id}` : `Enable ${trigger.id}`}
           onToggle={onToggle}
         />
@@ -216,7 +218,7 @@ export function TriggerListRow({
       <div className="flex w-[60px] shrink-0 justify-end">
         <button
           type="button"
-          disabled={!fire.enabled || firing}
+          disabled={!mayDrive || !fire.enabled || firing}
           title={fire.title}
           onClick={(e) => {
             e.stopPropagation();

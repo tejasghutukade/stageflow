@@ -1,6 +1,15 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { STAGEFLOW_MCP_SERVER_NAME } from "../agent/claudeTools.js";
+import { getRequestOwner, isConfinedOwner } from "../owner/context.js";
+import { requestOwnerOrLocal } from "./fileHostConfigStore.js";
+import {
+  hostOwnerOnlyMessage,
+  hostOwnerOnlyReason,
+  noLocalToolsReason,
+  remoteOnlyFields,
+  withoutCommandAndEnvFields,
+} from "./mcpRemoteOnly.js";
 import {
   isMcpHostFailure,
   mcpEnvAllowNames,
@@ -10,7 +19,7 @@ import {
 import type { FrozenHostLoginServer } from "./hostLoginMcp.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { listCachedMcpTools } from "./mcpToolCache.js";
-import { mcpStoredGrantStatus } from "./mcpOAuth.js";
+import { mcpStoredGrantStatus, ownerHasStoredSignIns } from "./mcpOAuth.js";
 import { assertSafeMcpUrl, McpUrlPolicyError } from "./mcpRedaction.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { getNamedSecrets } from "../logging/namedSecrets.js";
@@ -28,6 +37,8 @@ export type StageMcpErrorCode =
   | "connect_failed"
   | "host_state_corrupt"
   | "secret_store_unavailable"
+  | "config_store_unavailable"
+  | "config_conflict"
   | "capability_disabled"
   | "mcp_setup_changed";
 
@@ -150,9 +161,12 @@ export function parseMcpCatalog(
 }
 
 /** Console servers; a corrupt host file surfaces as a StageMcpError instead of reading as empty. */
-function hostServersOrThrow(): Record<string, Record<string, unknown>> {
+async function hostServersOrThrow(scope: McpResolveScope): Promise<Record<string, Record<string, unknown>>> {
+  // Each owner has its own console servers. Validation reads names only and also runs with no request (a library
+  // caller), which is the local owner's; anything that would use a server needs its owner.
+  const owner = scope.kind === "validate" ? requestOwnerOrLocal() : getRequestOwner();
   try {
-    return readHostMcpServers();
+    return await readHostMcpServers(undefined, owner);
   } catch (err) {
     if (isMcpHostFailure(err)) throw new StageMcpError(err.message, err.code);
     throw err;
@@ -172,7 +186,7 @@ export async function mcpCatalogExists(
   projectRoot: string,
   options: McpCatalogLoadOptions = {},
 ): Promise<boolean> {
-  if (options.scope !== undefined && Object.keys(hostServersOrThrow()).length > 0) {
+  if (options.scope !== undefined && Object.keys(await hostServersOrThrow(options.scope)).length > 0) {
     return true;
   }
   try {
@@ -190,7 +204,7 @@ export async function loadMcpCatalog(
   options: McpCatalogLoadOptions = {},
 ): Promise<InspectedMcpCatalog> {
   const catalogPath = mcpCatalogPath(projectRoot);
-  const hostServers = options.scope !== undefined ? hostServersOrThrow() : {};
+  const hostServers = options.scope !== undefined ? await hostServersOrThrow(options.scope) : {};
   let raw: string | undefined;
   try {
     raw = await readFile(catalogPath, "utf8");
@@ -380,6 +394,16 @@ function interpolateField(
   return value;
 }
 
+/** Settings the adapter would otherwise fill itself, from the whole Host environment. */
+const ADAPTER_FILLED_FIELDS = ["bearerToken", "oauth", "caFile"] as const;
+
+function interpolateDeep(value: unknown, env: NodeJS.ProcessEnv, serverName: string, stageId?: string): unknown {
+  if (typeof value === "string") return interpolateString(value, env, serverName, stageId);
+  if (Array.isArray(value)) return value.map((item) => interpolateDeep(item, env, serverName, stageId));
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, interpolateDeep(v, env, serverName, stageId)]));
+}
+
 function hasPathSeparator(value: string): boolean {
   return value.includes("/") || value.includes("\\");
 }
@@ -495,6 +519,12 @@ function assertResolvedUrlSafe(name: string, resolved: ResolvedMcpServerConfig):
 
 const VALIDATE_PLACEHOLDER = "<redacted>";
 
+/** What the Host itself puts in a stage's environment for a catalog entry to name. */
+function stagePaths(stageEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const artifacts = stageEnv[STAGEFLOW_STAGE_ARTIFACTS_DIR_ENV];
+  return artifacts === undefined ? {} : { [STAGEFLOW_STAGE_ARTIFACTS_DIR_ENV]: artifacts };
+}
+
 /** The values `${NAME}` may be filled from, by scope. Console secrets win over Host env. */
 async function envForScope(
   scope: McpResolveScope,
@@ -502,10 +532,12 @@ async function envForScope(
   hostEnv: NodeJS.ProcessEnv,
 ): Promise<NodeJS.ProcessEnv> {
   const secrets = await hostSecretsOrThrow();
+  // An owner other than the Host's owner reads nothing of this Host: its own console secrets fill its placeholders.
+  const confined = scope.kind !== "validate" && isConfinedOwner();
   if (scope.kind === "stage") {
     const declared = new Set(scope.secrets);
     const own = Object.fromEntries(Object.entries(secrets).filter(([n]) => declared.has(n)));
-    return { ...stageEnv, ...own };
+    return confined ? { ...stagePaths(stageEnv), ...own } : { ...stageEnv, ...own };
   }
   const allowed: NodeJS.ProcessEnv = {};
   for (const n of mcpEnvAllowNames(hostEnv)) {
@@ -515,6 +547,7 @@ async function envForScope(
     const names = new Set([...Object.keys(secrets), ...Object.keys(allowed), ...Object.keys(stageEnv)]);
     return Object.fromEntries([...names].map((n) => [n, VALIDATE_PLACEHOLDER]));
   }
+  if (confined) return secrets;
   // agent and probe: one rule, so the same config resolves the same way in both.
   return { ...allowed, ...secrets };
 }
@@ -627,6 +660,18 @@ function scopeForResolve(options: ResolveStageMcpOptions): McpResolveScope | und
   return options.scope;
 }
 
+function assertRemoteOnly(name: string, entry: Record<string, unknown>, filled: boolean): void {
+  const reason = hostOwnerOnlyReason(entry, filled);
+  if (reason !== undefined) throw new StageMcpError(hostOwnerOnlyMessage(name, reason), "capability_disabled");
+}
+
+function assertNoLocalTools(name: string, entry: Record<string, unknown>, filled: boolean): void {
+  const reason = noLocalToolsReason(entry, filled);
+  if (reason !== undefined) {
+    throw new StageMcpError(`MCP server "${name}" ${reason}, and this Host does not offer local_tool_servers`, "capability_disabled");
+  }
+}
+
 export async function resolveStageMcpServersDetailed(
   options: ResolveStageMcpOptions,
 ): Promise<StageMcpResolution> {
@@ -652,31 +697,47 @@ export async function resolveStageMcpServersDetailed(
   assertMcpAllowlistKnown(catalog.servers, allowlist);
   const env: NodeJS.ProcessEnv = scope
     ? await envForScope(scope, options.env, options.hostEnv ?? process.env)
-    : options.env;
+    : isConfinedOwner()
+      ? stagePaths(options.env)
+      : options.env;
   const servers: ResolvedMcpServers = {};
   const origins: Record<string, McpServerOrigin> = {};
   const setups: Record<string, McpSetup> = {};
+  // An owner other than the Host's owner reaches URL servers only, whoever saved the entry.
+  const remoteOnly = scope?.kind !== "validate" && isConfinedOwner();
+  const localToolsOff = scope?.kind !== "validate" && !isCapabilityEnabled("local_tool_servers");
   for (const name of allowlist) {
     const current = catalog.servers[name]!;
     origins[name] = catalog.origins[name] ?? "project";
+    if (remoteOnly) assertRemoteOnly(name, current, false);
     assertEntryShape(name, current);
     const pinned = options.pinnedSetups?.[name];
     const entry = pinned !== undefined ? applyPinnedSetup(name, current, pinned) : current;
     setups[name] = mcpSetupOf(entry);
-    if (scope?.kind !== "validate" && localToolServersOff(entry)) {
-      throw new StageMcpError(
-        `MCP server "${name}" starts a local command, and this Host does not offer local_tool_servers`,
-        "capability_disabled",
-      );
+    if (localToolsOff) {
+      if (isLocalToolServerEntry(entry)) {
+        throw new StageMcpError(
+          `MCP server "${name}" starts a local command, and this Host does not offer local_tool_servers`,
+          "capability_disabled",
+        );
+      }
+      assertNoLocalTools(name, entry, false);
     }
-    servers[name] = interpolateServer(entry, env, name, options.projectRoot, options.stageId);
+    const passed = remoteOnly ? remoteOnlyFields(entry) : localToolsOff ? withoutCommandAndEnvFields(entry) : entry;
+    servers[name] = interpolateServer(passed, env, name, options.projectRoot, options.stageId);
+    if (localToolsOff && !remoteOnly) {
+      // With local tools off the adapter gets no `${NAME}` to fill, so the scope's rules hold for these too.
+      for (const field of ADAPTER_FILLED_FIELDS) {
+        const value = servers[name]![field];
+        if (value !== undefined) servers[name]![field] = interpolateDeep(value, env, name, options.stageId);
+      }
+    }
+    // Again on the filled values: a secret may hold what the entry did not.
+    if (remoteOnly) assertRemoteOnly(name, servers[name]!, true);
+    if (localToolsOff) assertNoLocalTools(name, servers[name]!, true);
     if (scope?.kind !== "validate") assertResolvedUrlSafe(name, servers[name]!);
   }
   return { servers, origins, setups };
-}
-
-function localToolServersOff(entry: unknown): boolean {
-  return isLocalToolServerEntry(entry) && !isCapabilityEnabled("local_tool_servers");
 }
 
 function hasResolvedAuthorization(entry: ResolvedMcpServerConfig): boolean {
@@ -705,8 +766,11 @@ export function partitionHostLogin(
 ): { hostLogin: readonly FrozenHostLoginServer[]; worker: ResolvedMcpServers } {
   const hostLogin: FrozenHostLoginServer[] = [];
   const worker: ResolvedMcpServers = {};
+  // An owner with no stored sign-in connects like any server that needs none, with the headers it declares.
   const blocked =
-    options.workspaceSourced === true || options.bindingKind === "repository";
+    options.workspaceSourced === true ||
+    options.bindingKind === "repository" ||
+    !ownerHasStoredSignIns(requestOwnerOrLocal());
   for (const [name, entry] of Object.entries(resolution.servers)) {
     const url = typeof entry.url === "string" ? entry.url : undefined;
     const hostLoginServer =

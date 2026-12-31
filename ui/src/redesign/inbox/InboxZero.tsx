@@ -8,6 +8,7 @@ import { PageHeader } from "../shell/PageHeader";
 import { runDisplayStatus } from "../../status/runStatus";
 import { LuCheck, LuChevronRight, LuPlus } from "react-icons/lu";
 import type { InboxTab } from "./InboxQueue";
+import { useMay } from "../../access";
 
 export type InboxZeroProps = {
   tab: InboxTab;
@@ -44,6 +45,7 @@ export function InboxZero({
   onOpenRun,
   onGoToDoneToday,
 }: InboxZeroProps) {
+  const mayDrive = useMay("drive");
   const notify = readNotifyPreference();
 
   return (
@@ -87,14 +89,16 @@ export function InboxZero({
             </p>
           </div>
           <div className="flex items-center gap-2 pt-1.5">
-            <button
-              type="button"
-              className="flex h-8 cursor-pointer items-center gap-2 rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] font-medium text-[var(--sf-ground)]"
-              onClick={onStartRun}
-            >
-              <LuPlus className="size-3.5" aria-hidden="true" />
-              Start a run
-            </button>
+            {mayDrive ? (
+              <button
+                type="button"
+                className="flex h-8 cursor-pointer items-center gap-2 rounded-lg bg-[var(--sf-text-1)] px-3 text-[13px] font-medium text-[var(--sf-ground)]"
+                onClick={onStartRun}
+              >
+                <LuPlus className="size-3.5" aria-hidden="true" />
+                Start a run
+              </button>
+            ) : null}
             <button
               type="button"
               className="flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-[#ffffff1a] px-3 text-[13px] text-[var(--sf-text-1)]"

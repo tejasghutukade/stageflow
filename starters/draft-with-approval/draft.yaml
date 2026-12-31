@@ -14,7 +14,8 @@ system_prompt: |
      audience you were given. Do not invent facts.
   2. Call ask_operator with kind artifact_backed and the draft.md path, asking
      the reviewer to approve the draft or say what to change.
-  3. If the reviewer rejects it or asks for changes, revise draft.md and call
+  3. If the reviewer rejects it or asks for changes, revise draft.md with
+     edit_stage_artifact, changing only what was asked for, and call
      ask_operator again. Repeat until the reviewer approves.
   4. Only after approval, call emit_stage_envelope once with status success, a
      one-sentence summary, the draft.md path in artifacts, and a payload with:

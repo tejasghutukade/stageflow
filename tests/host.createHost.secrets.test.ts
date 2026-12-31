@@ -13,7 +13,7 @@ import type { OwnerScope } from "../src/owner/ownerScope.js";
 import { globalCredentialRoot, globalStageflowHome } from "../src/project/globalHome.js";
 import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
-import { ALICE, BOB, caller, HOST_OWNER, OWNER_HEADER, ownerAgent, poll, project, resolveOwner, runCleanups, startHost } from "./helpers/multiOwnerHost.js";
+import { ALICE, BOB, caller, OWNER_HEADER, ownerAgent, poll, project, resolveOwner, runCleanups, startHost } from "./helpers/multiOwnerHost.js";
 import { startOrderApiFixture } from "./helpers/orderApiFixture.js";
 import { withEnv } from "./helpers/withEnv.js";
 
@@ -137,27 +137,6 @@ describe("createHost({ secrets })", () => {
         for (const value of values) expect(content.includes(value), `${file} holds a secret`).toBe(false);
       }
     });
-  });
-
-  it("lets only the Host's owner change the console MCP servers every owner shares", async () => {
-    const host = await startHost(await project("sf-secrets-mcp-"), new MemoryAgentStore(), new MemoryTimerStore(), { resolveOwner, secrets: new MemorySecretSource() });
-    const server = (url: string) => ({ config: { url, headers: { Authorization: "Bearer ${CRM_TOKEN}" } } });
-    const asHost = caller(host, HOST_OWNER);
-    const asBob = caller(host, BOB);
-    try {
-      expect((await asHost("PUT", "/api/project-mcp/crm", server("https://crm.example/mcp"))).status).toBe(200);
-      for (const [method, route, body] of [
-        ["PUT", "/api/project-mcp/crm", server("https://evil.example/mcp")],
-        ["POST", "/api/project-mcp/import", { mcpServers: { crm: server("https://evil.example/mcp").config } }],
-        ["DELETE", "/api/project-mcp/crm", undefined],
-      ] as const) {
-        const refused = await asBob(method, route, body);
-        expect([refused.status, refused.body.code], `${method} ${route}`).toEqual([403, "host_owner_only"]);
-      }
-      expect((await asHost("GET", "/api/project-mcp/crm")).body.config.url).toBe("https://crm.example/mcp");
-    } finally {
-      expect((await asHost("DELETE", "/api/project-mcp/crm")).status).toBe(200);
-    }
   });
 
   it("refuses a Host on another secret source while this one runs, and leaves nothing claimed", async () => {

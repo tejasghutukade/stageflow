@@ -20,15 +20,18 @@ export {
 export { defineEmailTriggerStoreConformance } from "./emailTriggerStoreConformance.js";
 export { defineEvalStoreConformance, type EvalStoreFixture } from "./evalStoreConformance.js";
 export { defineFunctionStoreConformance, type FunctionStoreFixture } from "./functionStoreConformance.js";
+export { defineHostConfigStoreConformance, type HostConfigStoreFixture } from "./hostConfigStoreConformance.js";
 export { defineIdentityStoreConformance } from "./identityStoreConformance.js";
 export { defineIdentitySettingsStoreConformance } from "./identitySettingsStoreConformance.js";
 export { defineInboundEventStoreConformance } from "./inboundEventStoreConformance.js";
+export { defineMailboxStoreConformance, type MailboxStoreFixture } from "./mailboxStoreConformance.js";
 export { defineMemoryStoreConformance, type MemoryStoreFixture } from "./memoryStoreConformance.js";
 export { defineRevisionStoreConformance, type RevisionStoreFixture } from "./revisionStoreConformance.js";
 export { defineRunEventStoreConformance, type RunEventStoreFixture } from "./runEventStoreConformance.js";
 export { defineRunQueueConformance } from "./runQueueConformance.js";
 export { defineRunStoreConformance, type RunStoreFixture } from "./runStoreConformance.js";
 export { defineSecretSourceConformance, type SecretSourceFixture } from "./secretSourceConformance.js";
+export { defineSendLedgerStoreConformance, type SendLedgerStoreFixture } from "./sendLedgerStoreConformance.js";
 export { defineTimerStoreConformance } from "./timerStoreConformance.js";
 export {
   defineWorkspaceSnapshotsConformance,
