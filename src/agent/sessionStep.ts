@@ -14,7 +14,7 @@ import { readOpenRouterMaxTokens } from "../config/hostConfig.js";
 import type { ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
 import { withDeadline } from "../effect/time.js";
-import { currentModelRef } from "../models/legacyModelRefs.js";
+import { currentModelRef, isRetiredModel } from "../models/legacyModelRefs.js";
 import type { ModelAccess, ModelAttribution, ModelPurpose } from "../models/modelAccess.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { withStrictArguments } from "../tools/strictToolArguments.js";
@@ -178,8 +178,8 @@ export function addAssistantMessageUsage(usage: StageUsage, message: unknown): v
 
 /**
  * `provider/id` as Pi resolves it, except when the model has left Pi's catalog. Pi then looks for the whole text as an
- * id on another provider, such as `openai/o3` on a gateway, and may pick one the Host has no key for or call the ref
- * ambiguous. The provider the ref names is used instead when the Host has a key for it.
+ * id on another provider, such as `openai/o3` on a gateway, or calls the ref ambiguous. The provider the ref names is
+ * used instead when the Host has a key for it. An id that provider never listed stays on a gateway the Host has a key for.
  */
 export function resolveModelRef(modelRef: string, modelRuntime: ModelRuntime): ReturnType<typeof resolveCliModel> {
   const cliModel = currentModelRef(modelRef, (id) => modelRuntime.getProvider(id) !== undefined);
@@ -187,7 +187,8 @@ export function resolveModelRef(modelRef: string, modelRuntime: ModelRuntime): R
   const named = cliModel.slice(0, Math.max(0, cliModel.indexOf("/")));
   const provider = resolved.model?.provider;
   if (provider === named || !modelRuntime.hasConfiguredAuth(named)) return resolved;
-  if (provider !== undefined && modelRuntime.hasConfiguredAuth(provider)) return resolved;
+  const onUsableGateway = provider !== undefined && modelRuntime.hasConfiguredAuth(provider);
+  if (onUsableGateway && !isRetiredModel(named, cliModel.slice(named.length + 1))) return resolved;
   return resolveCliModel({ cliProvider: named, cliModel, modelRuntime });
 }
 

@@ -283,6 +283,34 @@ describe("runSessionStep", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("refuses an argument Pi would change before a plain JSON Schema tool runs", async () => {
+    const { faux, base, root } = await scripted();
+    const ran: unknown[] = [];
+    const count = defineTool({
+      name: "count",
+      label: "count",
+      description: "Count",
+      parameters: Type.Unsafe({ type: "object", required: ["n"], properties: { n: { type: "integer" } } }),
+      execute: async (_id, args) => {
+        ran.push(args);
+        return { content: [{ type: "text" as const, text: "counted" }], details: {} };
+      },
+    });
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("count", { n: 1.5 })),
+      fauxAssistantMessage(fauxToolCall("count", { n: "2" })),
+      fauxAssistantMessage("done"),
+    ]);
+    const executor = createLocalToolExecutor({ workspace: { owner: LOCAL_OWNER, id: "step-test", root } });
+    const out = await runSessionStep({
+      ...base({ tools: () => ({ names: ["count"], custom: [count], builtins: { executor } }) }),
+      run: { prompt: "go" },
+    });
+    if (!out.ok) throw new Error(out.failure.message);
+    expect(toolResultTexts(out.messages)).toEqual([expect.stringContaining("n: expected integer, got number"), "counted"]);
+    expect(ran).toEqual([{ n: 2 }]);
+  });
+
   it("keeps prompt caches warm only while a turn runs", async () => {
     const { base } = await scripted();
     const opened = await openSessionStep(base());

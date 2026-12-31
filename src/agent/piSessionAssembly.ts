@@ -4,10 +4,12 @@ import type {
   InlineExtension,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { formatToolName } from "pi-mcp-adapter/types";
 import {
   createSessionContextWiring,
   type SessionContextWiring,
 } from "../compaction/sessionWiring.js";
+import { isShortenedMcpToolName, type ShortenedMcpTools } from "../config/mcpToolCache.js";
 import type { IndependenceLevel } from "../types/stage.js";
 import { STAGEFLOW_PI_MCP_EXTENSION_NAME } from "./piIsolatedMcp.js";
 import { warmIsolatedMcpMetadata } from "./piIsolatedMcpProbe.js";
@@ -54,6 +56,22 @@ export function mcpExtensionTools(loader: DefaultResourceLoader): string[] {
     .getExtensions()
     .extensions.filter((ext) => ext.path === inlinePath)
     .flatMap((ext) => [...ext.tools.keys()]);
+}
+
+/** The adapter labels each tool with the server's own name for it, so a cut name's owner is the server that yields it. */
+export function shortenedMcpTools(loader: DefaultResourceLoader, servers: readonly string[]): ShortenedMcpTools {
+  const inlinePath = `<inline:${STAGEFLOW_PI_MCP_EXTENSION_NAME}>`;
+  const owners = new Map<string, { server: string; tool: string }>();
+  for (const ext of loader.getExtensions().extensions) {
+    if (ext.path !== inlinePath) continue;
+    for (const [name, { definition }] of ext.tools) {
+      if (!isShortenedMcpToolName(name)) continue;
+      const tool = definition.label.replace(/^MCP: /, "");
+      const server = servers.find((candidate) => formatToolName(tool, candidate, "server") === name);
+      if (server !== undefined) owners.set(name, { server, tool });
+    }
+  }
+  return owners;
 }
 
 export function mcpToolMetadataMissing(loader: DefaultResourceLoader): boolean {

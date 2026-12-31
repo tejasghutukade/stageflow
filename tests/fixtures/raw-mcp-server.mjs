@@ -19,7 +19,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     });
   }
   if (message.method === "tools/list") {
-    return reply({ tools: tools.map((name) => ({ name, description: name, inputSchema: { type: "object", properties: {} } })) });
+    return reply({ tools: tools.map((name) => ({ name, description: name, inputSchema: { type: "object", properties: { n: { type: "integer" } } } })) });
   }
   if (message.method === "tools/call") {
     const env = Object.fromEntries((process.env.SF_REPORT_ENV ?? "").split(",").filter(Boolean).map((name) => [name, process.env[name]]));

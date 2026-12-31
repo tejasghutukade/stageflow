@@ -76,6 +76,29 @@ describe("strict tool arguments", () => {
     expect(call({ name: "fn", parameters }, { a: null, b: null })).toEqual({ a: "" });
   });
 
+  it("reads an empty value as null, and true as a boolean, where the field allows it", () => {
+    const parameters = {
+      type: "object",
+      properties: {
+        count: { anyOf: [{ type: "integer" }, { type: "null" }] },
+        tags: { oneOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] },
+        limit: { type: ["integer", "null"] },
+        flag: { anyOf: [{ type: "integer" }, { type: "boolean" }] },
+        rows: { type: "array", items: { type: "object", properties: { n: { anyOf: [{ type: "integer" }, { type: "null" }] } } } },
+      },
+    };
+    const tool = { name: "fn", parameters };
+    expect(call(tool, { count: "", tags: "", limit: "", flag: "true", rows: [{ n: "" }] })).toEqual({
+      count: null,
+      tags: null,
+      limit: null,
+      flag: true,
+      rows: [{ n: null }],
+    });
+    expect(() => call(tool, { count: 1.5 })).toThrow(/count: expected integer, got number/);
+    expect(() => call(tool, { tags: "x" })).toThrow(/tags: expected array, got string/);
+  });
+
   it("runs the tool's own prepareArguments first", () => {
     const tool = {
       name: "fn",

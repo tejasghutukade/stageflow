@@ -958,7 +958,26 @@ describe("review fixes", () => {
     expect(names[0]).toHaveLength(64);
     expect(names[1]).toHaveLength(64);
     const stage = { mcp: ["echo", server], mcp_tools: { echo: [tool], [server]: ["*"] } };
-    expect(filterStageWorkerMcpToolNames(stage, ["echo", server], names)).toEqual(names.slice(0, 2));
+    const shortened = new Map([
+      [names[0]!, { server: "echo", tool }],
+      [names[1]!, { server, tool: "read" }],
+    ]);
+    expect(filterStageWorkerMcpToolNames(stage, ["echo", server], names, shortened)).toEqual(names.slice(0, 2));
+  });
+
+  it("does not let one server's star cover another server whose name starts the same", () => {
+    const [open, limited] = [`${"s".repeat(56)}a`, `${"s".repeat(56)}b`];
+    const owned = [
+      { server: open, tool: "anything" },
+      { server: limited, tool: "read_it" },
+      { server: limited, tool: "delete_all" },
+    ];
+    const names = owned.map(({ server, tool }) => stageMcpSessionToolName(server, tool));
+    const stage = { mcp: [open, limited], mcp_tools: { [open]: ["*"], [limited]: ["read_it"] } };
+    const shortened = new Map(names.map((name, index) => [name, owned[index]!]));
+    expect(filterStageWorkerMcpToolNames(stage, [open, limited], names, shortened)).toEqual(names.slice(0, 2));
+    // A shortened name whose owner is not known is left out.
+    expect(filterStageWorkerMcpToolNames(stage, [open, limited], names)).toEqual([names[1]]);
   });
 
   it("does not treat an expired grant as signed out", () => {

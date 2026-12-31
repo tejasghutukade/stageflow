@@ -3,7 +3,14 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 
 type AnyTool = Pick<ToolDefinition, "name" | "parameters"> & { prepareArguments?: (args: unknown) => unknown };
 
-type Schema = { properties?: Record<string, Schema>; items?: Schema } & object;
+type Schema = {
+  type?: string | string[];
+  properties?: Record<string, Schema>;
+  additionalProperties?: Schema | boolean;
+  items?: Schema;
+  anyOf?: Schema[];
+  oneOf?: Schema[];
+} & object;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -20,13 +27,33 @@ function hasPlainPart(schema: unknown): boolean {
   return !isTypeBox(schema) || Object.values(properties ?? {}).some(hasPlainPart) || hasPlainPart(items);
 }
 
+function branches(schema: Schema | undefined): Schema[] {
+  return schema === undefined ? [] : [schema, ...[...(schema.anyOf ?? []), ...(schema.oneOf ?? [])].flatMap(branches)];
+}
+
+function allows(schema: Schema | undefined, type: string): boolean {
+  return branches(schema).some((branch) => [branch.type].flat().includes(type));
+}
+
+function propertySchema(schema: Schema | undefined, key: string): Schema | undefined {
+  for (const { properties, additionalProperties } of branches(schema)) {
+    if (properties !== undefined && Object.hasOwn(properties, key)) return properties[key];
+    if (isObject(additionalProperties)) return additionalProperties as Schema;
+  }
+  return undefined;
+}
+
+function itemSchema(schema: Schema | undefined): Schema | undefined {
+  return branches(schema).find(({ items }) => isObject(items))?.items;
+}
+
 function typeName(value: unknown): string {
   return value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 }
 
 /** Applies `guard` to every plain part of a schema; TypeBox parts keep the conversions they always had. */
 function guardPlainParts(schema: Schema, given: unknown, coerced: unknown, at: string, errors: string[]): unknown {
-  if (!isTypeBox(schema)) return guard(given, coerced, at, errors);
+  if (!isTypeBox(schema)) return guard(schema, given, coerced, at, errors);
   if (isObject(given) && isObject(coerced) && schema.properties !== undefined) {
     const next = { ...given };
     for (const [key, part] of Object.entries(schema.properties)) {
@@ -43,21 +70,24 @@ function guardPlainParts(schema: Schema, given: unknown, coerced: unknown, at: s
 }
 
 /** The arguments to validate, with what Pi's coercion would silently change either refused or corrected. */
-function guard(given: unknown, coerced: unknown, at: string, errors: string[]): unknown {
+function guard(schema: Schema | undefined, given: unknown, coerced: unknown, at: string, errors: string[]): unknown {
   const refuse = (expected: string) => {
+    // A field that takes several types is read as the one the value fits, as Pi did before.
+    if ((given === "" || given === 0 || given === false) && allows(schema, "null")) return null;
+    if ((given === "true" || given === "false") && allows(schema, "boolean")) return given === "true";
     errors.push(`  - ${at || "root"}: expected ${expected}, got ${typeName(given)}`);
     return given;
   };
   if (Array.isArray(coerced)) {
     if (!Array.isArray(given)) return refuse("array");
-    return given.map((item, index) => guard(item, coerced[index], at ? `${at}.${index}` : String(index), errors));
+    return given.map((item, index) => guard(itemSchema(schema), item, coerced[index], at ? `${at}.${index}` : String(index), errors));
   }
   if (isObject(coerced) && isObject(given)) {
     // A null that Pi drops for an omitted optional property is absent from `coerced`; it stays for Pi to drop.
     return Object.fromEntries(
       Object.entries(given).map(([key, item]) => [
         key,
-        Object.hasOwn(coerced, key) ? guard(item, coerced[key], at ? `${at}.${key}` : key, errors) : item,
+        Object.hasOwn(coerced, key) ? guard(propertySchema(schema, key), item, coerced[key], at ? `${at}.${key}` : key, errors) : item,
       ]),
     );
   }

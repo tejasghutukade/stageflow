@@ -1,7 +1,9 @@
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 import { parseAgentDefinition } from "../src/config/loadAgent.js";
+import { grantedMcpToolNames } from "../src/agents/runtime/mcpGrants.js";
 import { createPiAgentRuntime, type OpenSessionInput } from "../src/agents/runtime/piRuntime.js";
+import { stageMcpSessionToolName } from "../src/runtime/stageMcpHost.js";
 import { grantIdForPiTool, type TurnHooks } from "../src/agents/runtime/types.js";
 
 function definition(overrides: Record<string, unknown> = {}) {
@@ -301,6 +303,49 @@ describe("Pi agent runtime", () => {
     const out = await runtime.judge!({ projectRoot: "/p", definition: definition({ tools: { builtin: ["shell"] } }), prompt: "rate", signal: new AbortController().signal });
     expect(out).toBe("0.7");
     expect(fake.opened[0]!.toolNames).toEqual([]);
+  });
+});
+
+describe("MCP tool names the adapter shortened", () => {
+  const long = "delete_production_database_and_all_of_its_backups_permanently_now";
+  const shortened = new Map([[stageMcpSessionToolName("ops", long), { server: "ops", tool: long }]]);
+  const [piName] = [...shortened.keys()] as [string];
+
+  it("reach the approval gate and the trace under their full name", async () => {
+    const asked: string[] = [];
+    const { open } = fakeOpen(async (emit, input) => {
+      await input.gate({ toolCallId: "t1", toolName: piName, input: {} });
+      emit({ type: "tool_execution_start", toolCallId: "t1", toolName: piName, args: {} });
+      emit({ type: "tool_execution_end", toolCallId: "t1", result: { content: [] }, isError: false });
+      emit(assistantEnd);
+    });
+    const runtime = createPiAgentRuntime({
+      owner: LOCAL_OWNER,
+      cwd: process.cwd(),
+      agentDir: "/tmp/unused",
+      openSession: async (input) => ({ ...(await open(input) as object), shortenedMcpTools: shortened }) as never,
+    });
+    const h = hooks({ gate: async (call) => (asked.push(call.tool), { allow: true }) });
+    await runtime.complete({
+      sessionId: "s",
+      projectRoot: process.cwd(),
+      definition: definition({ tools: { mcp: { ops: ["*"] } }, approvals: { ask_first: [`ops.${long}`] } }),
+      messages: [{ role: "user", text: "go" }],
+      signal: new AbortController().signal,
+      onDelta: () => undefined,
+      hooks: h,
+    });
+    expect(asked).toEqual([`ops.${long}`]);
+    expect(h.events).toContain(`start ops.${long}`);
+  });
+
+  it("are exposed by a full-name grant or a star, and left out when their owner is unknown", () => {
+    const names = [piName, "ops_status"];
+    const exposed = (tools: string[], known = shortened) => grantedMcpToolNames({ ops: tools }, names, known);
+    expect(exposed([long])).toEqual([piName]);
+    expect(exposed(["*"])).toEqual(names);
+    expect(exposed(["status"])).toEqual(["ops_status"]);
+    expect(exposed(["*"], new Map())).toEqual(["ops_status"]);
   });
 });
 

@@ -34,6 +34,7 @@ import {
   partitionHostLogin,
   resolveStageMcpServersDetailed,
 } from "../config/resolveStageMcpServers.js";
+import { isShortenedMcpToolName, type ShortenedMcpTools } from "../config/mcpToolCache.js";
 import type { StageMcpTools } from "../types/stage.js";
 import type { DerivedBindingKind } from "./stageRoots.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
@@ -409,6 +410,7 @@ export function filterStageWorkerMcpToolNames(
   stage: { mcp?: readonly string[]; mcp_tools?: StageMcpTools } | undefined,
   workerServers: readonly string[],
   names: readonly string[],
+  shortened: ShortenedMcpTools = new Map(),
 ): string[] {
   if (!stageMcpAllowlistRestricts(stage)) return [...names];
   const allowed = new Set<string>();
@@ -417,10 +419,11 @@ export function filterStageWorkerMcpToolNames(
     const named = stage.mcp_tools?.[server];
     if (named === undefined) continue;
     if (wildcard(named)) {
-      // The adapter cuts a name over 64 characters to its first 55 plus a hash, which can cut into a long server name.
       const head = `${getServerPrefix(server, "server")}_`;
       for (const name of names) {
-        if (name.startsWith(name.length === 64 ? head.slice(0, 55) : head)) allowed.add(name);
+        // A cut name can lose part of a long server name, so its owner decides, not its start.
+        const owned = isShortenedMcpToolName(name) ? shortened.get(name)?.server === server : name.startsWith(head);
+        if (owned) allowed.add(name);
       }
     } else {
       for (const tool of named) allowed.add(stageMcpSessionToolName(server, tool));

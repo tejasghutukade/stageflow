@@ -131,6 +131,33 @@ describe("saved refs and credentials from before Pi 1.0", () => {
     }
   });
 
+  it("keeps a retired model on the named provider when a gateway has a key too", async () => {
+    for (const gateway of ["openrouter", "vercel-ai-gateway"]) {
+      const runtime = await open({ openai: key, [gateway]: key });
+      for (const id of ["o3", "gpt-5-mini", "gpt-5-mini:high"]) {
+        expect(resolveModelRef(`openai/${id}`, runtime).model?.provider, `${id} with ${gateway}`).toBe("openai");
+      }
+    }
+  });
+
+  it("leaves an id OpenAI never listed on the gateway when both have keys", async () => {
+    const runtime = await open({ openai: key, openrouter: key });
+    const gatewayOnly = runtime
+      .getModels("openrouter")
+      .map((model) => model.id)
+      .find((id) => id.startsWith("openai/gpt-oss-"))!;
+    expect(resolveModelRef(gatewayOnly, runtime).model).toMatchObject({ provider: "openrouter", id: gatewayOnly });
+  });
+
+  it("reads an old Azure entry from a models.json with comments", async () => {
+    writeFileSync(
+      path.join(dir, "models.json"),
+      `{ // our Azure\n "providers": { "${OLD}": { "baseUrl": "https://example.test/openai/v1" } } }`,
+    );
+    const runtime = await open({});
+    expect(resolveModelRef(`${OLD}/gpt-5.4`, runtime).model).toMatchObject({ provider: OLD, baseUrl: "https://example.test/openai/v1" });
+  });
+
   it("still finds an id with a slash on the gateway the Host has a key for", async () => {
     const runtime = await open({ openrouter: key });
     expect(resolveModelRef("openai/gpt-4o-2024-05-13", runtime).model?.provider).toBe("openrouter");

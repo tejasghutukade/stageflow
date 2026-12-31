@@ -168,7 +168,13 @@ describe("stage MCP with the real pi-mcp-adapter", () => {
     expect(allowed[1]).toHaveLength(64);
   }, 60_000);
 
-  it("passes resolved values on as written and does not offer the client's roots", async () => {
+  it("covers a shortened tool with its server's star when another server is limited", async () => {
+    const { allowed } = await stageTools({ mcp: ["raw", "other"], mcp_tools: { raw: ["*"], other: ["only_this"] } });
+    expect(allowed).toHaveLength(3);
+    expect(allowed[2]).toHaveLength(64);
+  }, 60_000);
+
+  it("passes resolved values on as written, refuses changed arguments and does not offer the client's roots", async () => {
     await withIsolatedHome(async () => {
       const root = await mkdtemp(path.join(tmpdir(), "sf-pi-real-mcp-"));
       cleanup.push(root);
@@ -176,7 +182,11 @@ describe("stage MCP with the real pi-mcp-adapter", () => {
       process.env.SF_TEST_HOST_SECRET = "host-secret";
       try {
         const faux = createFauxCore({ models: [{ id: "tiny", contextWindow: 100_000, maxTokens: 1000 }] });
-        faux.setResponses([fauxAssistantMessage(fauxToolCall("literal_inspect", {})), fauxAssistantMessage("done")]);
+        faux.setResponses([
+          fauxAssistantMessage(fauxToolCall("literal_inspect", {})),
+          fauxAssistantMessage(fauxToolCall("literal_inspect", { n: 1.5 })),
+          fauxAssistantMessage("done"),
+        ]);
         const modelAccess: ModelAccess = {
           async openModelRuntime() {
             const runtime = await ModelRuntime.create({ refreshOnCreate: false });
@@ -222,8 +232,11 @@ describe("stage MCP with the real pi-mcp-adapter", () => {
         const { session } = opened.step;
         // The module mock stubs prompt; drive the agent loop directly.
         await session.agent.prompt([{ role: "user", content: "go", timestamp: Date.now() }]);
-        const result = session.agent.state.messages.find((message) => message.role === "toolResult");
-        const seen = JSON.parse((result as { content: Array<{ text: string }> }).content[0]!.text) as {
+        const [result, refused] = session.agent.state.messages
+          .filter((message) => message.role === "toolResult")
+          .map((message) => (message as { content: Array<{ text: string }> }).content[0]!.text);
+        expect(refused).toContain("n: expected integer, got number");
+        const seen = JSON.parse(result!) as {
           args: string[];
           env: Record<string, string>;
           clientCapabilities: Record<string, unknown>;
