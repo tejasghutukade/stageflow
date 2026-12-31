@@ -169,6 +169,11 @@
     "holders": "host-constant",
     "injected": "host-constant"
   },
+  "src/sends/storeSelection.ts": {
+    "guarded": "host-constant",
+    "holders": "host-constant",
+    "injected": "host-constant"
+  },
   "src/server/artifactRoutes.ts": {
     "refreshInvokeForTests": "test-only"
   },

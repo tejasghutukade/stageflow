@@ -76,6 +76,23 @@ export {
   type HostConfigStoreErrorCode,
 } from "../config/hostConfigStore.js";
 export { MemoryHostConfigStore } from "../config/memoryHostConfigStore.js";
+export { MailboxStoreError, type MailboxStore, type MailboxStoreErrorCode } from "../email/mailboxStore.js";
+export { MemoryMailboxStore } from "../email/memoryMailboxStore.js";
+export {
+  SendLedgerStoreError,
+  sendRecordPrunable,
+  type SendError,
+  type SendKey,
+  type SendKind,
+  type SendLedgerScope,
+  type SendLedgerStore,
+  type SendLedgerStoreErrorCode,
+  type SendOutcome,
+  type SendRecord,
+  type SendReservation,
+  type SendReservationResult,
+} from "../sends/sendLedgerStore.js";
+export { MemorySendLedgerStore } from "../sends/memorySendLedgerStore.js";
 
 export {
   TIMER_KINDS,

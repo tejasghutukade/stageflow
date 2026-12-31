@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.75] - 2026-12-31
+
+### Added
+- `createHost({ stores: { sends, mailboxes } })`: an embedded Host can keep what it has sent over channels and email, and how far each mailbox was read, in its own stores, so a Host whose disk is replaced does not send a message again, or repeat or miss mail. `SendLedgerStore` (both kinds of send, keyed by owner, kind, scope, account or connection and operation key) and `MailboxStore`, with `MemorySendLedgerStore` and `MemoryMailboxStore` in `stageflow/kernel` and `defineSendLedgerStoreConformance` and `defineMailboxStoreConformance` in `stageflow/conformance`. A message goes out only after its record is reserved, and a record left pending reads as an unknown outcome and is never resent. Without them the local files are unchanged. A Host with either store has no stage worker, as with any injected store. ([#362](https://github.com/tejasghutukade/stageflow/issues/362))
+
 ## [0.73.74] - 2026-12-30
 
 ### Changed

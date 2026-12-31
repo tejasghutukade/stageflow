@@ -24,6 +24,8 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |
 | `RunQueue` | `LocalRunQueue` | `QueueEntry`, `ClaimedEntry`, `ReleaseOutcome` |
 | `HostConfigStore` | `MemoryHostConfigStore` | `HostConfigKey`, `HostConfigStoreError` (since 0.73.73): channel connections, A2A configuration, console MCP servers and email accounts, one text per owner and key ([Embedding a Host: Host configuration](embedding-a-host.md#host-configuration)) |
+| `SendLedgerStore` | `MemorySendLedgerStore` | `SendKey`, `SendRecord`, `SendReservation`, `SendOutcome`, `SendLedgerStoreError`, `sendRecordPrunable` (since 0.73.75): channel and email sends, so nothing is sent twice ([Embedding a Host: Sends and mailbox progress](embedding-a-host.md#sends-and-mailbox-progress)) |
+| `MailboxStore` | `MemoryMailboxStore` | `MailboxStoreError` (since 0.73.75): how far each mailbox was read, one text per owner and project |
 | `SecretSource` | `MemorySecretSource` | `SecretNamespace`, `SecretChange`, `SecretSourceError` |
 | `EmailTriggerStorePort` | `MemoryEmailTriggerStore` | `EmailTriggerRule`, `EmailDispatch`, `StoredEmailDispatch`, `EmailEvaluation`, `EmailReceivedEvent` |
 | `ModelAccess` | none | `OpenModelRuntimeInput` (with optional `attribution`), `ModelAttribution`, `ModelPurpose`, `ModelAccessError` |
@@ -204,7 +206,7 @@ import { MyBlobStore } from "./myBlobStore.js";
 defineBlobStoreConformance("my store", () => new MyBlobStore());
 ```
 
-Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineA2aStoreConformance`, `defineCatalogDefinitionStoreConformance`, `defineEvalStoreConformance`, `defineHostConfigStoreConformance`, `defineRevisionStoreConformance`, `defineRunEventStoreConformance`, `defineRunStoreConformance` and `defineSecretSourceConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
+Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineA2aStoreConformance`, `defineCatalogDefinitionStoreConformance`, `defineEvalStoreConformance`, `defineHostConfigStoreConformance`, `defineMailboxStoreConformance`, `defineRevisionStoreConformance`, `defineRunEventStoreConformance`, `defineRunStoreConformance`, `defineSecretSourceConformance` and `defineSendLedgerStoreConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
 
 | Function | Factory returns |
 |----------|-----------------|
@@ -217,6 +219,8 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineHostConfigStoreConformance` | `HostConfigStoreFixture`: the store, two owners (`owner`, `otherOwner`), a `projectKey` for `email-accounts:`, plus an optional `dispose`. Covers every key, exact text up to 256 KB, the conflict of a stale `expected`, concurrent writers, delete and owner isolation (since 0.73.73) |
 | `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on. Covers admission, replay, rollback, owner isolation and overlapping calls ([Build an identity store](#build-an-identity-store)) |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
+| `defineMailboxStoreConformance` | `MailboxStoreFixture`: the store, two owners (`owner`, `otherOwner`), two scopes (`scope`, `otherScope`), plus an optional `dispose`. Covers exact text, the conflict of a stale `expected`, concurrent writers and isolation (since 0.73.75) |
+| `defineSendLedgerStoreConformance` | `SendLedgerStoreFixture`: the same fields. Covers four `reserve` calls at once, isolation by owner, kind, scope and account, settle, what `prune` may remove, and that `settle` and `prune` stay within one owner, kind and scope (since 0.73.75) |
 | `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |
 | `defineCatalogDefinitionStoreConformance` | `CatalogDefinitionStoreFixture`: the store plus an optional `dispose`. Covers put, get, list, delete, owner and project isolation, and a 5 MB dataset |
 | `defineRunEventStoreConformance` | `RunEventStoreFixture`: the store plus `createRun(owner, runId)` |

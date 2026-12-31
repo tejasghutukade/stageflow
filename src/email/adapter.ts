@@ -90,7 +90,7 @@ export abstract class AccountEmailAdapter implements EmailMailbox, EmailEventSou
   protected readonly cursorKey = randomBytes(32);
   private stopped = false;
   constructor(protected readonly accounts: EmailAccounts) {
-    this.submissions = new EmailSubmissions(accounts.scope);
+    this.submissions = new EmailSubmissions(accounts.scope, accounts.owner);
     this.events = new EmailEvents(accounts, (account, folder, signal) => this.openReceiver(account, folder, signal));
   }
   abstract testAccount(accountId: string, protocol?: "imap" | "smtp" | "both"): Promise<EmailAccountStatus>;
@@ -129,7 +129,7 @@ export abstract class AccountEmailAdapter implements EmailMailbox, EmailEventSou
       const receipt = await this.submit(account, validated, operationId, attachments, mime);
       if (!mime) return receipt;
       receipt.sentCopy = { state: "pending" };
-      accepted(receipt);
+      await accepted(receipt);
       try {
         if (JSON.stringify(this.account(account.accountId)) !== JSON.stringify(account)) throw new EmailError("EMAIL_CONNECTION_FAILED");
         await this.appendSent(account, mime);

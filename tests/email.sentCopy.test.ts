@@ -132,12 +132,12 @@ describe("sent copy recovery", () => {
   for (const failureAt of [2, 3]) {
     it(`keeps a known SMTP receipt when ledger write ${failureAt} fails`, async () => {
       const { accounts, adapter, input, smtp, imap } = await setup("local");
-      const writable = adapter.submissions as unknown as { persist(): void };
-      const persist = writable.persist.bind(adapter.submissions);
+      const writable = (adapter.submissions as unknown as { store: { persist(ledger: unknown): void } }).store;
+      const persist = writable.persist.bind(writable);
       let writes = 0;
       const spy = vi.spyOn(writable, "persist").mockImplementation(() => {
         if (++writes >= failureAt) throw new Error("storage failed");
-        persist();
+        persist(spy.mock.calls.at(-1)![0]);
       });
       const receipt = await adapter.send(input);
       expect(receipt.accepted).toContain("recipient@example.com");
@@ -166,12 +166,12 @@ describe("sent copy recovery", () => {
   it("preserves conservative provider-managed storage failure behavior", async () => {
     const { root, input } = await setup("memory");
     const ledger = new EmailSubmissions(root);
-    const writable = ledger as unknown as { persist(): void };
-    const persist = writable.persist.bind(ledger);
+    const writable = (ledger as unknown as { store: { persist(ledger: unknown): void } }).store;
+    const persist = writable.persist.bind(writable);
     vi.spyOn(writable, "persist").mockImplementationOnce(persist).mockImplementation(() => { throw new Error("storage failed"); });
     await expect(ledger.send(input, async operationId => ({ operationId, accepted: ["recipient@example.com"], rejected: [], submittedAt: new Date().toISOString() })))
       .rejects.toMatchObject({ code: "EMAIL_SEND_OUTCOME_UNKNOWN" });
-    expect(ledger.list()[0].receipt).toBeUndefined();
+    expect((await ledger.list())[0].receipt).toBeUndefined();
     await expect(new EmailSubmissions(root).send(input, async () => { throw new Error("must not submit"); })).rejects.toMatchObject({ code: "EMAIL_SEND_OUTCOME_UNKNOWN" });
   });
   for (const faults of [{ rejectAuth: true }, { rejectAppend: true }, { stallAppend: true }, { dropAfterAppend: true }]) {

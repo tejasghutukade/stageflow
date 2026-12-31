@@ -22,6 +22,9 @@ import type { RevisionStore } from "../catalog/revisionStore.js";
 import { claimHostConfigStore, HOST_CONFIG_STORE_CONFLICT } from "../config/hostConfigSelection.js";
 import type { HostConfigStore } from "../config/hostConfigStore.js";
 import type { CatalogDefinitionStore } from "../catalog/definitionStore.js";
+import type { MailboxStore } from "../email/mailboxStore.js";
+import type { SendLedgerStore } from "../sends/sendLedgerStore.js";
+import { claimSendStores, SEND_STORES_CONFLICT } from "../sends/storeSelection.js";
 import type { RunEventStore } from "../engine/eventStore.js";
 import type { InboundEventStore } from "../inbound/inboundEventStore.js";
 import type { ModelAccess } from "../models/modelAccess.js";
@@ -105,6 +108,19 @@ export type HostStores = {
    * to `secrets`. Must pass `defineHostConfigStoreConformance`. Hosts running in one process must agree on it.
    */
   config?: HostConfigStore;
+  /**
+   * What the Host has sent over channels and email, per owner, so a resumed stage or a retried tool call never sends
+   * twice. Default: each project's `.stageflow/channel-sends.json` and `email-submissions.json`. With one given,
+   * neither file is read or written. Must pass `defineSendLedgerStoreConformance`. Hosts running in one process must
+   * agree on it.
+   */
+  sends?: SendLedgerStore;
+  /**
+   * How far each mailbox was read and the received events that go with it, per owner. Default: the project's
+   * `.stageflow/email-events.json`. Must pass `defineMailboxStoreConformance`. Hosts running in one process must agree
+   * on it.
+   */
+  mailboxes?: MailboxStore;
 };
 
 export type CreateHostOptions = {
@@ -295,9 +311,20 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
     if (error instanceof Error && error.message === HOST_CONFIG_STORE_CONFLICT) throw new CreateHostError(error.message);
     throw error;
   }
+  let uninstallSends: () => void;
+  try {
+    uninstallSends = claimSendStores({ sends: stores.sends, mailboxes: stores.mailboxes });
+  } catch (error) {
+    uninstallConfig();
+    uninstallSecrets();
+    uninstallBlobs();
+    if (error instanceof Error && error.message === SEND_STORES_CONFLICT) throw new CreateHostError(error.message);
+    throw error;
+  }
   const releaseWorker = workerBlocked ? claimStageWorkerUnavailable() : () => {};
   const uninstall = () => {
     releaseWorker();
+    uninstallSends();
     uninstallConfig();
     uninstallSecrets();
     uninstallBlobs();

@@ -70,13 +70,14 @@ export async function handleEmailRoutes(
       }
     }
     if (["/api/email/events", "/api/email/watchers"].includes(pathname) && method === "GET") {
-      const adapter = mailbox as EmailMailbox & { events?: { list(): unknown[]; health(): unknown[] } };
+      const adapter = mailbox as EmailMailbox & { events?: { load(): Promise<void>; list(): unknown[]; health(): unknown[] } };
+      await adapter.events?.load();
       json(res, 200, pathname.endsWith("events") ? { events: adapter.events?.list() ?? [] } : { watchers: adapter.events?.health() ?? [] });
       return;
     }
     if (pathname === "/api/email/submissions" && method === "GET") {
-      const adapter = mailbox as EmailMailbox & { submissions?: { list(): unknown[] } };
-      json(res, 200, { submissions: adapter.submissions?.list() ?? [] });
+      const adapter = mailbox as EmailMailbox & { submissions?: { list(): Promise<unknown[]> } };
+      json(res, 200, { submissions: await adapter.submissions?.list() ?? [] });
       return;
     }
     const match = pathname.match(/^\/api\/email\/accounts\/([^/]+)(?:\/(test|health))?$/);

@@ -142,7 +142,7 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} bounded email
       await expect(adapter.send(input, context)).rejects.toMatchObject({ code: "EMAIL_RESOURCE_LIMIT" });
       expect(sizeFault).toHaveBeenCalled();
       expect(smtp.commands).not.toContain("DATA");
-      expect(adapter.submissions.list()).toEqual([]);
+      expect(await adapter.submissions.list()).toEqual([]);
     } finally { sizeFault.mockRestore(); }
   });
   it("rejects traversal, credentials, unrelated files, symlinks and hard links before SMTP", async () => {

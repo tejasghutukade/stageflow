@@ -205,7 +205,7 @@ it("scopes reply-only tools and hashes operation keys without tuple collisions o
   await long.send({ accountId: account.accountId, operationKey: "send", to: [{ address: "sender@example.com" }], subject: "Topic", text: "Body" });
   await expect(long.reply({ ...input, operationKey: "k".repeat(121) })).rejects.toMatchObject({ code: "EMAIL_INVALID_INPUT" });
   await expect(long.send({ accountId: account.accountId, operationKey: "k".repeat(121), to: [], subject: "Topic", text: "Body" })).rejects.toMatchObject({ code: "EMAIL_INVALID_INPUT" });
-  expect(adapter.submissions.list().every(value => value.operationKey.length === 64)).toBe(true);
+  expect((await adapter.submissions.list()).every(value => value.operationKey.length === 64)).toBe(true);
 });
 
 it("replies through the actual private child IPC with reply-only permissions and no credentials", async () => {

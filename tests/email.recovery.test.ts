@@ -7,6 +7,8 @@ import { EmailAccounts, type EmailAccount } from "../src/email/accounts.js";
 import { EmailEvents, type ReceiveMailbox, type ReceiveOutcome } from "../src/email/events.js";
 import { messageRef } from "../src/email/messages.js";
 import { EmailError, type EmailReceivedEvent } from "../src/email/port.js";
+import { MemoryMailboxStore } from "../src/email/memoryMailboxStore.js";
+import { claimSendStores } from "../src/sends/storeSelection.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.useRealTimers(); });
@@ -217,4 +219,73 @@ it("retries a failed acceptance persist with the same identity", async () => {
   await f.events.start(async event => { delivered.push(event); });
   expect(delivered.map(value => value.message.subject)).toEqual(["Message 8", "Message 8", "Message 9"]);
   expect(delivered[0].eventId).toBe(delivered[1].eventId);
+});
+
+it("keeps progress in an injected mailbox store, writes no file, and takes up another writer's progress after a conflict", async () => {
+  const store = new MemoryMailboxStore();
+  cleanups.push(async () => release());
+  const release = claimSendStores({ mailboxes: store });
+  const f = await fixture();
+  const received: string[] = [];
+  const consume = async (event: EmailReceivedEvent) => { received.push(event.message.subject!); };
+  await f.events.start(consume);
+  f.arrive(8); await vi.advanceTimersByTimeAsync(1000);
+  expect(received).toEqual(["Message 8"]);
+  expect(() => readFileSync(path.join(f.root, ".stageflow", "email-events.json"))).toThrow();
+
+  // Another writer moves on past message 9.
+  const stored = (await store.get(f.accounts.owner, f.accounts.scope))!;
+  const moved = JSON.parse(stored) as { progress: Record<string, { uid: number }> };
+  for (const progress of Object.values(moved.progress)) progress.uid = 9;
+  await store.put(f.accounts.owner, f.accounts.scope, JSON.stringify(moved), { expected: stored });
+  f.arrive(9, 10); await vi.advanceTimersByTimeAsync(10000);
+  expect(received).toEqual(["Message 8", "Message 10"]);
+});
+
+it("does not report a folder's progress saved when another folder's failed write is still being re-read", async () => {
+  const memory = new MemoryMailboxStore();
+  let failPut = false;
+  let holding = false;
+  let held: Promise<void> | undefined;
+  let release = () => {};
+  const reread = vi.fn();
+  cleanups.push(async () => unclaim());
+  const unclaim = claimSendStores({ mailboxes: {
+    async get(owner, scope) { if (holding) { reread(); await held; } return memory.get(owner, scope); },
+    async put(owner, scope, text, options) {
+      if (failPut) { failPut = false; holding = true; held = new Promise(resolve => { release = resolve; }); throw new Error("transient"); }
+      return memory.put(owner, scope, text, options);
+    },
+  } });
+  const f = await fixture();
+  vi.useRealTimers();
+  const account = await f.accounts.update(f.account.accountId, { folders: ["A", "B"], pollingIntervalMs: 60000 });
+  const boxes: Record<string, { generation: string; high: number; signal: () => void }> = {
+    A: { generation: "1", high: 1, signal: () => {} },
+    B: { generation: "1", high: 1, signal: () => {} },
+  };
+  const snapshots = vi.fn();
+  const events = new EmailEvents(f.accounts, async (_account, folder, signal) => {
+    const box = boxes[folder]!;
+    box.signal = signal;
+    return {
+      async snapshot() { snapshots(folder); return { generation: box.generation, high: box.high }; },
+      async next() { return undefined; },
+      async read() { return []; },
+      close() {},
+    };
+  }, { random: () => 0 });
+  cleanups.push(() => events.stop());
+  await events.start(async () => {});
+  const generation = async () => (JSON.parse((await memory.get(f.accounts.owner, f.accounts.scope))!) as { progress: Record<string, { generation: string }> })
+    .progress[JSON.stringify([account.accountId, "B"])]!.generation;
+  failPut = true;
+  boxes.A!.high = 2; boxes.A!.signal();
+  await expect.poll(() => reread.mock.calls.length).toBe(1);
+  snapshots.mockClear();
+  boxes.B!.generation = "2"; boxes.B!.signal();
+  await expect.poll(() => snapshots.mock.calls.length).toBe(1);
+  await new Promise(resolve => setImmediate(resolve));
+  holding = false; release();
+  await expect.poll(generation, { timeout: 4000 }).toBe("2");
 });
