@@ -1116,7 +1116,7 @@ export function PipelineEditorPage({
               pipelines={pipelines}
               currentPipelineId={pipeline.id}
               projectRoot={catalogProjectRoot}
-              workshopHref={stageMode ? undefined : workshopHref}
+              workshopHref={stageMode || !mayDrive ? undefined : workshopHref}
               onDraftChange={onDraftChange}
               onRenameStage={onRenameStage}
               onOpenYaml={onOpenYaml}

@@ -85,7 +85,8 @@ export function RunDetailGateSection({
         scope: "run-detail-gate",
         when: () =>
           Boolean(
-            showGate &&
+            mayDrive &&
+              showGate &&
               panelActions &&
               !panelActions.locked &&
               panelActions.canReject,

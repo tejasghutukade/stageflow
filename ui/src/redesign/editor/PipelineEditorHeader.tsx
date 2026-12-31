@@ -190,13 +190,15 @@ export function PipelineEditorHeader({
           </button>
           {!stageMode ? (
             <>
-              <a href={workshopHref} className={`${actionBtn} gap-1.5`}>
-                <LuHammer
-                  className="size-3.5 shrink-0 text-[#a7aab2]"
-                  aria-hidden
-                />
-                Open in Workshop
-              </a>
+              {mayDrive ? (
+                <a href={workshopHref} className={`${actionBtn} gap-1.5`}>
+                  <LuHammer
+                    className="size-3.5 shrink-0 text-[#a7aab2]"
+                    aria-hidden
+                  />
+                  Open in Workshop
+                </a>
+              ) : null}
               {mayDrive ? (
                 <button
                   type="button"

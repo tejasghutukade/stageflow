@@ -400,7 +400,7 @@ function TaskInspector({
               <span className={KEYCAP_LIGHT}>S</span>
             </button>
           ) : null}
-          {workshopHref ? (
+          {mayDrive && workshopHref ? (
             <a href={workshopHref} className={`${SECONDARY_BTN} px-2.5 gap-1.5`}>
               <LuHammer className="size-3.5 block text-[#a7aab2]" aria-hidden />
               <span className={`text-[#ecedee] font-sans text-[13px] font-medium leading-normal ${NOWRAP}`}>

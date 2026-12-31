@@ -369,7 +369,7 @@ export function MemoriesPage({ memoryId, loaded }: { memoryId?: string; loaded?:
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cardBody, cardDraft, cardEditing, cardLoading, coverDraft, coverEditing, createOpen, deleteOpen, detail, filter, helpOpen, memories, memoryId, selectedKey, visible]);
+  }, [cardBody, cardDraft, cardEditing, cardLoading, coverDraft, coverEditing, createOpen, deleteOpen, detail, filter, helpOpen, mayDrive, memories, memoryId, selectedKey, visible]);
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-[var(--sf-ground)] text-[var(--sf-text-1)]" data-testid="memories-page">
