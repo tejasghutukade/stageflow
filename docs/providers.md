@@ -111,7 +111,7 @@ If still unset after that chain, load/run fails with a clear error — Stageflow
 Stages may still set an explicit model:
 
 ```yaml
-model: anthropic/claude-sonnet-4-5
+model: anthropic/claude-sonnet-5-5
 ```
 
 Or omit it when a pipeline or manifest default fills the value. The provider must be configured before runs succeed. Validation does **not** check provider auth — that is checked at run time.
@@ -188,7 +188,7 @@ OpenRouter reserves credit for the completion tokens a request allows. Pi fills 
 
 Raise or lower the cap with `STAGEFLOW_OPENROUTER_MAX_TOKENS` (a positive integer). `0` turns capping off and restores Pi's catalog limit. An invalid value stops the Host at boot.
 
-To set a limit for one model, use Pi 0.99's override shape in `$STAGEFLOW_HOME/agent/models.json` (in Docker, `/data/agent/models.json`):
+To set a limit for one model, use Pi's override shape in `$STAGEFLOW_HOME/agent/models.json` (in Docker, `/data/agent/models.json`):
 
 ```json
 {
@@ -202,4 +202,4 @@ To set a limit for one model, use Pi 0.99's override shape in `$STAGEFLOW_HOME/a
 }
 ```
 
-That override wins over the Host cap. A top-level `modelOverrides` keyed `openrouter/…` is not valid for Pi 0.99. Virtual OpenRouter routes that Pi resolves inside the agent loop (`~…-latest`) are not capped; set `modelOverrides` on the physical model if you use one.
+That override wins over the Host cap. A top-level `modelOverrides` keyed `openrouter/…` is not valid; Pi then ignores the whole file. Virtual OpenRouter routes that Pi resolves inside the agent loop (`~…-latest`) are not capped; set `modelOverrides` on the physical model if you use one.

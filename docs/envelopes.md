@@ -169,7 +169,7 @@ verify:
     when: [emit]
 system_prompt: |
   Review the plan artifact. Ask the operator to accept it, then emit success.
-model: anthropic/claude-sonnet-4-5
+model: anthropic/claude-sonnet-5-5
 ```
 
 | Check type | Required fields | Semantics |

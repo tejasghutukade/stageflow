@@ -42,7 +42,7 @@ The repository ships a small sample in [`examples/evals/`](../examples/evals/): 
 
    ```yaml
    version: 1
-   model: anthropic/claude-sonnet-4-5   # any model id you have a provider for
+   model: anthropic/claude-sonnet-5-5   # any model id you have a provider for
    ```
 
    Without a default `model`, the pipeline does not load and `sf validate` reports `eval.target_unresolved` ("Target pipeline … does not load").
@@ -88,7 +88,7 @@ task:
   goal: Review the change and list defects.
 defaults:
   repeats: 3
-  judge: anthropic/claude-sonnet-4-5
+  judge: anthropic/claude-sonnet-5-5
   pass_threshold: 0.8
   max_cost_usd: 2
   concurrency: 4
@@ -132,7 +132,7 @@ The stage version hash (first 6 hex characters, shown in the console) changes wh
 
 ### Defaults
 
-`repeats` (1 to 10, default 3), `pass_threshold` (default 0.8), `max_cost_usd` (default 2), `concurrency` (1 to 8, default 4), `judge` (a model id such as `anthropic/claude-sonnet-4-5`) and `model` (replaces the stage's model for every case). A run can override `repeats`, `judge`, `model`, `max_cost_usd` and the case selection without editing the file; the overrides are recorded in the snapshot.
+`repeats` (1 to 10, default 3), `pass_threshold` (default 0.8), `max_cost_usd` (default 2), `concurrency` (1 to 8, default 4), `judge` (a model id such as `anthropic/claude-sonnet-5-5`) and `model` (replaces the stage's model for every case). A run can override `repeats`, `judge`, `model`, `max_cost_usd` and the case selection without editing the file; the overrides are recorded in the snapshot.
 
 ### Graders
 
@@ -351,7 +351,7 @@ Most terms from the [concepts table](#concepts) above carry over: a **result** i
 
 The repository ships [`examples/evals/support-sample.*`](../examples/evals/README.md#support-sample-eval-agent): a small support agent (`support_sample`) that answers from four facts in its instructions, six scripted scenarios and five graders. It uses `script` mode and no `rubric` or `goal_reached` grader, so it needs **no judge model**. It still calls the agent's own model for every turn, so a default model must be configured.
 
-1. **Set a default model** in `stageflow.yaml` (`model: anthropic/claude-sonnet-4-5`, or any id you have a provider for).
+1. **Set a default model** in `stageflow.yaml` (`model: anthropic/claude-sonnet-5-5`, or any id you have a provider for).
 2. **Install the sample into your project.** The agent resolves from the project's `agents/` directory, so the sample has to be installed there. Through a running Host, `POST /api/evals/sample` with `{ "kind": "agent" }` writes the agent through the agent service (so it gets a revision), enables it, and copies the eval and dataset into your `evals/` and `datasets/` roots with the dataset path rewritten. It fails with `SAMPLE_NO_DEFAULT_MODEL` (422) when the project has no default model and with `SAMPLE_EXISTS` (409) if the sample, or an agent with its id, is already there. By hand: copy the three files from `examples/evals/` (the agent as `agents/support_sample.agent.yaml`), fix the `dataset:` path, and optionally `sf agents enable support_sample`. Evals may run a disabled agent, which only warns (`eval.agent_disabled`).
 3. **Validate, install the engine, run:**
 
@@ -379,8 +379,8 @@ dataset: ../datasets/support-scenarios.dataset.jsonl
 defaults:
   repeats: 3
   pass_threshold: 0.8
-  judge: anthropic/claude-sonnet-4-5
-  user_model: anthropic/claude-sonnet-4-5
+  judge: anthropic/claude-sonnet-5-5
+  user_model: anthropic/claude-sonnet-5-5
   max_cost_usd: 3
   concurrency: 2
 conversation:
@@ -738,7 +738,7 @@ The console formats numbers and never computes them. Run detail carries `lowest_
 
 ```yaml
 defaults:
-  judge: anthropic/claude-sonnet-4-5-20250929
+  judge: anthropic/claude-haiku-4-5-20251001
   judge_settings:
     temperature: 0     # 0 to 1; unset keeps the provider's setting
     votes: 3           # 1, 3 or 5 judge calls per grade; the majority wins (a tie fails)

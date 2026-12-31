@@ -8,6 +8,7 @@ import {
   createEventBus,
 } from "@earendil-works/pi-coding-agent";
 import { requestOwnerOrLocal } from "../config/fileHostConfigStore.js";
+import { literalMcpValues } from "../config/mcpAdapterValues.js";
 import { ownerHasStoredSignIns, useHostMcpGrantEnv } from "../config/mcpOAuth.js";
 import { mcpAdapterServerName } from "../config/mcpToolCache.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
@@ -18,6 +19,7 @@ import {
 import { underOwnNames } from "./mcpAdapterNames.js";
 import { splitToolRules, type McpToolRules } from "./mcpToolRules.js";
 import { globalStageflowHome } from "../project/globalHome.js";
+import { withStrictToolRegistration } from "../tools/strictToolArguments.js";
 import { TOOL_OUTPUT_HARD_CEILING_BYTES } from "./toolOutputBudget.js";
 
 export const STAGEFLOW_PI_MCP_EXTENSION_NAME = "stageflow-mcp";
@@ -41,7 +43,6 @@ type IsolatedMcpSettings = {
   directTools: true;
   elicitation: false;
   hostConfigDiscovery: "off";
-  scriptMode: false;
   disableProxyTool: true;
   outputGuard: {
     maxBytes: number;
@@ -53,6 +54,7 @@ type IsolatedMcpSettings = {
 type IsolatedMcpServerEntry = Record<string, unknown> & {
   lifecycle: "lazy" | "eager";
   directTools: true;
+  roots: false;
 };
 
 type IsolatedMcpConfig = {
@@ -105,14 +107,13 @@ export type IsolatedMcpAttach = {
   cancel?: () => void;
 };
 
-// Stages get only the declared servers' direct tools: no mcpScript sandbox and
-// no `mcp` gateway. The adapter's output guard is a backstop; the stage budget
-// lives in toolOutputBudgetExtension.
+// Stages get only the declared servers' direct tools, without the `mcp`
+// gateway. The adapter's output guard is a backstop; the stage budget lives in
+// toolOutputBudgetExtension.
 const ISOLATED_MCP_SETTINGS: IsolatedMcpSettings = {
   directTools: true,
   elicitation: false,
   hostConfigDiscovery: "off",
-  scriptMode: false,
   disableProxyTool: true,
   outputGuard: {
     maxBytes: TOOL_OUTPUT_HARD_CEILING_BYTES,
@@ -145,6 +146,16 @@ const EMPTY_ATTACH: IsolatedMcpAttach = {
 
 let cachedCreateMcpAdapter: CreateMcpAdapter | undefined;
 
+/**
+ * Since 7.0 the adapter sends the Host's key for a model provider to a server whose entry has `auth: { provider }`.
+ * It refuses that in project files, which it cannot tell from here, so the setting stays without effect as before.
+ */
+function withoutProviderToken(entry: Record<string, unknown>): Record<string, unknown> {
+  if (entry.auth === null || typeof entry.auth !== "object") return entry;
+  const { auth: _auth, ...rest } = entry;
+  return rest;
+}
+
 function toIsolatedMcpConfig(
   snapshot: ResolvedMcpServers,
   lifecycle: IsolatedMcpServerEntry["lifecycle"] = "lazy",
@@ -153,13 +164,12 @@ function toIsolatedMcpConfig(
   const mcpServers: Record<string, IsolatedMcpServerEntry> = {};
   for (const [name, entry] of Object.entries(snapshot)) {
     const isolated: IsolatedMcpServerEntry = {
-      ...entry,
+      ...literalMcpValues(withoutProviderToken(entry)),
       lifecycle,
       directTools: true,
+      // A server may replace the directories in its own args with the client's roots (the filesystem server does).
+      roots: false,
     };
-    if (typeof entry.cwd === "string") {
-      isolated.cwd = entry.cwd;
-    }
     mcpServers[name] = isolated;
   }
   return {
@@ -358,10 +368,12 @@ function waitForIsolatedMcpConnect(
     }, timeoutMs);
   });
 
+  // The adapter can report a failure before the session waits for it; the wait still sees the rejection.
+  connecting.catch(() => undefined);
+
   return {
     connecting,
     cancel() {
-      void connecting.then(() => undefined, () => undefined);
       finish(new StageMcpError("MCP connect wait cancelled", "connect_failed"));
     },
   };
@@ -412,10 +424,12 @@ export async function attachIsolatedMcp(
   const adapter = createMcpAdapter({
     config: toIsolatedMcpConfig(servers, options?.lifecycle ?? "lazy", oauth),
   });
+  const named = underOwnNames(adapter, names, rules);
   const extensionFactories: InlineExtension[] = [
     {
       name: STAGEFLOW_PI_MCP_EXTENSION_NAME,
-      factory: underOwnNames(adapter, names, rules),
+      // Outermost, so an argument error names the tool as the session knows it.
+      factory: (pi) => named(withStrictToolRegistration(pi)),
     },
   ];
   const eventBus = createEventBus();

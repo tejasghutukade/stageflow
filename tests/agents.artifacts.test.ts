@@ -80,6 +80,7 @@ function fakeOpen(script: (emit: (event: unknown) => void, input: OpenSessionInp
     const listeners = new Set<(event: unknown) => void>();
     return {
       toolNames: input.toolNames,
+      shortenedMcpTools: new Map(),
       shutdown: async () => undefined,
       session: {
         subscribe: (listener: (event: unknown) => void) => {

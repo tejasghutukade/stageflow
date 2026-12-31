@@ -127,6 +127,7 @@ const EXPECTED_ISOLATED_GITHUB_ADAPTER_OPTIONS = {
         url: "https://mcp.example.invalid/github",
         lifecycle: "lazy",
         directTools: true,
+        roots: false,
       },
     },
     settings: {
@@ -134,7 +135,6 @@ const EXPECTED_ISOLATED_GITHUB_ADAPTER_OPTIONS = {
       directTools: true,
       elicitation: false,
       hostConfigDiscovery: "off",
-      scriptMode: false,
       disableProxyTool: true,
       outputGuard: {
         maxBytes: TOOL_OUTPUT_HARD_CEILING_BYTES,

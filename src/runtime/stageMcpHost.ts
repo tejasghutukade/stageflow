@@ -9,7 +9,7 @@ import {
   UnauthorizedError,
   type FetchLike,
 } from "@modelcontextprotocol/client";
-import { formatToolName } from "pi-mcp-adapter/types";
+import { formatToolName, getServerPrefix } from "pi-mcp-adapter/types";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import {
@@ -34,6 +34,7 @@ import {
   partitionHostLogin,
   resolveStageMcpServersDetailed,
 } from "../config/resolveStageMcpServers.js";
+import { isShortenedMcpToolName, type ShortenedMcpTools } from "../config/mcpToolCache.js";
 import type { StageMcpTools } from "../types/stage.js";
 import type { DerivedBindingKind } from "./stageRoots.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
@@ -409,6 +410,7 @@ export function filterStageWorkerMcpToolNames(
   stage: { mcp?: readonly string[]; mcp_tools?: StageMcpTools } | undefined,
   workerServers: readonly string[],
   names: readonly string[],
+  shortened: ShortenedMcpTools = new Map(),
 ): string[] {
   if (!stageMcpAllowlistRestricts(stage)) return [...names];
   const allowed = new Set<string>();
@@ -417,10 +419,11 @@ export function filterStageWorkerMcpToolNames(
     const named = stage.mcp_tools?.[server];
     if (named === undefined) continue;
     if (wildcard(named)) {
-      const sample = stageMcpSessionToolName(server, "zzsentinel");
-      const head = sample.endsWith("_zzsentinel") ? sample.slice(0, -"_zzsentinel".length) : sample;
+      const head = `${getServerPrefix(server, "server")}_`;
       for (const name of names) {
-        if (name.startsWith(`${head}_`)) allowed.add(name);
+        // A cut name can lose part of a long server name, so its full name decides.
+        const full = isShortenedMcpToolName(name) ? shortened.get(name) : name;
+        if (full?.startsWith(head)) allowed.add(name);
       }
     } else {
       for (const tool of named) allowed.add(stageMcpSessionToolName(server, tool));

@@ -291,7 +291,7 @@ describe("compaction extension in a real Pi session", () => {
   it("runs inside a real Pi session: replaces the summary and keeps pinned facts", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-compaction-ext-"));
     tempDirs.push(root);
-    const faux = createFauxCore({ models: [{ id: "tiny", contextWindow: 100000, maxTokens: 1000 }] });
+    const faux = createFauxCore({ provider: "faux-ext", models: [{ id: "tiny", contextWindow: 100000, maxTokens: 1000 }] });
     const modelRuntime = await ModelRuntime.create({ refreshOnCreate: false });
     modelRuntime.registerProvider("faux-ext", {
       api: faux.api,

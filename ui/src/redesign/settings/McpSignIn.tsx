@@ -103,13 +103,13 @@ export function McpSignIn({
             </button>
           </div>
           <span className={LABEL}>
-            2. Your browser may then show a page that cannot be reached (it points at localhost). That is expected: copy
+            2. Your browser may then show a page that cannot be reached (it points at 127.0.0.1). That is expected: copy
             the full address from the address bar and paste it here.
           </span>
           <input
             className={INPUT}
             aria-label="Address your browser ended on"
-            placeholder="http://localhost:…/callback?code=…&state=…"
+            placeholder="http://127.0.0.1:…/callback?code=…&state=…"
             value={pasted}
             onChange={(e) => setPasted(e.target.value)}
           />

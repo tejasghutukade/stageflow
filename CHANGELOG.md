@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-31
+
+### Changed
+- Pi (`@earendil-works/pi-ai`, `pi-coding-agent`, `pi-tui`) moves from 0.99.2 to 1.12.0 and `pi-mcp-adapter` from 2.38.0 to 7.0.1. Stages, agents, tools, sign-ins and paused runs work as before, except as listed here.
+- **Check your model refs.** Pi's catalog no longer lists some older models, for example `anthropic/claude-sonnet-4-5`, `openai/gpt-5`, `openai/o3`, `openrouter/google/gemini-2.5-pro` and `openrouter/anthropic/claude-sonnet-4`. As before, Pi sends a ref it does not know to the same provider as written, with that provider's default limits and prices, or picks a listed model with a similar name (`openai/gpt-5` becomes `openai/gpt-5.6-terra`). Set `model` to a listed one to choose yourself; the console's model picker shows them.
+- Pi now calls the Azure provider `azure`. Model refs, saved keys and `models.json` entries under the old id `azure-openai-responses` keep working.
+- **`kimi-coding`**: a `baseUrl` override in `models.json` must now end in `/v1`. Pi uses Kimi's Chat Completions endpoint.
+- With an OpenRouter key, the model list shows only the models that key may use, with the key's limits and prices.
+- An MCP server `url` that redirects to another host is no longer followed. Put the final address in the catalog. A redirect from `http` to `https` on the same host still works.
+- MCP sign-in now sends the browser back to `127.0.0.1` instead of `localhost`. Servers already signed in stay signed in.
+- MCP tool names over 64 characters reach the model shortened, because most providers refuse longer ones. Keep the full name in `mcp`, `tools.mcp` and `approvals`.
+- `approveTools: "destructive"` on an MCP server now takes effect, for every owner: a stage or agent cannot call that server's tools unless the server marks them read-only or not destructive. A value that is not `true`, `false`, `"destructive"` or a list blocks all its tools. Both had no effect before.
+- The system prompt ends with one more line from Pi that names the model.
+
 ## [0.73.78] - 2026-12-31
 
 ### Fixed

@@ -285,8 +285,8 @@ describe("MCP OAuth sign-in", () => {
   });
 });
 
-async function signInRemote(): Promise<void> {
-  await writeFile(path.join(root, ".mcp.json"), JSON.stringify({ mcpServers: { remote: { url: `${base}/mcp` } } }));
+async function signInRemote(extra: Record<string, unknown> = {}): Promise<void> {
+  await writeFile(path.join(root, ".mcp.json"), JSON.stringify({ mcpServers: { remote: { url: `${base}/mcp`, ...extra } } }));
   const { authorizationUrl } = await startMcpOAuth(root, "remote");
   const authz = new URL(authorizationUrl);
   const redirect = new URL(authz.searchParams.get("redirect_uri")!);
@@ -327,6 +327,16 @@ describe("stage grant refresh", () => {
     });
     expect(grantBehavior.refreshPosts).toBe(1);
     expect(grantBehavior.listPosts).toBe(2);
+  }, 20_000);
+
+  it("refreshes a sign-in registered with the old localhost redirect without signing in again", async () => {
+    await signInRemote({ oauth: { redirectUri: "http://localhost:19876/callback" } });
+    grantBehavior.list401UntilRefresh = true;
+    freezeRemote();
+    await expect(listRemote()).resolves.toMatchObject({ ok: true });
+    expect(grantBehavior.refreshPosts).toBe(1);
+    expect(grantBehavior.authorizeHits).toBe(0);
+    expect(await mcpOAuthStatus("remote")).toBe("authenticated");
   }, 20_000);
 
   it("sends one token request when two refreshes overlap and keeps the new refresh token", async () => {

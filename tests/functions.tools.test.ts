@@ -319,6 +319,7 @@ describe("function tool exposure", () => {
         opened.push(input);
         return {
           toolNames: input.toolNames,
+          shortenedMcpTools: new Map(),
           shutdown: async () => undefined,
           session: {
             subscribe: () => () => undefined,

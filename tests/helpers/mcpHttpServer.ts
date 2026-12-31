@@ -11,7 +11,7 @@ export type McpHttpServer = {
 };
 
 /** A Streamable HTTP MCP server on loopback that lists `tools`, or answers every request 401. */
-export async function mcpHttpServer(options: { tools?: string[]; unauthorized?: boolean } = {}): Promise<McpHttpServer> {
+export async function mcpHttpServer(options: { tools?: string[]; annotations?: Record<string, object>; unauthorized?: boolean } = {}): Promise<McpHttpServer> {
   const requests: IncomingHttpHeaders[] = [];
   const methods: string[] = [];
   const server = createServer((req, res) => {
@@ -36,7 +36,7 @@ export async function mcpHttpServer(options: { tools?: string[]; unauthorized?: 
       const result = message.method === "initialize"
         ? { protocolVersion: message.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } }
         : message.method === "tools/list"
-          ? { tools: (options.tools ?? ["ping"]).map((name) => ({ name, description: name, inputSchema: { type: "object", properties: {} } })) }
+          ? { tools: (options.tools ?? ["ping"]).map((name) => ({ name, description: name, inputSchema: { type: "object", properties: {} }, annotations: options.annotations?.[name] })) }
           : {};
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));

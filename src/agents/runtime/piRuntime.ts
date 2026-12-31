@@ -57,10 +57,13 @@ import type { AgentStorePort } from "../storePort.js";
 import { agentSessionIsEval, SessionPublishError, type SessionPublishBody, type SessionPublishSuccess } from "../../artifacts/sessionPublish.js";
 import { createSessionArtifactScope, type SessionArtifactScope } from "../../artifacts/sessionScope.js";
 import { createCardRateLimiter, type CardRateLimiter } from "../../genui/budget.js";
+import type { ShortenedMcpTools } from "../../config/mcpToolCache.js";
+import { shortenedMcpTools } from "../../agent/piSessionAssembly.js";
+import { grantedMcpToolNames, grantIdForSessionTool } from "./mcpGrants.js";
 import { forbiddenWriteTarget } from "../policy.js";
 import { prepareExecutionLaunch, type SandboxRunner } from "../sandbox.js";
 import { grantedStageflowTools, isOperatorOnlyTool, type ToolkitTool } from "../../toolkit/index.js";
-import { grantIdForPiTool, STAGEFLOW_PI_PREFIX, type CompleteInput, type CompleteResult, type ConversationBackend, type TurnHooks } from "./types.js";
+import { STAGEFLOW_PI_PREFIX, type CompleteInput, type CompleteResult, type ConversationBackend, type TurnHooks } from "./types.js";
 import { resolveFunctionTools, type FunctionToolInvoker, type ResolvedFunctionTool } from "../../functions/toolCall.js";
 
 export type PiRuntimeOptions = {
@@ -155,6 +158,8 @@ export type OpenedSession = {
   session: Pick<AgentSession, "prompt" | "subscribe" | "dispose"> & { abort?: AgentSession["abort"]; getSessionStats?: AgentSession["getSessionStats"] };
   /** Tool names that exist on the session (builtins + MCP + delegation) for grant mapping. */
   toolNames: string[];
+  /** MCP tools the model sees under a cut name. */
+  shortenedMcpTools: ShortenedMcpTools;
   shutdown(): Promise<void>;
 };
 
@@ -228,6 +233,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
   const extensionPaths = preparedProvider.extensionPaths;
   const restoreProvider = preparedProvider.restore;
   let agentTools: AgentToolExecutor | undefined;
+  let shortened: ShortenedMcpTools = new Map();
   const cleanup = () => {
     agentTools?.kill();
     restoreProvider?.();
@@ -292,15 +298,10 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
         if (mcpAttached) {
           const mcp = collectMcpExtensionToolNames(loader);
           if (!mcp.ok) throw new AgentError("agent.backend_unavailable", `MCP adapter registered unrequested tool(s): ${mcp.unrequested.join(", ")}`);
+          shortened = shortenedMcpTools(loader, mcpServers);
           // Only tools the definition grants are exposed; the gate repeats this check on every call.
           toolNames.push(
-            ...mcp.names.filter((name) => {
-              const id = grantIdForPiTool(name, mcpServers, []);
-              const dot = id.indexOf(".");
-              if (dot < 0) return false;
-              const allowed = definition.tools.mcp[id.slice(0, dot)];
-              return allowed?.includes("*") || allowed?.includes(id.slice(dot + 1));
-            }),
+            ...grantedMcpToolNames(definition.tools.mcp, mcp.names, shortened),
           );
         }
         const customTools = [];
@@ -439,6 +440,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
     return {
       session: step.session,
       toolNames: step.toolNames,
+      shortenedMcpTools: shortened,
       shutdown: async () => {
         await step.shutdown();
         cleanup();
@@ -643,7 +645,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         const tool = functionTool
           ? `function.${functionTool.functionId}`
           : input.consumerTools?.find((tool) => tool.name === call.toolName)?.grantId
-            ?? grantIdForPiTool(call.toolName, mcpServers, subAgents);
+            ?? grantIdForSessionTool(call.toolName, mcpServers, subAgents, state.opened.shortenedMcpTools);
         // Every tool whose arguments name a path is checked, not only write/edit. `bash` cannot be: see forbiddenWriteTarget.
         if (forbiddenWriteTarget(projectRoot, globalStageflowHome(), call.toolName, call.input) !== undefined) {
           return { block: true, reason: "Agent definitions and Stageflow state cannot be written by an agent." };
@@ -771,7 +773,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           const functionTool = state.functionTools.find((tool) => tool.name === e.toolName);
           const call = {
             id: e.toolCallId,
-            tool: functionTool ? `function.${functionTool.functionId}` : grantIdForPiTool(e.toolName, state.mcpServers, state.subAgents),
+            tool: functionTool ? `function.${functionTool.functionId}` : grantIdForSessionTool(e.toolName, state.mcpServers, state.subAgents, state.opened.shortenedMcpTools),
             input: e.args ?? {},
           };
           calls.set(e.toolCallId, call);

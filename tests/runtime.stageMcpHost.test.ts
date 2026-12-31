@@ -30,6 +30,7 @@ import {
   STAGE_MCP_NATIVE_TOOLS_REASON,
   classifyParentHostLogin,
   filterStageWorkerMcpToolNames,
+  stageMcpSessionToolName,
   refusalForStoredGrant,
   setStageMcpUpstreamForTests,
   type StageMcpUpstream,
@@ -948,6 +949,35 @@ describe("review fixes", () => {
       "other_ping",
     ]);
     expect(names).toEqual(["echo_ping", "files_read"]);
+  });
+
+  it("matches tool names the adapter shortened, by name and by star, for long server names too", () => {
+    const server = "s".repeat(60);
+    const tool = "t".repeat(70);
+    const names = [stageMcpSessionToolName("echo", tool), stageMcpSessionToolName(server, "read"), "other_ping"];
+    expect(names[0]).toHaveLength(64);
+    expect(names[1]).toHaveLength(64);
+    const stage = { mcp: ["echo", server], mcp_tools: { echo: [tool], [server]: ["*"] } };
+    const shortened = new Map([
+      [names[0]!, `echo_${tool}`],
+      [names[1]!, `${server}_read`],
+    ]);
+    expect(filterStageWorkerMcpToolNames(stage, ["echo", server], names, shortened)).toEqual(names.slice(0, 2));
+  });
+
+  it("does not let one server's star cover another server whose name starts the same", () => {
+    const [open, limited] = [`${"s".repeat(56)}a`, `${"s".repeat(56)}b`];
+    const owned = [
+      { server: open, tool: "anything" },
+      { server: limited, tool: "read_it" },
+      { server: limited, tool: "delete_all" },
+    ];
+    const names = owned.map(({ server, tool }) => stageMcpSessionToolName(server, tool));
+    const stage = { mcp: [open, limited], mcp_tools: { [open]: ["*"], [limited]: ["read_it"] } };
+    const shortened = new Map(names.map((name, index) => [name, `${owned[index]!.server}_${owned[index]!.tool}`]));
+    expect(filterStageWorkerMcpToolNames(stage, [open, limited], names, shortened)).toEqual(names.slice(0, 2));
+    // A shortened name whose full name is not known is left out.
+    expect(filterStageWorkerMcpToolNames(stage, [open, limited], names)).toEqual([names[1]]);
   });
 
   it("does not treat an expired grant as signed out", () => {

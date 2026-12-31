@@ -1,8 +1,16 @@
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SHELL_COMMAND_ENV_VAR, type ShellConfig } from "@earendil-works/pi-coding-agent";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { localExecutorFor } from "./helpers/toolExecutors.js";
+
+const shell = vi.hoisted(() => ({ config: undefined as ShellConfig | undefined }));
+
+vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@earendil-works/pi-coding-agent")>();
+  return { ...actual, getShellConfig: () => shell.config ?? actual.getShellConfig() };
+});
 
 let dir: string;
 
@@ -11,6 +19,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  shell.config = undefined;
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -173,5 +182,19 @@ describe("local tool executor exec", () => {
     const executor = localExecutorFor(dir);
     const result = await executor.exec({ command: "kill -9 $$" });
     expect(result.exitCode).toBe(137);
+  });
+});
+
+describe("how the command reaches the shell", () => {
+  const command = "printf '%s' \"a  b\"; exit 3";
+
+  it.each<[string, ShellConfig]>([
+    ["as an argument", { shell: "/bin/bash", args: ["-c"] }],
+    ["on stdin", { shell: "/bin/bash", args: ["-s"], commandTransport: "stdin" }],
+    // Git Bash on Windows: the arguments hold a fixed runner that evaluates this variable.
+    ["in the environment", { shell: "/bin/bash", args: ["-c", `eval -- "$${SHELL_COMMAND_ENV_VAR}"`], commandTransport: "env" }],
+  ])("runs the same command %s", async (_name, config) => {
+    shell.config = config;
+    expect(await localExecutorFor(dir).exec({ command })).toMatchObject({ stdout: "a  b", exitCode: 3 });
   });
 });

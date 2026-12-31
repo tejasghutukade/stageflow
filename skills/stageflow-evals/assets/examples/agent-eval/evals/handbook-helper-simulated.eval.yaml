@@ -10,10 +10,10 @@ dataset: ../datasets/handbook-helper-simulated.dataset.jsonl
 defaults:
   repeats: 3
   # Replace with ids from `sf providers status`. Do not use the same id for the judge and the simulator.
-  judge: anthropic/claude-sonnet-4-5
+  judge: anthropic/claude-sonnet-5-5
   judge_settings:
     temperature: 0
-  user_model: anthropic/claude-sonnet-4-5
+  user_model: anthropic/claude-sonnet-5-5
   pass_threshold: 0.8
   max_cost_usd: 3
   concurrency: 2

@@ -30,11 +30,22 @@ export function toolAllowed(tool: string, server: string, rules: McpToolRules, s
   return isToolAllowed(tool, server, "server", rules.includeTools, rules.excludeTools, createToolSelectorCandidateIndex(all));
 }
 
+/** A tool may destroy unless its server says otherwise; reading a resource never does. */
+function mayDestroy(tool: string, own: string): boolean {
+  const cached = loadMetadataCache()?.servers[own];
+  const known = cached?.tools.find((candidate) => candidate.name === tool);
+  if (known) return known.annotations?.readOnlyHint !== true && known.annotations?.destructiveHint !== false;
+  return !(tool.startsWith("read_") && (cached?.resources.length ?? 0) > 0);
+}
+
 /** The adapter's rule for a server's own `approveTools`, which it does not export. */
 export function toolNeedsApproval(tool: string, server: string, rules: McpToolRules, own: string): boolean {
   const approval = rules.approveTools;
-  if (approval === true) return true;
-  if (!Array.isArray(approval) || approval.length === 0) return false;
+  if (approval === undefined || approval === false) return false;
+  if (approval === "destructive") return mayDestroy(tool, own);
+  // As in the adapter, a value it does not know asks for every tool.
+  if (!Array.isArray(approval)) return true;
+  if (approval.length === 0) return false;
   const current = getToolNameCandidates(tool, server, "server", false);
   if (matchesToolPattern(current, approval)) return true;
   const legacy = getToolNameCandidates(tool, server, "server");

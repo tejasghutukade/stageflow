@@ -25,6 +25,14 @@ export function grantNameForMcpTool(server: string, tool: string): string {
     : sanitized;
 }
 
+/** Pi tool names the adapter cut to 64 characters, with the full `<server>_<tool>` name behind each. */
+export type ShortenedMcpTools = ReadonlyMap<string, string>;
+
+/** The adapter cuts a name over 64 characters, which most model providers refuse, to its first 55 plus a hash. */
+export function isShortenedMcpToolName(piTool: string): boolean {
+  return /^.{55}_[0-9a-f]{8}$/.test(piTool);
+}
+
 /**
  * The name the MCP adapter knows `owner`'s server by. The adapter keeps its tool cache (and sign-ins) by name alone,
  * so every owner but the local one and the serving Host's owner gets a name of its own.

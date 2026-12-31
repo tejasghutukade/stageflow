@@ -36,6 +36,7 @@ function fake() {
     const listeners = new Set<(event: unknown) => void>();
     return {
       toolNames: [],
+      shortenedMcpTools: new Map(),
       shutdown: vi.fn(async () => void shutdowns.push(`s${n}`)),
       session: {
         subscribe: (l: (event: unknown) => void) => (listeners.add(l), () => listeners.delete(l)),

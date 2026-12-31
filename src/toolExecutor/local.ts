@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
 import { delimiter, join } from "node:path";
-import { getAgentDir, getShellConfig } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, getShellConfig, SHELL_COMMAND_ENV_VAR } from "@earendil-works/pi-coding-agent";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { withDeadline } from "../effect/time.js";
@@ -221,17 +221,19 @@ function execEffect(
           ),
       });
       const shell = getShellConfig();
-      const fromStdin = shell.commandTransport === "stdin";
+      const transport = shell.commandTransport ?? "argv";
+      const fromStdin = transport === "stdin";
       const child = yield* Effect.acquireRelease(
         Effect.try({
           try: () =>
             spawn(
               shell.shell,
-              fromStdin ? shell.args : [...shell.args, context.command],
+              transport === "argv" ? [...shell.args, context.command] : shell.args,
               {
                 cwd: context.cwd,
                 detached: process.platform !== "win32",
-                env: context.env,
+                // Git Bash on Windows reads the command from this variable, not from its arguments.
+                env: transport === "env" ? { ...context.env, [SHELL_COMMAND_ENV_VAR]: context.command } : context.env,
                 stdio: [fromStdin ? "pipe" : "ignore", "pipe", "pipe"],
                 windowsHide: true,
               },

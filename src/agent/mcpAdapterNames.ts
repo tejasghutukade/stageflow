@@ -1,11 +1,11 @@
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { formatToolName } from "pi-mcp-adapter/types";
 import { toolAllowed, toolNeedsApproval, type McpToolRules } from "./mcpToolRules.js";
 
 type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
 
-/** The prefix the MCP adapter gives a server's tool names. */
-const prefixOf = (server: string): string =>
-  Array.from(server, (char) => (/^[A-Za-z0-9_-]$/.test(char) ? char : `_${char.codePointAt(0)!.toString(16)}_`)).join("");
+/** The server's own name for a tool: the adapter labels each tool with it. */
+const originalName = (tool: Tool): string => tool.label.replace(/^MCP: /, "");
 
 const STATUS_EVENT = "pi-mcp-adapter/status/v1";
 
@@ -24,28 +24,18 @@ export function underOwnNames(
   const sessionTool = new Map<string, string>();
   const adapterTool = new Map<string, string>();
 
-  const register = (tool: string): string => {
-    for (const [name, own] of renamed) {
-      const theirs = `${prefixOf(own)}_`;
-      if (!tool.startsWith(theirs)) continue;
-      const rest = tool.slice(theirs.length);
-      const prefix = `${prefixOf(name)}_`;
-      const session = rest.startsWith(prefix) ? rest : `${prefix}${rest}`;
-      sessionTool.set(tool, session);
-      adapterTool.set(session, tool);
-      return session;
-    }
-    return tool;
-  };
-
   /** The tool as the session gets it, or undefined when the stage's server rules hide it. */
   const ruled = (tool: Tool): Tool | undefined => {
-    const server = renamed.find(([, own]) => tool.name.startsWith(`${prefixOf(own)}_`));
-    const rule = server && rules.get(server[0]);
-    const session = { ...tool, name: register(tool.name) };
-    if (!server || !rule) return session;
+    const original = originalName(tool);
+    // Compared whole: the adapter cuts a name over 64 characters, which can take part of the server's name with it.
+    const server = renamed.find(([, own]) => formatToolName(original, own, "server") === tool.name);
+    if (!server) return tool;
     const [name, own] = server;
-    const original = tool.label.replace(/^MCP: /, "");
+    const session = { ...tool, name: formatToolName(original, name, "server") };
+    sessionTool.set(tool.name, session.name);
+    adapterTool.set(session.name, tool.name);
+    const rule = rules.get(name);
+    if (!rule) return session;
     if (!toolAllowed(original, name, rule, names)) return undefined;
     if (!toolNeedsApproval(original, name, rule, own)) return session;
     return {

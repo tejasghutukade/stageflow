@@ -55,7 +55,7 @@ verify:
     kind: artifact_backed
 system_prompt: |
   Write plan.md, ask_operator artifact_backed, emit on accept.
-model: anthropic/claude-sonnet-4-5
+model: anthropic/claude-sonnet-5-5
 ```
 
 With this declared, a success emit is rejected (`isError`, no `terminate` — the agent
@@ -151,7 +151,7 @@ gate_kinds:
   - artifact_backed
 system_prompt: |
   Write plan.md, ask_operator artifact_backed, emit on accept.
-model: anthropic/claude-sonnet-4-5
+model: anthropic/claude-sonnet-5-5
 ```
 
 `gate_kinds` declares which HITL kinds the stage may use. Omitting the field or setting `gate_kinds: []` does **not** register `ask_operator`; only a non-empty list does. Runtime enforcement of waits is via actual `ask_operator` calls in the agent session.

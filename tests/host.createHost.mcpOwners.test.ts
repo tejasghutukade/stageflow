@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { updateMcpOAuthTokensForUrl } from "pi-mcp-adapter/oauth";
+import { formatToolName } from "pi-mcp-adapter/types";
 import { afterEach, describe, expect, it } from "vitest";
 import { createPiStagePort } from "../src/agent/resolveStagePort.js";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
@@ -253,6 +254,8 @@ describe("MCP tool filters that use the server's prefixed tool names", () => {
     [{ approveTools: ["api_*"] }, false],
     [{ approveTools: true }, false],
     [{ approveTools: ["api_pong"] }, true],
+    [{ approveTools: "destructive" }, false],
+    [{ approveTools: "allways" }, false],
   ];
 
   it.each(filters)("act the same for every owner: %j", (filter, called) => withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
@@ -263,6 +266,40 @@ describe("MCP tool filters that use the server's prefixed tool names", () => {
       const root = await pipelineProject(host, owner, "api", { api: { url: remote.url, ...filter } });
       const started = await ran(host, owner, root);
       expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);
+      expect(remote.methods, owner.id).toContain("tools/list");
+      expect(remote.methods.includes("tools/call"), owner.id).toBe(called);
+      await runCleanups();
+    }
+  }));
+
+  it("let a tool its server marks read-only run with approveTools destructive, for every owner", () => withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
+    for (const owner of [HOST_OWNER, BOB]) {
+      const remote = await server({ tools: ["ping"], annotations: { ping: { readOnlyHint: true } } });
+      const modelAccess = stubModelAccess("api_ping");
+      const host = await hostIn(await project("sf-mcp-host-"), { agent: createPiStagePort({ modelAccess }), modelAccess });
+      const root = await pipelineProject(host, owner, "api", { api: { url: remote.url, approveTools: "destructive" } });
+      await ended(host, owner, await startRun(host, owner, root));
+      expect(remote.methods, owner.id).toContain("tools/call");
+      await runCleanups();
+    }
+  }));
+
+  // The adapter cuts names over 64 characters, and it knows Bob's server by a longer name than the stage does.
+  const longTool = "t".repeat(45);
+  const longServer = "s".repeat(58);
+  it.each([
+    ["a name only the adapter cuts", "api", longTool, {}, true],
+    ["a name both cut", "api", "t".repeat(70), {}, true],
+    ["a cut server name", longServer, "ping", {}, true],
+    ["a cut server name whose tool is excluded", longServer, "ping", { excludeTools: ["ping"] }, false],
+    ["a cut server name whose tool needs approval", longServer, "ping", { approveTools: ["ping"] }, false],
+  ])("hold for %s", (_case, name, tool, filter, called) => withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
+    for (const owner of [HOST_OWNER, BOB]) {
+      const remote = await server({ tools: [tool, "pong"] });
+      const modelAccess = stubModelAccess(formatToolName(tool, name, "server"));
+      const host = await hostIn(await project("sf-mcp-host-"), { agent: createPiStagePort({ modelAccess }), modelAccess });
+      const root = await pipelineProject(host, owner, name, { [name]: { url: remote.url, ...filter } });
+      await ended(host, owner, await startRun(host, owner, root));
       expect(remote.methods, owner.id).toContain("tools/list");
       expect(remote.methods.includes("tools/call"), owner.id).toBe(called);
       await runCleanups();

@@ -4,6 +4,7 @@ import type {
   AuthInteraction,
   AuthPrompt,
 } from "@earendil-works/pi-ai";
+import { presetLoginMethod } from "../agent/loginMethod.js";
 import { promptSecret } from "./terminalSecret.js";
 
 export type TerminalAuthInteractionOptions = {
@@ -63,6 +64,8 @@ export function createTerminalAuthInteraction(
       if (options.signal?.aborted || prompt.signal?.aborted) {
         throw new Error("Login cancelled");
       }
+      const preset = presetLoginMethod(prompt);
+      if (preset !== undefined) return preset;
       if (prompt.type === "secret") {
         return promptSecretLine(prompt.message);
       }

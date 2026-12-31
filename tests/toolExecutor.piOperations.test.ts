@@ -99,7 +99,7 @@ describe("Pi file tools over an executor", () => {
     await writeFile(path.join(dir, "pixel.png"), png);
     const local = tools(localExecutorFor(dir));
     const result = await local.read({ path: path.join(dir, "pixel.png") });
-    expect(result.text).toContain("Read image file [image/png]");
+    expect(result.text).toContain(`Read image file ${path.join(dir, "pixel.png")} [image/png]`);
   });
 });
 

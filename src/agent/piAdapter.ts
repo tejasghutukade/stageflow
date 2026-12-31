@@ -157,6 +157,7 @@ export { STAGEFLOW_PATH_DENIED };
 import {
   mcpExtensionTools,
   mcpToolMetadataMissing,
+  shortenedMcpTools,
   prepareProviderForSession,
 } from "./piSessionAssembly.js";
 import {
@@ -1648,6 +1649,7 @@ async function prepareStageSessionWiring(
             input.stage,
             Object.keys(mcpSnapshot ?? {}),
             mcpTools.names,
+            shortenedMcpTools(loader, Object.keys(mcpSnapshot ?? {})),
           ));
         }
         if (input.channels && input.stage.channels?.some(channel => channel.operations.includes("send"))) {
