@@ -1,4 +1,5 @@
 import path from "node:path";
+import { agentHoldsManageTools } from "../agents/manageTools.js";
 import type { AgentStorePort } from "../agents/storePort.js";
 import { agentProjectKey } from "../agents/store.js";
 import { isAgentError } from "../agents/errors.js";
@@ -8,6 +9,7 @@ import {
   type ChannelRevision,
   type ChannelTarget,
 } from "../catalog/revisionStore.js";
+import { callerMay } from "../owner/access.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
 import { pinPipelineRevision, pipelineCatalogEntry, pipelineProjectKey } from "./pinCatalogRevision.js";
@@ -26,7 +28,8 @@ export type ChannelFailureCode =
   | "pipeline.invalid"
   | "agent.not_found"
   | "agent.invalid"
-  | "agent.sync_failed";
+  | "agent.sync_failed"
+  | "insufficient_scope";
 
 export type ChannelFailure = { ok: false; code: ChannelFailureCode; message: string; status: number };
 
@@ -61,7 +64,9 @@ function failure(code: ChannelFailureCode, message: string): ChannelFailure {
         ? 422
         : code === "agent.sync_failed" || code === "revision.storage_failed"
           ? 500
-          : 400;
+          : code === "insufficient_scope"
+            ? 403
+            : 400;
   return { ok: false, code, message, status };
 }
 
@@ -142,6 +147,15 @@ export async function publishChannel(
     revision = String(revision);
   }
   if (revision === undefined) throw new Error("publishChannel: no revision resolved");
+
+  // What a channel names runs with no person behind it, so only `manage` may point one at manage tools.
+  if (target.kind === "agent" && !callerMay("manage")) {
+    const found = await deps.agents?.getRevision(input.owner, target.projectKey, target.agentId, Number(revision));
+    // Without a store to read the revision from, it cannot be shown to hold none.
+    if (!deps.agents || (found && (await agentHoldsManageTools(deps.agents, input.owner, target.projectKey, found.definition)))) {
+      return failure("insufficient_scope", "insufficient_scope: publishing an agent with tools that need the manage scope needs it");
+    }
+  }
 
   try {
     const record = await deps.store.revisions.setChannel(input.owner, target, input.channel, revision);

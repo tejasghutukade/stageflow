@@ -16,6 +16,7 @@ import { logger as rootLogger } from "../logging/logger.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
 import { publishChannel } from "../runtime/publishChannel.js";
+import { insufficientScopeBody } from "../owner/access.js";
 import { callerFileRoot } from "../agents/requestRoot.js";
 import { getRequestOwner } from "../owner/context.js";
 import { hostAgentStore } from "../runstore/createStore.js";
@@ -136,7 +137,10 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
           },
         ),
       );
-      if (!result.ok) return textResult({ code: result.code, message: result.message, status: result.status }, true);
+      if (!result.ok) {
+        const body = result.code === "insufficient_scope" ? insufficientScopeBody("manage") : { code: result.code, message: result.message };
+        return textResult({ ...body, status: result.status }, true);
+      }
       const { ok: _ok, ...published } = result;
       return textResult(published);
     },

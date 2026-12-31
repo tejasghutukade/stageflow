@@ -429,6 +429,22 @@ async function call(method: string, route: string, options: { token?: string; ac
   return { status: response.status, body };
 }
 
+async function rpc(body: unknown, options: { token?: string; actor?: string; session?: string } = {}) {
+  const response = await fetch(`${host.url}/mcp?toolsets=all`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${options.token ?? DRIVE}`,
+      ...(options.actor ? { "x-actor-scope": options.actor } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  const data = text.split("\n").find((line) => line.startsWith("data: "));
+  return JSON.parse(data ? data.slice(6) : text) as any;
+}
+
 describe("HTTP routes and scopes", () => {
   it("maps every route to its scope", () => {
     for (const { method, route, scope } of walked) {
@@ -512,6 +528,24 @@ describe("HTTP routes and scopes", () => {
     expect(answer.body).toEqual({ error: "insufficient_scope", code: "insufficient_scope", required_scope: "manage" });
   });
 
+  it("needs manage to publish an agent revision that holds manage tools", async () => {
+    const agent = { id: "publisher", name: "Publisher", instructions: "Help.", tools: { stageflow: { tools: ["get_connection"] } } };
+    expect((await call("POST", "/api/agents", { actor: "manage", body: JSON.stringify({ definition: agent }) })).status).toBe(201);
+    const publish = { target: "agent:publisher", channel: "stable" };
+    for (const body of [publish, { ...publish, revision: 1 }]) {
+      const refused = await call("POST", "/api/channels", { actor: "drive", body: JSON.stringify(body) });
+      expect(refused.status).toBe(403);
+      expect(refused.body).toEqual({ error: "insufficient_scope", code: "insufficient_scope", required_scope: "manage" });
+    }
+    const overMcp = async (actor: ControlScope) => {
+      const answer = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "publish_channel", arguments: publish } }, { actor });
+      return JSON.parse(answer.result.content[0].text);
+    };
+    expect(await overMcp("drive")).toEqual({ error: "insufficient_scope", code: "insufficient_scope", required_scope: "manage", status: 403 });
+    expect(await overMcp("manage")).toMatchObject({ channel: "stable", revision: 1 });
+    expect((await call("POST", "/api/channels", { actor: "manage", body: JSON.stringify(publish) })).status).toBe(200);
+  });
+
   // A new path, method or sub-route changes this file: add the route to ROUTES above, then run vitest with -u.
   it("has no route declaration that was not reviewed against ROUTES", async () => {
     const dir = path.join(import.meta.dirname, "../src/server");
@@ -584,22 +618,6 @@ describe("MCP tools and scopes", () => {
     const background = await runWithAccess({ scope: "read" }, () => runWithoutAccess(() => tool.run({}, { signal })));
     expect(background.text).not.toContain("insufficient_scope");
   });
-
-  async function rpc(body: unknown, options: { token?: string; actor?: string; session?: string } = {}) {
-    const response = await fetch(`${host.url}/mcp?toolsets=all`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        Authorization: `Bearer ${options.token ?? DRIVE}`,
-        ...(options.actor ? { "x-actor-scope": options.actor } : {}),
-      },
-      body: JSON.stringify(body),
-    });
-    const text = await response.text();
-    const data = text.split("\n").find((line) => line.startsWith("data: "));
-    return JSON.parse(data ? data.slice(6) : text) as any;
-  }
 
   it("filters a session per request, not by who opened it", async () => {
     const handler = createMcpHttpHandler({ ...toolDeps(), runChangeBus: createRunChangeBus() });

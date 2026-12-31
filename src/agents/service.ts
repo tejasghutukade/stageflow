@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { grantedStageflowTools } from "../toolkit/meta.js";
 import { callerMay } from "../owner/access.js";
-import { approvalNeedsManage, grantsManageTools } from "./manageTools.js";
+import { agentHoldsManageTools, approvalNeedsManage } from "./manageTools.js";
 import { isUsernameEntry, normalizeSender, openToAnyone, senderAllowed } from "./communications/allowlist.js";
 import { openChannelIssues } from "./communications/openChannel.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -1135,17 +1135,8 @@ export class AgentService {
   /* ---------- writes ---------- */
 
   /** Whether this agent, or one it delegates to, is granted a tool that needs `manage`. */
-  async holdsManageTools(projectRoot: string, definition: AgentDefinition, seen = new Set<string>()): Promise<boolean> {
-    if (grantsManageTools(definition)) return true;
-    const projectKey = agentProjectKey(projectRoot);
-    for (const agentId of definition.sub_agents) {
-      if (seen.has(agentId)) continue;
-      seen.add(agentId);
-      const row = await this.store.getDefinition(this.owner(), projectKey, agentId);
-      const revision = row && row.currentRevision > 0 ? await this.store.getRevision(this.owner(), projectKey, agentId, row.currentRevision) : undefined;
-      if (revision && (await this.holdsManageTools(projectRoot, revision.definition, seen))) return true;
-    }
-    return false;
+  holdsManageTools(projectRoot: string, definition: AgentDefinition): Promise<boolean> {
+    return agentHoldsManageTools(this.store, this.owner(), agentProjectKey(projectRoot), definition);
   }
 
   /**

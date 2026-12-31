@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { runWithAccess, type ControlScope } from "../src/owner/access.js";
 import { getRunDiff, readCheckoutFileBytes } from "../src/runread/checkout.js";
 import { buildToolkit } from "../src/toolkit/index.js";
+import { publishChannel } from "../src/runtime/publishChannel.js";
+import { runPublishCommand } from "../src/cli/publishCommand.js";
+import { createRunStore } from "../src/runstore/createStore.js";
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -50,6 +53,30 @@ describe("authoring an agent that holds manage tools", () => {
     const { service, project } = await setup();
     await as("drive", () => service.create(project, agentInput("plain", { tools: { stageflow: { tools: ["start_run"] } } }), by));
     await as("drive", () => service.setEnabled(project, "plain", true, by));
+  });
+});
+
+describe("publishing an agent that holds manage tools", () => {
+  it("needs manage, also for a stored revision and through sf publish", async () => {
+    const { service, store, project, home } = await setup();
+    await service.create(project, agentInput("a", connections), by);
+    await service.create(project, agentInput("plain"), by);
+    const runs = createRunStore({ rootDir: home });
+    const publish = (agentId: string, revision?: number) =>
+      publishChannel(
+        { store: runs, agents: store },
+        { owner: LOCAL_OWNER, target: { kind: "agent", projectRoot: project, agentId }, channel: "stable", revision },
+      );
+    for (const revision of [undefined, 1]) {
+      expect(await as("drive", () => publish("a", revision))).toMatchObject({ ok: false, code: "insufficient_scope", status: 403 });
+    }
+    expect(await as("drive", () => publish("plain"))).toMatchObject({ ok: true });
+    expect(await as("manage", () => publish("a"))).toMatchObject({ ok: true });
+    const errors: string[] = [];
+    const io = { log: () => {}, error: (line: string) => errors.push(line) };
+    const code = await as("drive", () => runPublishCommand(["a", "--channel", "beta"], { cwd: project, projectRoot: project, store: runs, io }));
+    expect(code).toBe(1);
+    expect(errors.join("\n")).toContain("insufficient_scope");
   });
 });
 

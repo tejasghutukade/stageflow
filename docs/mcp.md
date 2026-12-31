@@ -137,7 +137,8 @@ The Guide and project agents call these tools with the scope of the person who i
 
 - creating, saving, enabling or restoring an agent that is granted a `manage` tool, or that delegates to such an agent, needs `manage`. That includes `probe_project_mcp`, which the `discover` group holds. Turning it off or archiving it needs `drive`;
 - an agent with no such tool stays at `drive` for its Stageflow tool calls in turns no person started;
-- approving a paused `manage` tool needs `manage`, and so does approving `save_agent`, `set_agent_enabled` or `agent_chat` for an agent that holds `manage` tools. Denying needs `drive`.
+- publishing a channel to a revision of an agent that holds `manage` tools needs `manage`, over HTTP and MCP. `sf publish` writes the local data directory as its operating system user and has no scope;
+- approving a paused `manage` tool needs `manage`, and so does approving `save_agent`, `set_agent_enabled`, `agent_chat` or `publish_channel` for an agent that holds `manage` tools. Denying needs `drive`.
 
 A scope limits what a request asks the Host to do. It is not a sandbox: someone with `drive` can author and run stages and agents that execute shell commands as the Host's operating system user, and that shell can read the Host's files.
 
