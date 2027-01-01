@@ -7,7 +7,7 @@ import {
   startRunWithDetails,
 } from "./client";
 import { acknowledgeControlToken, wasControlTokenRequired } from "./controlToken";
-import { requestLiveViewTicket } from "../liveView/client";
+import { postLiveViewInput, requestLiveViewTicket } from "../liveView/client";
 
 afterEach(() => {
   acknowledgeControlToken();
@@ -40,4 +40,10 @@ describe("a 401 about a repository's git credentials", () => {
     expect(JSON.stringify(await send())).toMatch(/repository_auth_failed|Authentication failed/);
     expect(wasControlTokenRequired()).toBe(false);
   });
+});
+
+it("an ended live view session does not say the person is signed out", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "session_required" }), { status: 401 })));
+  expect(await postLiveViewInput("/api/live", [])).toBe(401);
+  expect(wasControlTokenRequired()).toBe(false);
 });

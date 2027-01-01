@@ -17,8 +17,9 @@ export async function requestLiveViewTicket(baseUrl: string, mode: LiveViewMode)
   return typeof body.ticket === "string" ? { ticket: body.ticket } : { status: 502 };
 }
 
+// These four carry only the live view's own cookie: a 401 ends that session, not the sign-in.
 export async function postLiveViewInput(baseUrl: string, batch: LiveViewInput[]): Promise<number> {
-  const res = await apiFetch(`${baseUrl}/input`, {
+  const res = await fetch(`${baseUrl}/input`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", [LIVE_VIEW_CSRF_HEADER]: "1" },
@@ -28,7 +29,7 @@ export async function postLiveViewInput(baseUrl: string, batch: LiveViewInput[])
 }
 
 export async function postLiveViewDialog(baseUrl: string, body: DialogAnswerBody): Promise<number> {
-  const res = await apiFetch(`${baseUrl}/dialog`, {
+  const res = await fetch(`${baseUrl}/dialog`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", [LIVE_VIEW_CSRF_HEADER]: "1" },
@@ -38,7 +39,7 @@ export async function postLiveViewDialog(baseUrl: string, body: DialogAnswerBody
 }
 
 export async function postLiveViewReopenTab(baseUrl: string): Promise<number> {
-  const res = await apiFetch(`${baseUrl}/reopen-tab`, {
+  const res = await fetch(`${baseUrl}/reopen-tab`, {
     method: "POST",
     credentials: "same-origin",
     headers: { [LIVE_VIEW_CSRF_HEADER]: "1" },
@@ -47,7 +48,7 @@ export async function postLiveViewReopenTab(baseUrl: string): Promise<number> {
 }
 
 export async function postLiveViewNavigate(baseUrl: string, action: LiveViewNavigateAction): Promise<number> {
-  const res = await apiFetch(`${baseUrl}/navigate`, {
+  const res = await fetch(`${baseUrl}/navigate`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", [LIVE_VIEW_CSRF_HEADER]: "1" },
