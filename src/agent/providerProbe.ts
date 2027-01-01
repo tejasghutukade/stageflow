@@ -1,6 +1,7 @@
 import { isContextOverflow } from "@earendil-works/pi-ai/compat";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { fetch as undiciFetch } from "undici";
+import { shouldRegisterValue } from "../logging/redact.js";
 import { createFreshDispatcher } from "../net/proxy.js";
 import type { ProviderErrorDetail } from "../types/providerError.js";
 import {
@@ -35,14 +36,36 @@ type AssistantMessage = {
   errorMessage?: string;
   provider?: unknown;
   model?: unknown;
+  diagnostics?: unknown;
   usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
 };
 
-const SECRET_HEADERS = ["authorization", "x-api-key", "api-key", "x-goog-api-key", "cookie", "proxy-authorization"];
+const SECRET_HEADERS = [
+  "authorization",
+  "x-api-key",
+  "api-key",
+  "x-goog-api-key",
+  "cookie",
+  "proxy-authorization",
+  "cf-aig-authorization",
+  "x-amz-security-token",
+];
 const REQUEST_ID_HEADERS = ["x-request-id", "request-id", "x-goog-request-id", "x-amzn-requestid", "cf-ray"];
 const ERROR_BODY_MAX_CHARS = 16_000;
-/** Pi's adapters for these refuse any `fetch` but the global one, so their failures are read from the text. */
-const APIS_WITHOUT_FETCH = new Set(["google-generative-ai", "google-vertex"]);
+/**
+ * Pi's adapters that send their requests through an injected `fetch`. Any other api (Google refuses one,
+ * Bedrock ignores it, a custom api may forward to either) is left alone, and its failures are read from
+ * the text.
+ */
+const APIS_WITH_FETCH = new Set([
+  "anthropic-messages",
+  "openai-completions",
+  "openai-responses",
+  "azure-openai-responses",
+  "openai-codex-responses",
+  "mistral-conversations",
+  "pi-messages",
+]);
 
 function causeCodes(error: unknown): string[] {
   const codes = new Set<string>();
@@ -59,35 +82,56 @@ function causeCodes(error: unknown): string[] {
   return [...codes];
 }
 
-function requestSecrets(url: string, init: RequestInit | undefined): string[] {
+/** Header or key values as secrets to remove, each also without its auth scheme. */
+function asSecrets(values: readonly unknown[]): string[] {
   const secrets: string[] = [];
-  const headers = new Headers(init?.headers);
-  for (const name of SECRET_HEADERS) {
-    const value = headers.get(name);
-    if (!value) continue;
-    secrets.push(value);
-    const token = value.replace(/^(Bearer|Basic)\s+/i, "");
-    if (token !== value) secrets.push(token);
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    secrets.push(value, value.replace(/^(Bearer|Basic)\s+/i, ""));
   }
+  return secrets.filter(shouldRegisterValue);
+}
+
+/** Longest first, so a secret that contains another is removed whole. */
+function mergeSecrets(known: readonly string[], more: readonly string[]): string[] {
+  return [...new Set([...known, ...more])].sort((a, b) => b.length - a.length);
+}
+
+function requestSecrets(url: string, init: RequestInit | undefined): string[] {
+  const headers = new Headers(init?.headers);
+  const values: unknown[] = SECRET_HEADERS.map((name) => headers.get(name));
   try {
     for (const [name, value] of new URL(url).searchParams) {
-      if (/key|token|sig|auth/i.test(name)) secrets.push(value);
+      if (/key|token|sig|auth/i.test(name)) values.push(value);
     }
   } catch {
     // not a URL: nothing to collect
   }
-  return secrets.filter((s) => s.length >= 8);
+  return asSecrets(values);
 }
 
-/** The credentials a request will carry, for adapters whose requests cannot be watched. */
-async function configuredSecrets(session: AgentSession, model: unknown): Promise<string[]> {
+/**
+ * The credentials and configured headers a request will carry. Read before every call: some adapters
+ * never use the injected `fetch`, and a custom provider's header names are not known in advance.
+ */
+async function configuredSecrets(session: AgentSession, model: unknown, apiKey: unknown): Promise<string[]> {
+  const own = (model as { headers?: Record<string, unknown> }).headers ?? {};
+  const values = [apiKey, ...Object.values(own)];
   try {
     const resolved = await session.modelRuntime.getAuth(model as never);
-    const values = [resolved?.auth.apiKey, ...Object.values(resolved?.auth.headers ?? {})];
-    return values.filter((v): v is string => typeof v === "string" && v.length >= 8);
+    values.push(resolved?.auth.apiKey, ...Object.values(resolved?.auth.headers ?? {}));
   } catch {
-    return []; // The request itself reports an auth failure.
+    // The request itself reports an auth failure.
   }
+  return asSecrets(values);
+}
+
+/** A copy with every string in it scrubbed. */
+function scrubDeep(value: unknown, secrets: readonly string[]): unknown {
+  if (typeof value === "string") return scrubProviderText(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => scrubDeep(item, secrets));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, scrubDeep(child, secrets)]));
 }
 
 async function bodyErrorCode(response: Response, secrets: readonly string[]): Promise<string | undefined> {
@@ -154,54 +198,59 @@ export function attachProviderProbe(session: AgentSession): ProviderProbe {
   let failure: ProviderFailure | undefined;
   const failures = new WeakMap<object, ProviderFailure>();
 
+  const createProbeFetch = (base: Fetch | undefined): Fetch => async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    secrets = mergeSecrets(secrets, requestSecrets(url, init));
+    transport = {};
+    const current = transport;
+    let response: Response;
+    try {
+      response =
+        base !== undefined
+          ? await base(input, init)
+          : needsNewConnection
+            ? await fetchOnNewConnection(input, init)
+            : await globalThis.fetch(input, init);
+    } catch (error) {
+      current.causeCodes = causeCodes(error);
+      needsNewConnection = true;
+      throw error;
+    }
+    needsNewConnection = false;
+    const requestId = REQUEST_ID_HEADERS.map((name) => response.headers.get(name))
+      .map((value) => safeIdentifier(value, secrets))
+      .find((value) => value !== undefined);
+    if (requestId !== undefined) current.requestId = requestId;
+    if (!response.ok) {
+      current.status = response.status;
+      const code = await bodyErrorCode(response, secrets);
+      if (code !== undefined) current.code = code;
+      return response;
+    }
+    return watchBody(response, (error) => {
+      current.streamed = true;
+      current.causeCodes = causeCodes(error);
+      needsNewConnection = true;
+    });
+  };
+  // One function per base fetch: Pi's Anthropic adapter keeps a federated access token with the client it
+  // built for a fetch, and a new function on each call would exchange a new token each time.
+  const probeFetches = new Map<Fetch | undefined, Fetch>();
+  const probeFetchFor = (base: Fetch | undefined): Fetch => {
+    let probeFetch = probeFetches.get(base);
+    if (probeFetch === undefined) probeFetches.set(base, (probeFetch = createProbeFetch(base)));
+    return probeFetch;
+  };
+
   const agent = session.agent;
   const streamFunction = agent.streamFunction;
   // A scripted session in a test has no stream function: there is no transport to watch.
-  if (typeof streamFunction === "function") agent.streamFunction = (model, context, options) => {
+  if (typeof streamFunction === "function") agent.streamFunction = async (model, context, options) => {
     transport = {};
-    if (APIS_WITHOUT_FETCH.has(model.api)) {
-      return configuredSecrets(session, model).then((known) => {
-        secrets = known;
-        return streamFunction(model, context, options);
-      });
-    }
-    const base = (options as { fetch?: Fetch } | undefined)?.fetch;
-    const probeFetch: Fetch = async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      secrets = requestSecrets(url, init);
-      transport = {};
-      const current = transport;
-      let response: Response;
-      try {
-        response =
-          base !== undefined
-            ? await base(input, init)
-            : needsNewConnection
-              ? await fetchOnNewConnection(input, init)
-              : await globalThis.fetch(input, init);
-      } catch (error) {
-        current.causeCodes = causeCodes(error);
-        needsNewConnection = true;
-        throw error;
-      }
-      needsNewConnection = false;
-      const requestId = REQUEST_ID_HEADERS.map((name) => response.headers.get(name))
-        .map((value) => safeIdentifier(value, secrets))
-        .find((value) => value !== undefined);
-      if (requestId !== undefined) current.requestId = requestId;
-      if (!response.ok) {
-        current.status = response.status;
-        const code = await bodyErrorCode(response, secrets);
-        if (code !== undefined) current.code = code;
-        return response;
-      }
-      return watchBody(response, (error) => {
-        current.streamed = true;
-        current.causeCodes = causeCodes(error);
-        needsNewConnection = true;
-      });
-    };
-    return streamFunction(model, context, { ...options, fetch: probeFetch } as typeof options);
+    secrets = mergeSecrets(await configuredSecrets(session, model, options?.apiKey), []);
+    if (!APIS_WITH_FETCH.has(model.api)) return streamFunction(model, context, options);
+    const fetch = probeFetchFor((options as { fetch?: Fetch } | undefined)?.fetch);
+    return streamFunction(model, context, { ...options, fetch } as typeof options);
   };
 
   const record = (message: AssistantMessage): ProviderFailure => {
@@ -245,6 +294,10 @@ export function attachProviderProbe(session: AgentSession): ProviderProbe {
     const raw = event as unknown as { type?: unknown; attempt?: number; message?: AssistantMessage };
     if (raw.type === "auto_retry_start") retries = raw.attempt ?? retries + 1;
     if (raw.type !== "message_end" || raw.message?.role !== "assistant") return;
+    // Some adapters also record the error in diagnostics, on a turn that recovered too.
+    if (raw.message.diagnostics !== undefined) {
+      raw.message.diagnostics = scrubDeep(raw.message.diagnostics, secrets);
+    }
     if (raw.message.stopReason !== "error") {
       failure = undefined;
       retries = 0;

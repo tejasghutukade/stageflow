@@ -1,3 +1,4 @@
+import { streamSimple } from "@earendil-works/pi-ai/compat";
 import { ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -18,6 +19,7 @@ vi.mock("../src/agent/piSettings.js", async (importOriginal) => {
   };
 });
 
+import { attachProviderProbe } from "../src/agent/providerProbe.js";
 import { openSessionStep } from "../src/agent/sessionStep.js";
 import type { ModelAccess } from "../src/models/modelAccess.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
@@ -30,6 +32,7 @@ const dirs: string[] = [];
 const servers: Server[] = [];
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
     server.close();
@@ -66,7 +69,10 @@ const succeed: Handler = (_request, response) => {
   response.end("data: [DONE]\n\n");
 };
 
-async function run(origin: string, api = "openai-completions", key = KEY) {
+type ProviderConfig = Parameters<ModelRuntime["registerProvider"]>[1];
+type RunOptions = { headers?: Record<string, string>; modelHeaders?: Record<string, string>; provider?: Partial<ProviderConfig> };
+
+async function run(origin: string, api = "openai-completions", key = KEY, options: RunOptions = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-provider-failure-"));
   dirs.push(root);
   const modelAccess: ModelAccess = {
@@ -76,7 +82,9 @@ async function run(origin: string, api = "openai-completions", key = KEY) {
         api,
         baseUrl: `${origin}/v1`,
         apiKey: key,
-        models: [{ id: MODEL, name: MODEL, contextWindow: 100_000, maxTokens: 1000, input: ["text"], reasoning: false, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+        ...(options.headers ? { headers: options.headers } : {}),
+        ...options.provider,
+        models: [{ ...(options.modelHeaders ? { headers: options.modelHeaders } : {}), id: MODEL, name: MODEL, contextWindow: 100_000, maxTokens: 1000, input: ["text"], reasoning: false, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
       });
       return runtime;
     },
@@ -228,5 +236,82 @@ describe("provider failures over HTTP", () => {
       expect(messages).not.toContain(KEY);
       expect(stored).not.toContain(KEY);
     });
+  });
+});
+
+describe("credentials and adapters", () => {
+  const echo = (...values: string[]) => fail(401, { error: { message: `rejected: ${values.join(" | ")}`, code: "nope" } });
+
+  const expectNowhere = (result: Awaited<ReturnType<typeof run>>, values: string[]) => {
+    expect(result.failure?.text).toContain("rejected");
+    for (const value of values) {
+      expect(JSON.stringify(result.failure)).not.toContain(value);
+      expect(result.messages).not.toContain(value);
+      expect(result.stored).not.toContain(value);
+    }
+  };
+
+  it("stores no echoed key from Bedrock, which never calls the injected fetch", async () => {
+    vi.stubEnv("AWS_BEDROCK_FORCE_HTTP1", "1");
+    const fixture = await serve(fail(401, { message: `rejected: ${KEY}` }, { "x-amzn-errortype": "UnrecognizedClientException" }));
+    expectNowhere(await run(fixture.origin, "bedrock-converse-stream"), [KEY]);
+    expect(fixture.requests()).toBe(1);
+  });
+
+  it("stores no echoed gateway, proxy or model header value", async () => {
+    const gateway = "cfaig-secret-gateway-token-7777";
+    const proxy = "proxy-header-secret-zzz-9001";
+    const model = "model-header-secret-qqq-1234";
+    const fixture = await serve(echo(gateway, proxy, model));
+    const result = await run(fixture.origin, "openai-completions", KEY, {
+      headers: { "cf-aig-authorization": `Bearer ${gateway}`, "x-proxy-token": proxy },
+      modelHeaders: { "x-model-token": model },
+    });
+    expectNowhere(result, [gateway, proxy, model]);
+  });
+
+  it("scrubs the diagnostics pi-messages records", async () => {
+    const fixture = await serve(echo(KEY));
+    const result = await run(fixture.origin, "pi-messages");
+    expect(result.messages).toContain("pi_messages_response_failure");
+    expectNowhere(result, [KEY]);
+  });
+
+  it("leaves a custom api that forwards to the Google adapter able to send", async () => {
+    const fixture = await serve((_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      const candidate = { content: { role: "model", parts: [{ text: "done" }] }, finishReason: "STOP" };
+      response.end(`data: ${JSON.stringify({ candidates: [candidate] })}\n\n`);
+    });
+    const { failure, messages } = await run(fixture.origin, "fixture-google", KEY, {
+      provider: {
+        streamSimple: (model, context, options) =>
+          streamSimple({ ...model, api: "google-generative-ai" }, context, options),
+      },
+    });
+    expect(failure).toBeUndefined();
+    expect(messages).toContain("done");
+  });
+
+  it("passes one fetch per session, so an adapter can keep a client and its token", async () => {
+    const seen: unknown[] = [];
+    const session = {
+      agent: {
+        streamFunction: (_model: unknown, _context: unknown, options: { fetch?: unknown }) => void seen.push(options.fetch),
+      },
+      modelRuntime: { getAuth: async () => undefined },
+      subscribe: () => () => undefined,
+    };
+    attachProviderProbe(session as never);
+    const call = session.agent.streamFunction as unknown as (...args: unknown[]) => Promise<void>;
+    await call({ api: "anthropic-messages" }, {}, {});
+    await call({ api: "anthropic-messages" }, {}, {});
+    const base = async () => new Response();
+    await call({ api: "anthropic-messages" }, {}, { fetch: base });
+    await call({ api: "anthropic-messages" }, {}, { fetch: base });
+    expect(seen[0]).toBeTypeOf("function");
+    expect(seen[1]).toBe(seen[0]);
+    expect(seen[2]).not.toBe(seen[0]);
+    expect(seen[3]).toBe(seen[2]);
   });
 });
