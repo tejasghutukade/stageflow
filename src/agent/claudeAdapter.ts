@@ -107,6 +107,9 @@ import {
   stageTimeoutReason,
 } from "./stageTimeout.js";
 import { StageMcpError } from "../config/resolveStageMcpServers.js";
+import { runWithOwner } from "../owner/context.js";
+import { readMcpSecrets } from "../config/mcpHostCatalog.js";
+import { mcpUrlServerCredential } from "../config/mcpRedaction.js";
 import {
   hostLoginAttemptKey,
   readFrozenHostLoginServers,
@@ -184,6 +187,20 @@ function resolveClaudeModel(stageModel: string): Preflight {
 
 export const OAUTH_BACKEND_UNSUPPORTED = "oauth_backend_unsupported";
 
+/** A server's credential is removed from its tool results on the pi backend only, so this one takes none. */
+async function credentialedServerRefusal(input: StageRunInput): Promise<string | undefined> {
+  const servers = Object.entries(input.resolvedMcpServers ?? {}).filter(([, entry]) => typeof entry.url === "string");
+  if (servers.length === 0) return undefined;
+  const stored = Object.values(await runWithOwner(input.owner, () => readMcpSecrets()));
+  for (const [name, entry] of servers) {
+    const carried = mcpUrlServerCredential(entry, stored);
+    if (carried !== undefined) {
+      return `MCP server "${name}" carries a credential (${carried}), which the claude agent backend cannot remove from tool results; run this stage on the pi backend, or use a server that needs no credential`;
+    }
+  }
+  return undefined;
+}
+
 async function preflight(input: StageRunInput): Promise<Preflight> {
   const hostLogin = readFrozenHostLoginServers(
     hostLoginAttemptKey({
@@ -200,6 +217,10 @@ async function preflight(input: StageRunInput): Promise<Preflight> {
     Object.keys(input.resolvedMcpServers ?? {}).length > 0
   ) {
     return { ok: false, reason: "mcp_tool_allowlist_unsupported" };
+  }
+  const credentialed = await credentialedServerRefusal(input);
+  if (credentialed !== undefined) {
+    return { ok: false, reason: credentialed };
   }
   const attachments = input.stage.tools?.functions ?? [];
   if (attachments.length > 0) {

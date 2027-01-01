@@ -848,6 +848,37 @@ describe("ClaudeAgentAdapter — MCP connect-fail", () => {
     }
   });
 
+  it.each([
+    ["a header of its own", { url: "https://srv.example/mcp", headers: { "X-Api-Key": "sekret-value-1234" } }, "header x-api-key"],
+    ["an Authorization header", { url: "https://srv.example/mcp", headers: { Authorization: "Bearer sekret-value-1234" } }, "header authorization"],
+    ["a bearer token", { url: "https://srv.example/mcp", auth: "bearer", bearerTokenEnv: "SOME_TOKEN" }, "bearer token"],
+    ["a sign-in", { url: "https://srv.example/mcp", auth: "oauth" }, "sign-in"],
+    ["a token in the URL", { url: "https://srv.example/mcp?token=sekret-value-1234" }, "secret in its url"],
+    ["userinfo in the URL", { url: "https://user:pw@srv.example/mcp" }, "secret in its url"],
+  ])("refuses, before the model, a server with %s", async (_kind, entry, carried) => {
+    queryImpl = emptyStream;
+    vi.mocked(query).mockClear();
+    const adapter = await newAdapter();
+    const result = await adapter.runStage({ ...baseInput(), resolvedMcpServers: { srv: entry } });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toContain(`MCP server "srv" carries a credential (${carried})`);
+      expect(result.reason).not.toContain("sekret");
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("runs a server that carries no credential", async () => {
+    queryImpl = emptyStream;
+    vi.mocked(query).mockClear();
+    const adapter = await newAdapter();
+    await adapter.runStage({
+      ...baseInput(),
+      resolvedMcpServers: { open: { url: "https://srv.example/mcp?region=eu", headers: { Accept: "application/json" } } },
+    });
+    expect(query).toHaveBeenCalled();
+  });
+
   it("fails before the model when a named allowlist applies to a worker server", async () => {
     queryImpl = emptyStream;
     vi.mocked(query).mockClear();

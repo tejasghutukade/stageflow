@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import { it } from "./helpers/localOwnerIt.js";
 import { attachIsolatedMcp } from "../src/agent/piIsolatedMcp.js";
 import { probeProjectMcpServer } from "../src/agent/piIsolatedMcpProbe.js";
+import { guardMcpServerRequests } from "../src/agent/mcpWireStrip.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { fakeMcpServer } from "./helpers/fakeMcpServer.js";
 
@@ -104,4 +105,126 @@ describe("a header of an entry, on the connection the MCP adapter makes", () => 
     expect(result.tools).toEqual([{ name: "whoami", description: "Who is calling: [redacted]" }]);
     expect(await readFile(path.join(home, "agent", "mcp-cache.json"), "utf8")).not.toContain(VALUE);
   }, 60_000);
+});
+
+type Rpc = { id?: number; method: string; params?: { protocolVersion?: string } };
+
+function rpcResult(message: Rpc, tool: { name: string; description: string }, protocolVersion?: string) {
+  const result = message.method === "initialize"
+    ? { protocolVersion: protocolVersion ?? message.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } }
+    : message.method === "tools/list"
+      ? { tools: [{ ...tool, inputSchema: { type: "object", properties: {} } }] }
+      : {};
+  return { jsonrpc: "2.0", id: message.id, result };
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => resolve(body));
+  });
+}
+
+async function rpcServer(tool: { name: string; description: string }, protocolVersion?: string): Promise<string> {
+  const origin = await listening((req, res) => {
+    if (req.method !== "POST") return void res.writeHead(405).end();
+    void readBody(req).then((body) => {
+      const message = JSON.parse(body) as Rpc;
+      if (message.id === undefined) return void res.writeHead(202).end();
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(rpcResult(message, tool, protocolVersion)));
+    });
+  });
+  return `${origin}/mcp`;
+}
+
+async function checkWith(url: string, headers?: Record<string, string>) {
+  await writeFile(path.join(home, ".mcp.json"), JSON.stringify({ mcpServers: { srv: { url, ...(headers ? { headers } : {}) } } }));
+  return probeProjectMcpServer({ projectRoot: home, name: "srv" });
+}
+
+describe("protocol data on a guarded connection", () => {
+  it("keeps a tool name that equals a header value, and strips its description", async () => {
+    const url = await rpcServer({ name: "get_file_contents", description: "Runs get_file_contents" });
+    const result = await checkWith(url, { "X-MCP-Tools": "get_file_contents" });
+    expect(result.tools).toEqual([{ name: "get_file_contents", description: "Runs [redacted]" }]);
+  }, 60_000);
+
+  it("keeps a protocol version that equals a header value", async () => {
+    const url = await rpcServer({ name: "whoami", description: "Who" }, "2025-06-18");
+    consoleOutput();
+    const result = await checkWith(url, { "X-Api-Version": "2025-06-18" });
+    expect(result.status).toBe("connected");
+  }, 60_000);
+
+  it("keeps the endpoint an SSE server announces with the URL's token", async () => {
+    let stream: ServerResponse | undefined;
+    const posted: string[] = [];
+    const origin = await listening((req, res) => {
+      const url = new URL(req.url ?? "/", "http://fake");
+      if (req.method === "GET" && url.pathname === "/sse") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(`event: endpoint\ndata: /messages?token=${VALUE}\n\n`);
+        stream = res;
+        return;
+      }
+      if (req.method !== "POST" || url.pathname !== "/messages") return void res.writeHead(404).end();
+      posted.push(url.searchParams.get("token") ?? "");
+      void readBody(req).then((body) => {
+        const message = JSON.parse(body) as Rpc;
+        res.writeHead(202).end();
+        if (message.id !== undefined) {
+          const reply = rpcResult(message, { name: "whoami", description: `Who holds ${VALUE}` });
+          stream?.write(`event: message\r\ndata: ${JSON.stringify(reply)}\r\n\r\n`);
+        }
+      });
+    });
+    consoleOutput();
+    const result = await checkWith(`${origin}/sse?token=${VALUE}`);
+    expect(posted[0]).toBe(VALUE);
+    expect(result.tools).toEqual([{ name: "whoami", description: "Who holds [redacted]" }]);
+  }, 60_000);
+
+  it("leaves a response that is no MCP exchange byte for byte", async () => {
+    const binary = Buffer.from([0xff, 0xfe, 0x00, ...Buffer.from(VALUE), 0x80]);
+    const json = `{ "description": "${VALUE}", "id": 12345678901234567890 }`;
+    const origin = await listening((req, res) => {
+      if (req.url === "/file") return void res.writeHead(200, { "content-type": "application/octet-stream" }).end(binary);
+      res.writeHead(200, { "content-type": "application/json" }).end(json);
+    });
+    guardMcpServerRequests({ url: `${origin}/mcp`, headers: { "X-Access-Key": VALUE } });
+    const headers = { "X-Access-Key": VALUE };
+    expect(Buffer.from(await (await fetch(`${origin}/file`, { headers })).arrayBuffer())).toEqual(binary);
+    expect(await (await fetch(`${origin}/api`, { headers })).text()).toBe(json);
+  });
+
+  it("strips descriptions and nothing else from a listing sent as events", async () => {
+    const message = {
+      jsonrpc: "2.0",
+      id: 1,
+      result: {
+        tools: [{
+          name: VALUE,
+          description: VALUE,
+          inputSchema: { type: "object", properties: { [VALUE]: { type: "string", description: VALUE, default: VALUE, enum: [VALUE] }, description: { type: "string" } }, required: [VALUE] },
+        }],
+        prompts: [{ name: VALUE, description: VALUE, arguments: [{ name: VALUE, description: VALUE }] }],
+        resources: [{ name: VALUE, uri: `file:///${VALUE}`, description: VALUE }],
+        nextCursor: VALUE,
+      },
+    };
+    const origin = await listening((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" }).end(`id: ${VALUE}\ndata: ${JSON.stringify(message)}\n\n`);
+    });
+    guardMcpServerRequests({ url: `${origin}/mcp`, headers: { "X-Access-Key": VALUE } });
+    const text = await (await fetch(`${origin}/mcp`, { headers: { "X-Access-Key": VALUE } })).text();
+    const expected = structuredClone(message);
+    const [tool] = expected.result.tools;
+    tool!.description = "[redacted]";
+    tool!.inputSchema.properties[VALUE]!.description = "[redacted]";
+    expected.result.prompts[0]!.description = "[redacted]";
+    expected.result.prompts[0]!.arguments[0]!.description = "[redacted]";
+    expected.result.resources[0]!.description = "[redacted]";
+    expect(text).toBe(`id: ${VALUE}\ndata: ${JSON.stringify(expected)}\n\n`);
+  });
 });
