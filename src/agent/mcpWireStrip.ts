@@ -6,14 +6,14 @@
  * hand it on. Protocol data is never changed; tool results are stripped by `mcpResultStripExtension`.
  */
 import { followSameOrigin } from "../config/mcpHttp.js";
-import { mcpResultSecretValues, mcpSecretHeaderNames, scrubText } from "../config/mcpRedaction.js";
+import { mcpOwnHeaderNames, mcpResultSecretValues, mcpSecretHeaderNames, scrubText } from "../config/mcpRedaction.js";
 
 type Fetch = typeof globalThis.fetch;
 
 type Guarded = {
   /** Headers a request to this origin may carry a credential in. */
   headers: Set<string>;
-  /** Those of them fetch would keep across origins. */
+  /** The entries' own headers, which fetch would keep across origins. */
   custom: Set<string>;
 };
 
@@ -28,8 +28,8 @@ export function guardMcpServerRequests(entry: Record<string, unknown>): void {
   const origin = new URL(entry.url).origin;
   const guarded = origins.get(origin) ?? { headers: new Set(["authorization"]), custom: new Set() };
   origins.set(origin, guarded);
-  for (const name of mcpSecretHeaderNames(entry.headers)) {
-    guarded.headers.add(name);
+  for (const name of mcpSecretHeaderNames(entry.headers)) guarded.headers.add(name);
+  for (const name of mcpOwnHeaderNames(entry.headers)) {
     if (name !== "authorization") guarded.custom.add(name);
   }
   install();
@@ -48,7 +48,8 @@ async function guardedFetch(base: Fetch, input: Parameters<Fetch>[0], init?: Req
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   const carried = [...guarded.headers].filter((name) => headers.has(name));
   const inUrl = mcpResultSecretValues({ url: raw }, []);
-  if (carried.length === 0 && inUrl.length === 0) return base(input, init);
+  const custom = [...guarded.custom].some((name) => headers.has(name));
+  if (carried.length === 0 && inUrl.length === 0 && !custom) return base(input, init);
 
   const secrets = new Set(inUrl);
   for (const name of carried) {
@@ -63,13 +64,14 @@ async function guardedFetch(base: Fetch, input: Parameters<Fetch>[0], init?: Req
 
   const redirect = init?.redirect ?? (input instanceof Request ? input.redirect : "follow");
   let response: Response;
-  if (redirect === "follow" && carried.some((name) => guarded.custom.has(name))) {
+  if (redirect === "follow" && custom) {
     const request = new Request(input, init);
     const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
     response = await followSameOrigin(base, new URL(request.url), {
       method: request.method,
       headers: request.headers,
-      signal: request.signal,
+      // Not `request.signal`: that follows the caller's only while `request` is alive, and the response outlives it.
+      signal: init?.signal !== undefined ? init.signal : input instanceof Request ? input.signal : undefined,
       ...(body !== undefined ? { body } : {}),
     });
   } else {

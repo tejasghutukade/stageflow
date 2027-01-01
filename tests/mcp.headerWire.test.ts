@@ -3,6 +3,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import { it } from "./helpers/localOwnerIt.js";
 import { attachIsolatedMcp } from "../src/agent/piIsolatedMcp.js";
@@ -66,6 +68,19 @@ describe("a header of an entry, on the connection the MCP adapter makes", () => 
     expect(result.status).toBe("connect_failed");
     expect(received.filter(Boolean)).toEqual([]);
   }, 60_000);
+
+  it("does not follow one either when it names a setting", async () => {
+    const received: unknown[] = [];
+    const other = await listening((req, res) => {
+      received.push(req.headers["x-region"]);
+      res.writeHead(404).end();
+    });
+    const own = await listening((_req, res) => void res.writeHead(307, { location: `${other}/mcp` }).end());
+    guardMcpServerRequests({ url: `${own}/mcp`, headers: { "X-Region": "europe-north" } });
+    const response = await fetch(`${own}/mcp`, { headers: { "X-Region": "europe-north" } });
+    expect(response.status).toBe(307);
+    expect(received).toEqual([]);
+  });
 
   it("is not logged when the server echoes it in a failed connect", async () => {
     const own = await listening((req, res) => {
@@ -143,17 +158,47 @@ async function checkWith(url: string, headers?: Record<string, string>) {
   return probeProjectMcpServer({ projectRoot: home, name: "srv" });
 }
 
+async function collectGarbage(): Promise<void> {
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    gc();
+  }
+}
+
+describe("a caller's abort on a guarded connection", () => {
+  it("still ends an open event stream after garbage collection", async () => {
+    const own = await listening((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(": open\n\n");
+    });
+    guardMcpServerRequests({ url: `${own}/mcp`, headers: { "X-Access-Key": VALUE } });
+    const controller = new AbortController();
+    const response = await fetch(`${own}/mcp`, { headers: { "X-Access-Key": VALUE }, signal: controller.signal });
+    const reader = response.body!.getReader();
+    await reader.read();
+    await collectGarbage();
+    controller.abort();
+    const outcome = await Promise.race([
+      reader.read().then(() => "read", (error: Error) => error.name),
+      new Promise<string>((resolve) => setTimeout(() => resolve("still open"), 1_500)),
+    ]);
+    expect(outcome).toBe("AbortError");
+  });
+});
+
 describe("protocol data on a guarded connection", () => {
   it("keeps a tool name that equals a header value, and strips its description", async () => {
     const url = await rpcServer({ name: "get_file_contents", description: "Runs get_file_contents" });
-    const result = await checkWith(url, { "X-MCP-Tools": "get_file_contents" });
+    const result = await checkWith(url, { "X-Access-Key": "get_file_contents" });
     expect(result.tools).toEqual([{ name: "get_file_contents", description: "Runs [redacted]" }]);
   }, 60_000);
 
   it("keeps a protocol version that equals a header value", async () => {
     const url = await rpcServer({ name: "whoami", description: "Who" }, "2025-06-18");
     consoleOutput();
-    const result = await checkWith(url, { "X-Api-Version": "2025-06-18" });
+    const result = await checkWith(url, { "X-Access-Key": "2025-06-18" });
     expect(result.status).toBe("connected");
   }, 60_000);
 

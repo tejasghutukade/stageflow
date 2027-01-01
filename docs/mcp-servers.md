@@ -112,15 +112,19 @@ An agent session and Check use a stored sign-in for a server with headers of its
 A server can echo what it was sent. Before a tool result of an MCP server reaches the model, the transcript, the log or a saved output file, these are replaced with `[redacted]` (values of 8 characters or more):
 
 - the stored sign-in's access and refresh token, read again on each call;
-- every header the entry declares, except `Accept`, `Accept-Language`, `Content-Type` and `User-Agent`, whatever its name and however its value was filled;
+- every header the entry declares, however its value was filled, except the content ones (`Accept`, `Accept-Language`, `Content-Type`, `User-Agent`) and [setting headers](#setting-headers);
 - `env` values that look like secrets (the rule in [Secrets](#secrets)), other than paths and plain URLs;
 - every console secret the entry is filled with, `bearerToken`, and secrets in the `url` and `args`.
 
 Ordinary `env` values such as `NODE_ENV=production` stay.
 
+#### Setting headers
+
+A header that only tells the server what to work on is left in results, so that a later call can use it. Its name is, or ends after a `-` with, `Team`, `Project`, `Workspace`, `Org`, `Organization`, `Region`, `Toolsets`, `Tools`, `Version` or `Readonly` (each optionally followed by `-Id` or `-Name`), or `Base-Url`; for example `X-Project-Id`, `X-MCP-Toolsets` or `Notion-Version`. It is still treated as a credential when its name looks like a secret (the rule in [Secrets](#secrets)), its value starts like a token or with `Bearer`, `Basic` or `Token`, its value is a URL with `@` or `?`, or it is filled with a console secret. Do not put a credential under one of these names.
+
 On a `url` server's connection, what a request carried (its headers, its `Authorization` token, including one a `!command` produced, and secrets in the `url`) is also removed from the text the server's responses hold for people: tool, prompt and resource descriptions and titles, server instructions, error messages, and the whole body of a response that is not `2xx`. Protocol data (names, schema keys, protocol versions, URIs, event addresses) is never changed, so a credential a server repeats there stays. A successful response that is not an MCP message, or not JSON or an event stream, is left as sent. An entry's headers do not follow a redirect to another origin. Not covered: a server with `caFile` (the response and redirect handling, not the result rules above), and the tool descriptions of a `command` server in a transcript or the tool cache (Check's answer is stripped).
 
-This covers agents and Pi stages. The Claude backend cannot remove a credential from tool results, so a Claude stage fails before the model when one of its `url` servers carries one: a header other than the content ones above (`Authorization` included), `auth` or `bearerToken`, or a secret in the `url`. A signed-in server fails with `oauth_backend_unsupported`. A `url` server that needs no credential runs. `command` servers are not checked, and what their tools return is not stripped on that backend.
+This covers agents and Pi stages. The Claude backend cannot remove a credential from tool results, so a Claude stage fails before the model when one of its `url` servers carries one: a header other than the content and setting ones above (`Authorization` included), `auth` or `bearerToken`, or a secret in the `url`. A signed-in server fails with `oauth_backend_unsupported`. A `url` server that needs no credential runs. `command` servers are not checked, and what their tools return is not stripped on that backend.
 
 ## Using servers
 

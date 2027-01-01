@@ -10,7 +10,7 @@ import { it } from "./helpers/localOwnerIt.js";
 import { createMcpResultStripExtension, mcpSessionSecrets } from "../src/agent/mcpResultStripExtension.js";
 import { mcpServerAsksForSignIn, originHeaderFetch } from "../src/config/mcpHttp.js";
 import { saveHostMcpServer } from "../src/config/mcpHostCatalog.js";
-import { mcpResultSecretValues } from "../src/config/mcpRedaction.js";
+import { mcpResultSecretValues, mcpUrlServerCredential } from "../src/config/mcpRedaction.js";
 import { OAUTH_FILE_KEY_ENV, useHostMcpGrantEnv } from "../src/config/mcpOAuth.js";
 import { partitionHostLogin, resolveStageMcpServersDetailed } from "../src/config/resolveStageMcpServers.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
@@ -194,12 +194,39 @@ describe("stripping tool results", () => {
     expect(await secrets()).toEqual(expect.arrayContaining(["first-access-token-value", "second-access-token-value"]));
   });
 
-  it("takes every header but the content ones, and the secret env values of an entry", () => {
+  it("leaves the values of headers that name a setting", () => {
+    const settings = {
+      "X-Team": "boards-team",
+      "X-Project-Id": "3f1c9a52-7b40-4c1e-9d2a-6f8e1b7c4a10",
+      "X-Workspace-Id": "workspace-42",
+      "X-Goog-User-Project": "boards-project",
+      "X-Region": "europe-north",
+      "X-MCP-Toolsets": "issues,pull_requests",
+      "Notion-Version": "2022-06-28",
+      "X-Base-Url": "https://boards.example/api",
+    };
+    expect(mcpResultSecretValues({ url: "https://boards.example/mcp", headers: settings }, [])).toEqual([]);
+    expect(mcpUrlServerCredential({ url: "https://boards.example/mcp", headers: settings }, [])).toBeUndefined();
+  });
+
+  it.each([
+    ["X-Auth-Team", "an-ordinary-value", []],
+    ["X-Session-Id", "an-ordinary-value", []],
+    ["X-Team", "ghp_abcdefghijklmnop", []],
+    ["X-Team", "Bearer abcdefghijklmnop", []],
+    ["X-Base-Url", "https://user:pass@boards.example/api", []],
+    ["X-Base-Url", "https://boards.example/api?k=abcdefgh", []],
+    ["X-Team", "console-saved-value", ["console-saved-value"]],
+  ])("still takes %s: %s", (name, value, stored) => {
+    expect(mcpResultSecretValues({ url: "https://boards.example/mcp", headers: { [name]: value } }, stored)).toContain(value);
+  });
+
+  it("takes every header but the content and setting ones, and the secret env values of an entry", () => {
     const values = mcpResultSecretValues({
       url: "https://boards.example/mcp",
-      headers: { "X-API-Key": "header-api-key-value", Accept: "application/json", "X-Team": "boards-team" },
+      headers: { "X-API-Key": "header-api-key-value", Accept: "application/json", "X-Other": "other-header-value" },
       env: { API_TOKEN_FILE: "/run/token-file", SERVICE_PASSWORD: "password-value", NODE_ENV: "production", PLAIN: "console-saved-value" },
     }, ["console-saved-value", "not-used-by-this-entry"]);
-    expect(values.sort()).toEqual(["boards-team", "console-saved-value", "header-api-key-value", "password-value"]);
+    expect(values.sort()).toEqual(["console-saved-value", "header-api-key-value", "other-header-value", "password-value"]);
   });
 });

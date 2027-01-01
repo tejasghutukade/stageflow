@@ -311,21 +311,43 @@ function stringsOf(value: unknown): string[] {
   return isPlainObject(value) ? Object.values(value).flatMap(stringsOf) : [];
 }
 
-/** Headers that describe the content. Every other header of an entry is taken for a credential. */
+/** Headers that describe the content. */
 const CONTENT_HEADERS = new Set(["accept", "accept-language", "content-type", "user-agent"]);
 
-/** Lower-cased names of the headers of an entry that may hold a credential. */
-export function mcpSecretHeaderNames(headers: unknown): string[] {
+/** The last words of a header name that says which project, region or tools the server should use. */
+const SETTING_HEADER =
+  /(?:^|-)(?:(?:team|project|workspace|org|organization|region|toolsets|tools|version|readonly)(?:-(?:id|name))?|base-url)$/i;
+
+/** A routing or option header, which a result may well repeat and a later call may need. */
+function isSettingHeader(name: string, value: unknown): boolean {
+  if (typeof value !== "string" || !SETTING_HEADER.test(name) || SECRET_KEY.test(name)) return false;
+  if (AUTH_PREFIX.test(value) || TOKEN_PREFIX.test(value)) return false;
+  return !value.includes("://") || PLAIN_SETTING.test(value);
+}
+
+/** Lower-cased names of the headers of an entry that do not describe the content. */
+export function mcpOwnHeaderNames(headers: unknown): string[] {
   if (!isPlainObject(headers)) return [];
   return Object.keys(headers)
     .map((name) => name.toLowerCase())
     .filter((name) => !CONTENT_HEADERS.has(name));
 }
 
+/** Those of them that may hold a credential: every one that is not a setting. */
+export function mcpSecretHeaderNames(headers: unknown): string[] {
+  if (!isPlainObject(headers)) return [];
+  const settings = new Set(
+    Object.entries(headers)
+      .filter(([name, value]) => isSettingHeader(name, value))
+      .map(([name]) => name.toLowerCase()),
+  );
+  return mcpOwnHeaderNames(headers).filter((name) => !settings.has(name));
+}
+
 /**
  * What to remove from the results of a server's tools: the parts of its RESOLVED entry that are secrets. Every header
- * that does not describe the content counts. Unlike `collectSecretValues`, an ordinary env value stays, since a result
- * may well contain it.
+ * that neither describes the content nor names a setting counts, and any header filled with a console secret. Unlike
+ * `collectSecretValues`, an ordinary env value stays, since a result may well contain it.
  */
 export function mcpResultSecretValues(
   entry: Record<string, unknown>,
