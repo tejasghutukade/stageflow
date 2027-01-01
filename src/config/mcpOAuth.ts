@@ -8,9 +8,34 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { OAuthClientProvider } from "@modelcontextprotocol/client";
 import { globalStageflowHome } from "../project/globalHome.js";
+import {
+  canReceiveTokens,
+  endpointsMatch,
+  errorCodes,
+  isMcpConnectFailure,
+  issuersMatch,
+  LOOPBACK_HOSTS,
+  revokeAtServer,
+  WIDER_SCOPE_ATTEMPTS,
+  words,
+  type McpGrantTokens,
+  type McpOAuthStatus,
+  type McpRevocation,
+} from "./mcpSignIns/shared.js";
+import { hostSecretSource } from "../secrets/hostSecretSource.js";
+import { McpGrantStoreError } from "./mcpGrantStore.js";
+import { mcpGrantStore } from "./mcpGrantStoreSelection.js";
+import { McpGrantUnreadableError } from "./mcpSignIns/envelope.js";
+import {
+  createStoredSignIns,
+  type McpEntryTools,
+  type McpRefreshOutcome,
+  type McpSignInServer,
+  type StoredSignIns,
+} from "./mcpSignIns/storedSignIns.js";
 import { assertServerName, MCP_HOST_FAILURE_STATUS, readMcpSecrets } from "./mcpHostCatalog.js";
 import { discoverMcpAuthorization, type McpAuthorization, type McpDiscoveryOptions } from "./mcpOAuthDiscovery.js";
-import { assertSafeMcpUrl, collectSecretValues, isBlockedMcpHost, McpUrlPolicyError, oauthDefinition, scrubText } from "./mcpRedaction.js";
+import { assertSafeMcpUrl, collectSecretValues, McpUrlPolicyError, oauthDefinition, scrubText } from "./mcpRedaction.js";
 import {
   loadMcpCatalog,
   resolveStageMcpServers,
@@ -18,7 +43,10 @@ import {
 } from "./resolveStageMcpServers.js";
 
 /**
- * OAuth sign-in for remote MCP servers, run through pi-mcp-adapter's own flow.
+ * OAuth sign-in for remote MCP servers.
+ *
+ * With no grant store it runs through pi-mcp-adapter's own flow. With `stores.mcpGrants` every function here goes to
+ * `mcpSignIns/storedSignIns.ts` instead, and none of the files below is read or written.
  *
  * Tokens live in the adapter's encrypted-file store under the Host's Pi agent dir
  * (`$STAGEFLOW_HOME/agent/mcp-oauth-encrypted`) and are keyed by a Host-generated key, so it works
@@ -30,9 +58,7 @@ export const OAUTH_FILE_KEY_ENV = "PI_MCP_ADAPTER_OAUTH_FILE_KEY";
 export const MCP_AUTH_CACHE_DISABLE_ENV = "PI_MCP_ADAPTER_DISABLE_AUTH_CACHE";
 
 export { discoverMcpAuthorization };
-
-/** `reconnect_needed`: the authorization server refused the stored grant, so a person has to sign in again. */
-export type McpOAuthStatus = "authenticated" | "expired" | "not_authenticated" | "reconnect_needed";
+export { errorCodes, isMcpConnectFailure, type McpSignInServer, type McpGrantTokens, type McpOAuthStatus, type McpRevocation };
 
 export const CLIENT_NAME = "Stageflow";
 const CLIENT_URI = "https://github.com/tejasghutukade/stageflow";
@@ -72,12 +98,18 @@ export const MCP_OAUTH_HTTP_STATUS: Record<McpOAuthErrorCode, number> = {
   ...MCP_HOST_FAILURE_STATUS,
 };
 
+/** Whether sign-ins live in an injected grant store rather than the adapter's files. */
+export function mcpSignInsInStore(): boolean {
+  return mcpGrantStore() !== undefined;
+}
+
 /**
- * Sign-ins are kept by server name on this Host's disk, and each owner now names its own servers, so only the local
- * owner signs in or uses a stored sign-in. Another owner gives its server a secret in a header.
+ * A grant store keeps each owner's sign-ins apart. The files are kept by server name on this Host's disk, and each owner
+ * names its own servers, so there only the local owner signs in or uses a stored sign-in. Another owner gives its server
+ * a secret in a header.
  */
 export function ownerHasStoredSignIns(owner: OwnerScope): boolean {
-  return sameOwner(owner, LOCAL_OWNER);
+  return mcpSignInsInStore() || sameOwner(owner, LOCAL_OWNER);
 }
 
 const ownsSignIns = (): boolean => ownerHasStoredSignIns(getRequestOwner());
@@ -144,6 +176,8 @@ export function ensureOAuthFileKey(home: string = globalStageflowHome()): void {
 /** Everything the adapter needs before it can read or write OAuth tokens in this process. */
 export function prepareMcpOAuth(): void {
   process.env[MCP_AUTH_CACHE_DISABLE_ENV] = "1";
+  // A grant store needs no key file.
+  if (mcpSignInsInStore()) return;
   ensureOAuthFileKey(globalStageflowHome());
 }
 
@@ -175,12 +209,6 @@ type AuthFlowModule = {
 
 type StoredGrantTokens = McpGrantTokens & { scope?: string; issuer?: string };
 
-export type McpGrantTokens = {
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: number;
-};
-
 type GrantProvider = OAuthClientProvider & { deactivate: () => void };
 
 type AdapterBundle = {
@@ -202,6 +230,7 @@ type AdapterBundle = {
     options?: { credentialStore?: "encrypted-file" },
   ) => { tokens?: McpGrantTokens } | undefined;
   resolveOAuthHeaders: (values: Record<string, string>) => Headers;
+  resolveCommandSecret: McpEntryTools["resolveCommandSecret"];
   McpOAuthProvider: new (
     serverName: string,
     serverUrl: string,
@@ -226,11 +255,12 @@ async function loadBundle(): Promise<AdapterBundle> {
     const jiti = createJiti(import.meta.url, {
       fsCache: path.join(globalStageflowHome(), "cache", "jiti"),
     });
-    const [flow, auth, provider, authFetch] = await Promise.all([
+    const [flow, auth, provider, authFetch, utils] = await Promise.all([
       jiti.import(path.join(pkgDir, "mcp-auth-flow.ts")) as Promise<AuthFlowModule>,
       jiti.import(path.join(pkgDir, "mcp-auth.ts")) as Promise<Pick<AdapterBundle, "beginOAuthRevocation" | "getAuthEntry" | "getAuthForUrl" | "updateTokens">>,
       jiti.import(path.join(pkgDir, "mcp-oauth-provider.ts")) as Promise<Pick<AdapterBundle, "McpOAuthProvider">>,
       jiti.import(path.join(pkgDir, "mcp-auth-fetch.ts")) as Promise<Pick<AdapterBundle, "resolveOAuthHeaders">>,
+      jiti.import(path.join(pkgDir, "utils.ts")) as Promise<Pick<AdapterBundle, "resolveCommandSecret">>,
     ]);
     return {
       flow,
@@ -240,6 +270,7 @@ async function loadBundle(): Promise<AdapterBundle> {
       updateTokens: auth.updateTokens,
       McpOAuthProvider: provider.McpOAuthProvider,
       resolveOAuthHeaders: authFetch.resolveOAuthHeaders,
+      resolveCommandSecret: utils.resolveCommandSecret,
     };
   })();
   try {
@@ -261,6 +292,56 @@ export async function loadMcpOAuthAdapter(): Promise<AdapterBundle> {
 
 export function resetMcpOAuthFlowCacheForTests(): void {
   cachedBundle = undefined;
+}
+
+const DEFAULT_CALLBACK_PORT = 19876;
+
+function callbackPort(): number {
+  const port = Number(process.env.MCP_OAUTH_CALLBACK_PORT);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : DEFAULT_CALLBACK_PORT;
+}
+
+/** The sign-ins of `owner` in the grant store, or undefined when they are files. */
+function storedSignIns(owner: OwnerScope): StoredSignIns | undefined {
+  const store = mcpGrantStore();
+  if (store === undefined) return undefined;
+  return createStoredSignIns({
+    store,
+    secrets: hostSecretSource(),
+    owner,
+    clientName: CLIENT_NAME,
+    clientUri: CLIENT_URI,
+    callbackPort: callbackPort(),
+    tools: async () => {
+      const bundle = await loadBundle();
+      return {
+        extractOAuthConfig: bundle.flow.extractOAuthConfig,
+        resolveOAuthHeaders: bundle.resolveOAuthHeaders,
+        resolveCommandSecret: bundle.resolveCommandSecret,
+      };
+    },
+  });
+}
+
+function storeFailure(err: unknown): McpOAuthError | undefined {
+  if (err instanceof McpGrantStoreError) return new McpOAuthError(`The MCP sign-in store failed (${err.code})`, "store_unavailable");
+  if (err instanceof McpGrantUnreadableError) return new McpOAuthError(err.message, "store_unavailable");
+  return undefined;
+}
+
+/** A new access token for a sign-in in the grant store, in place of `rejected`. */
+export async function refreshStoredMcpGrant(server: McpSignInServer, rejected?: string): Promise<McpRefreshOutcome> {
+  return (await storedSignIns(getRequestOwner())?.refresh(server, rejected)) ?? "needs_auth";
+}
+
+/** Whether a connection to this server carries a sign-in from the grant store. */
+export async function storedMcpSignsIn(server: McpSignInServer): Promise<boolean> {
+  return (await storedSignIns(getRequestOwner())?.signsIn(server)) ?? false;
+}
+
+/** The token to send to a server whose sign-in is in the grant store. */
+export async function storedMcpTokens(server: McpSignInServer): Promise<McpGrantTokens | undefined> {
+  return storedSignIns(getRequestOwner())?.tokens(server);
 }
 
 const STORAGE = { authStorageOptions: { credentialStore: "encrypted-file" } } as const;
@@ -332,11 +413,6 @@ export function markMcpReconnectNeeded(name: string): void {
   writeGrantNote(reconnectPath(name), new Date().toISOString());
 }
 
-const words = (scope: string | undefined): string[] => (scope ?? "").split(/\s+/).filter(Boolean);
-
-/** Sign-in attempts that may ask for a noted scope before it is given up, in case the authorization server rejects it. */
-const WIDER_SCOPE_ATTEMPTS = 3;
-
 type WiderScope = { url: string; scope: string; asked: number };
 
 /** The note for the server at `url`. One written for another address is no longer wanted. */
@@ -353,6 +429,8 @@ function readWiderScope(name: string, url: string): WiderScope | undefined {
 /** Remember what a `403 insufficient_scope` asked for, beside what the grant already has. */
 export async function noteMcpInsufficientScope(name: string, url: string, required: string | undefined): Promise<void> {
   if (words(required).length === 0) return;
+  const stored = storedSignIns(getRequestOwner());
+  if (stored) return stored.noteInsufficientScope(name, url, required);
   let granted: string | undefined;
   try {
     const entry = (await loadBundle()).getAuthEntry(name, STORAGE.authStorageOptions);
@@ -495,6 +573,7 @@ export function discardMcpGrantIfRevoked(name: string, epoch: string): void {
 
 export async function readMcpGrantTokens(name: string, url: string): Promise<McpGrantTokens | undefined> {
   if (!ownsSignIns()) return undefined;
+  if (mcpSignInsInStore()) return storedMcpTokens({ name, url });
   useHostMcpGrantEnv();
   const entry = (await loadBundle()).getAuthForUrl(name, url, STORAGE.authStorageOptions);
   return entry?.tokens;
@@ -523,7 +602,23 @@ export function hasStoredMcpGrant(name: string): boolean {
   return existsSync(grantCredentialsPath(name));
 }
 
-export async function mcpStoredGrantStatus(name: string): Promise<McpOAuthStatus | "unavailable"> {
+/** `hasStoredMcpGrant` for either kind of store. */
+export async function hasStoredMcpSignIn(name: string, url?: string): Promise<boolean> {
+  const stored = storedSignIns(requestOwnerOrLocal());
+  return stored ? stored.hasGrant(name, url) : hasStoredMcpGrant(name);
+}
+
+/** Whether the server's grant was refused, so that a person has to sign in again. */
+export async function mcpReconnectNeeded(name: string): Promise<boolean> {
+  const stored = storedSignIns(requestOwnerOrLocal());
+  if (stored) return (await stored.status(name)) === "reconnect_needed";
+  return hasStoredMcpGrant(name) && isMcpReconnectNeeded(name);
+}
+
+/** `url` is the entry's, when the caller has it: a grant made for another server does not count. */
+export async function mcpStoredGrantStatus(name: string, url?: string): Promise<McpOAuthStatus | "unavailable"> {
+  const stored = storedSignIns(requestOwnerOrLocal());
+  if (stored) return stored.status(name, url);
   // A status read also runs with no request (a library caller listing a catalog).
   if (!ownerHasStoredSignIns(requestOwnerOrLocal())) return "not_authenticated";
   if ((process.env.PI_CODING_AGENT_DIR ?? "").trim() === "") {
@@ -563,44 +658,6 @@ function readSignInBinding(name: string, url: string): SignInBinding | undefined
   } catch {
     return undefined;
   }
-}
-
-function issuersMatch(left: string, right: string): boolean {
-  return left === right || left.replace(/\/$/, "") === right.replace(/\/$/, "");
-}
-
-function endpointsMatch(left: string, right: string): boolean {
-  try {
-    return new URL(left).href === new URL(right).href;
-  } catch {
-    return left === right;
-  }
-}
-
-export function errorCodes(error: unknown): string[] {
-  const codes: string[] = [];
-  const seen = new Set<unknown>();
-  const walk = (value: unknown): void => {
-    if (typeof value !== "object" || value === null || seen.has(value)) return;
-    seen.add(value);
-    const record = value as { code?: unknown; name?: unknown; cause?: unknown; errors?: unknown };
-    if (typeof record.code === "string") codes.push(record.code);
-    if (typeof record.name === "string") codes.push(record.name);
-    if (Array.isArray(record.errors)) {
-      for (const item of record.errors) walk(item);
-    }
-    walk(record.cause);
-  };
-  walk(error);
-  return codes;
-}
-
-export function isMcpConnectFailure(error: unknown): boolean {
-  const codes = errorCodes(error);
-  if (codes.some((code) => ["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME", "ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "TimeoutError"].includes(code))) {
-    return true;
-  }
-  return codes.some((code) => /CERT_|TLS|SSL|UNABLE_TO_VERIFY|SELF_SIGNED|DEPTH_ZERO/.test(code));
 }
 
 export async function mcpGrantRefreshAllowed(
@@ -765,7 +822,7 @@ export async function findMcpGrantForRefresh(
 
 /** Sign-out and connection removal. A write that lost the race is removed again. */
 export async function revokeMcpOAuthGrant(name: string): Promise<void> {
-  if (!ownsSignIns()) return;
+  if (!ownsSignIns() || mcpSignInsInStore()) return;
   useHostMcpGrantEnv();
   let release = (): void => {};
   try {
@@ -868,6 +925,8 @@ async function remoteServer(projectRoot: string, name: string): Promise<RemoteSe
 
 async function wrapFlowError(err: unknown, extraSecrets: readonly string[] = []): Promise<never> {
   if (err instanceof McpOAuthError) throw err;
+  const failure = storeFailure(err);
+  if (failure) throw failure;
   const raw = err instanceof Error ? err.message : String(err);
   const message = scrubText(raw, [...extraSecrets, ...(await consoleSecretValues())]);
   if (/OAUTH_FILE_KEY|credential store/i.test(message)) {
@@ -907,12 +966,26 @@ function prepare(): void {
   }
 }
 
+function signInServer(name: string, remote: RemoteServer): McpSignInServer {
+  const headers = remote.definition.headers as Record<string, string> | undefined;
+  return { name, url: remote.url, oauth: remote.definition.oauth, ...(headers ? { headers } : {}) };
+}
+
 /** Begin sign-in; returns the link to open in a browser. */
 export async function startMcpOAuth(
   projectRoot: string,
   name: string,
 ): Promise<{ authorizationUrl: string }> {
   assertOwnsSignIns();
+  const stored = storedSignIns(getRequestOwner());
+  if (stored) {
+    const remote = await remoteServer(projectRoot, name);
+    try {
+      return await stored.start(signInServer(name, remote));
+    } catch (err) {
+      return await wrapFlowError(err, remote.secrets);
+    }
+  }
   prepare();
   const { url, definition, secrets } = await remoteServer(projectRoot, name);
   const oauth = (definition.oauth || {}) as Record<string, unknown>;
@@ -939,8 +1012,6 @@ export async function startMcpOAuth(
     return await wrapFlowError(err, secrets);
   }
 }
-
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
  * Whether the server shares its client id or return address with others: a configured client id metadata document, or
@@ -988,16 +1059,25 @@ export async function completeMcpOAuth(
   assertOwnsSignIns();
   await checkKnown(name, projectRoot);
   assertOAuthInput(input);
-  prepare();
-  const definition = projectRoot === undefined ? {} : (await remoteServer(projectRoot, name)).definition;
+  const stored = storedSignIns(getRequestOwner());
+  if (!stored) prepare();
+  const remote = projectRoot === undefined ? undefined : await remoteServer(projectRoot, name);
+  const definition: Record<string, unknown> = remote?.definition ?? {};
   const value = input.trim();
-  if (URL.canParse(value) && new URL(value).searchParams.get("error") === "invalid_scope") await dropRejectedScope(name);
+  if (!stored && URL.canParse(value) && new URL(value).searchParams.get("error") === "invalid_scope") await dropRejectedScope(name);
   if (requiresCallbackIssuer((definition.oauth || {}) as Record<string, unknown>) && !(URL.canParse(value) && (new URL(value).searchParams.has("iss") || new URL(value).searchParams.has("error")))) {
     throw new McpOAuthError(
       `The sign-in to "${name}" returned no "iss", which is required because its client id or return address is shared ` +
         `with other servers. Paste the full return address. If it has no "iss", use a token in a header instead.`,
       "flow_failed",
     );
+  }
+  if (stored) {
+    try {
+      return await stored.complete(name, remote && signInServer(name, remote), input);
+    } catch (err) {
+      return await wrapFlowError(err, remote?.secrets);
+    }
   }
   try {
     const flow = await loadFlow();
@@ -1028,6 +1108,12 @@ export async function mcpOAuthStatus(name: string, projectRoot?: string): Promis
     return "not_authenticated";
   }
   await checkKnown(name, projectRoot);
+  const stored = storedSignIns(getRequestOwner());
+  if (stored) {
+    const status = await stored.status(name);
+    if (status === "unavailable") throw new McpOAuthError("The stored sign-in could not be read", "store_unavailable");
+    return status;
+  }
   prepare();
   try {
     const flow = await loadFlow();
@@ -1038,44 +1124,24 @@ export async function mcpOAuthStatus(name: string, projectRoot?: string): Promis
   }
 }
 
-export type McpRevocation = {
-  /** `none`: there was no grant to revoke. */
-  revocation: "revoked" | "unsupported" | "failed" | "none";
-  /** What the person still has to do. */
-  message?: string;
-};
-
-function canReceiveTokens(endpoint: string): boolean {
-  if (!URL.canParse(endpoint)) return false;
-  const url = new URL(endpoint);
-  if (isBlockedMcpHost(url.hostname)) return false;
-  return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
+async function signOutStored(name: string, projectRoot: string | undefined, forget: boolean): Promise<McpRevocation> {
+  const server = projectRoot === undefined
+    ? undefined
+    : await remoteServer(projectRoot, name).then((remote) => signInServer(name, remote)).catch(() => undefined);
+  try {
+    return await storedSignIns(getRequestOwner())!.signOut(name, server, forget);
+  } catch (err) {
+    throw storeFailure(err) ?? err;
+  }
 }
 
-/**
- * RFC 7009, the refresh token first. A redirect is not followed: the token is in the body. The answer for the refresh
- * token decides: a server may refuse to revoke access tokens, which expire on their own.
- */
-async function revokeAtServer(
-  endpoint: string,
-  client: { clientId?: string; clientSecret?: string },
-  tokens: McpGrantTokens,
-): Promise<boolean> {
-  const answers: boolean[] = [];
-  for (const [token, hint] of [[tokens.refreshToken, "refresh_token"], [tokens.accessToken, "access_token"]] as const) {
-    if (token === undefined) continue;
-    const body = new URLSearchParams({ token, token_type_hint: hint });
-    if (client.clientId !== undefined) body.set("client_id", client.clientId);
-    if (client.clientSecret !== undefined) body.set("client_secret", client.clientSecret);
-    try {
-      const response = await fetch(endpoint, { method: "POST", body, redirect: "manual", signal: AbortSignal.timeout(10_000) });
-      await response.body?.cancel();
-      answers.push(response.ok);
-    } catch {
-      answers.push(false);
-    }
+/** Drops everything a grant store keeps under the name, for a server that is removed. */
+export async function forgetMcpSignIn(name: string): Promise<void> {
+  try {
+    await storedSignIns(getRequestOwner())?.forget(name);
+  } catch (err) {
+    throw storeFailure(err) ?? err;
   }
-  return answers[0] ?? false;
 }
 
 /**
@@ -1084,6 +1150,7 @@ async function revokeAtServer(
  */
 export async function signOutMcpGrant(name: string, projectRoot?: string): Promise<McpRevocation> {
   if (!ownsSignIns()) return { revocation: "none" };
+  if (mcpSignInsInStore()) return signOutStored(name, projectRoot, false);
   useHostMcpGrantEnv();
   let entry: ReturnType<AdapterBundle["getAuthEntry"]>;
   try {
@@ -1123,12 +1190,18 @@ export async function signOutMcpGrant(name: string, projectRoot?: string): Promi
     : { revocation: "failed", message: `Signed out here, but the server did not confirm the revocation. ${atProvider}` };
 }
 
-export async function removeMcpOAuth(name: string, projectRoot?: string): Promise<McpRevocation> {
+export async function removeMcpOAuth(
+  name: string,
+  projectRoot?: string,
+  /** Sign out, with the server staying: the wider access it asked for is asked for at the next sign-in. */
+  { keepWiderScope = false }: { keepWiderScope?: boolean } = {},
+): Promise<McpRevocation> {
   assertOwnsSignIns();
   await checkKnown(name, projectRoot);
+  if (mcpSignInsInStore()) return signOutStored(name, projectRoot, !keepWiderScope);
   prepare();
   const outcome = await signOutMcpGrant(name, projectRoot);
-  removeIfPresent(widerScopePath(name));
+  if (!keepWiderScope) removeIfPresent(widerScopePath(name));
   try {
     const flow = await loadFlow();
     await flow.removeAuth(name, STORAGE);

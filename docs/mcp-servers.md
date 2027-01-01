@@ -117,6 +117,7 @@ A server whose entry sets `oauth.clientMetadataUrl`, or an `oauth.redirectUri` t
 
 
 - Tokens are stored encrypted (AES-256-GCM) in `agent/mcp-oauth-encrypted`, keyed by `secrets/mcp-oauth.key` (generated on first use). `PI_MCP_ADAPTER_OAUTH_FILE_KEY` overrides the key. Back up the store and the key **together**.
+- An embedded Host can keep sign-ins per owner in its own store instead of these files: [MCP sign-ins](embedding-a-host.md#mcp-sign-ins).
 - A stage may use a signed-in console server. The Host calls that server with the stored grant. Three limits remain. A workspace catalog (a repository binding, or a checkout whose `.mcp.json` is workspace-sourced) does not receive the console sign-in. A Claude stage fails before the model with `oauth_backend_unsupported` when a signed-in server remains, or when a console server without an `Authorization` header carries another credential ([Credentials in tool results](#credentials-in-tool-results)). An eval calls a signed-in server only when that run records `allow_host_login` (`--allow-host-login` on `sf eval run`, or `allow_host_login: true` on `run_eval`, `try_eval_case`, and `POST /api/evals/:id/runs`). Stdio servers and HTTP servers with a resolved `Authorization` header still run when the flag is omitted. `allow_real_tools` is the separate consent for an agent eval to act on the project.
 
 ### Which servers the Host calls
@@ -236,6 +237,6 @@ OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / 
 | 503 `secret_store_unavailable` | The Host keeps its secrets in the embedder's own store (`createHost({ secrets })`), and that store could not be read. Nothing was changed; try again |
 | 403 `host_owner_only` | On a Host serving several owners, only the Host owner may use a server that runs a command on the Host or reads its environment. Use a URL server with its own headers ([MCP servers of several owners](embedding-a-host.md#mcp-servers-of-several-owners)) |
 | 400 `unsupported_auth` | On a Host serving several owners, another owner than the Host owner saved `bearerToken`, `auth` or `oauth`. Send the token in an `Authorization` header |
-| 403 `local_owner_only` | On a Host serving several owners, only the local owner signs in to a server. Send a token in an `Authorization` header ([MCP servers of several owners](embedding-a-host.md#mcp-servers-of-several-owners)) |
+| 403 `local_owner_only` | On a Host serving several owners, only the local owner signs in to a server, unless the Host was given `stores.mcpGrants`. Send a token in an `Authorization` header ([MCP servers of several owners](embedding-a-host.md#mcp-servers-of-several-owners)) |
 | 409 `config_conflict`, 503 `config_store_unavailable` | The Host keeps console servers in the embedder's store (`createHost({ stores: { config } })`), which changed during the save or could not be reached. Nothing was changed; try again |
 | Server was saved but an agent warns `agent.mcp_server_unknown` | The name in the agent's `tools.mcp` differs from the saved name (names are case-sensitive) |

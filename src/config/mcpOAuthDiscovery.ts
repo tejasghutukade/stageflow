@@ -24,8 +24,11 @@ export type McpDiscoveryOptions = {
 
 type Fetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
 
-/** The `resource_metadata` address of the server's challenge, which comes before the well-known addresses. */
-async function challengedResourceMetadata(serverUrl: string, fetchFn: Fetch): Promise<URL | undefined> {
+/**
+ * The server's challenge: its `resource_metadata` address, which comes before the well-known addresses, and the scope
+ * it asks for.
+ */
+async function challenge(serverUrl: string, fetchFn: Fetch): Promise<{ resourceMetadataUrl?: URL; scope?: string }> {
   try {
     const response = await fetchFn(new URL(serverUrl), {
       method: "POST",
@@ -38,9 +41,9 @@ async function challengedResourceMetadata(serverUrl: string, fetchFn: Fetch): Pr
       }),
     });
     await response.body?.cancel();
-    return response.status === 401 ? extractWWWAuthenticateParams(response).resourceMetadataUrl : undefined;
+    return response.status === 401 ? extractWWWAuthenticateParams(response) : {};
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -55,15 +58,21 @@ function asAuthorization(metadata: unknown, scopes?: string[]): McpAuthorization
   };
 }
 
+export type McpServerDiscovery = {
+  /** The authorization server's metadata document, when it publishes one. */
+  metadata?: Record<string, unknown>;
+  /** The server's resource metadata, when it publishes one. */
+  resourceMetadata?: { resource?: string; scopes_supported?: string[] };
+  /** The scope of the server's challenge. */
+  challengeScope?: string;
+};
+
 /**
  * The SDK's discovery, which the sign-in also uses: resource metadata at the challenged address, beside the path, then
  * at the root; the issuer's OAuth and OpenID documents, with and without its path; the server's origin when there is no
- * resource metadata. Connection failures throw. Anything else that yields no document is undefined.
+ * resource metadata. Connection failures throw.
  */
-export async function discoverMcpAuthorization(
-  serverUrl: string,
-  options: McpDiscoveryOptions = {},
-): Promise<McpAuthorization | undefined> {
+export async function discoverMcpServer(serverUrl: string, options: McpDiscoveryOptions = {}): Promise<McpServerDiscovery> {
   const signal = AbortSignal.timeout(30_000);
   const base: Fetch = (input, init) => {
     if (isBlockedMcpHost(new URL(input).hostname)) throw new Error("blocked MCP authorization address");
@@ -72,14 +81,27 @@ export async function discoverMcpAuthorization(
   const fetchFn = originHeaderFetch(serverUrl, options.headers ?? {}, base);
   if (options.metadataUrl !== undefined) {
     const response = await fetchFn(options.metadataUrl, { headers: { accept: "application/json" } });
-    return response.ok ? asAuthorization(await response.json()) : undefined;
+    return response.ok ? { metadata: (await response.json()) as Record<string, unknown> } : {};
   }
-  const resourceMetadataUrl = await challengedResourceMetadata(serverUrl, fetchFn);
+  const { resourceMetadataUrl, scope } = await challenge(serverUrl, fetchFn);
   const info = await discoverOAuthServerInfo(serverUrl, {
     ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
     fetchFn,
     // Only compared with what the sign-in, which checks the issuer itself, was bound to.
     skipIssuerMetadataValidation: true,
   });
-  return asAuthorization(info.authorizationServerMetadata, info.resourceMetadata?.scopes_supported);
+  return {
+    ...(info.authorizationServerMetadata ? { metadata: info.authorizationServerMetadata as Record<string, unknown> } : {}),
+    ...(info.resourceMetadata ? { resourceMetadata: info.resourceMetadata } : {}),
+    ...(scope !== undefined ? { challengeScope: scope } : {}),
+  };
+}
+
+/** What a refresh is checked against. Anything that yields no document is undefined. */
+export async function discoverMcpAuthorization(
+  serverUrl: string,
+  options: McpDiscoveryOptions = {},
+): Promise<McpAuthorization | undefined> {
+  const found = await discoverMcpServer(serverUrl, options);
+  return asAuthorization(found.metadata, found.resourceMetadata?.scopes_supported);
 }

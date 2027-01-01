@@ -31,6 +31,7 @@ import { maskEntry } from "../config/mcpRedaction.js";
 import { listCachedMcpTools } from "../config/mcpToolCache.js";
 import {
   completeMcpOAuth,
+  forgetMcpSignIn,
   MCP_OAUTH_HTTP_STATUS,
   mcpOAuthStatus,
   McpOAuthError,
@@ -45,6 +46,7 @@ import {
 } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
 import { getRequestOwner, isConfinedOwner } from "../owner/context.js";
+import { MCP_GRANT_KEY_PREFIX } from "../runtime/stageEnvironment.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { hostSecretSource } from "../secrets/hostSecretSource.js";
@@ -71,7 +73,7 @@ async function listedMcpSecretNames(
         return yield* secrets.list(getRequestOwner(), "mcp");
       }).pipe(Effect.provide(secretSourceFromInstance(resolved))),
     );
-    return names.sort();
+    return names.filter((name) => !name.startsWith(MCP_GRANT_KEY_PREFIX)).sort();
   } catch (err) {
     if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") {
       throw unreadableMcpSecrets(home);
@@ -303,7 +305,7 @@ async function handleRoutes(
         return true;
       }
       if (method === "DELETE" && !action) {
-        const outcome = await removeMcpOAuth(name, projectRoot);
+        const outcome = await removeMcpOAuth(name, projectRoot, { keepWiderScope: true });
         json(res, 200, { name, status: "not_authenticated", ...outcome });
         return true;
       }
@@ -365,9 +367,15 @@ async function handleRoutes(
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
     if (Object.hasOwn(await readHostMcpServers(), name)) {
-      const { message } = await signOutMcpGrant(name, projectRoot);
-      await removeHostMcpServer(name);
-      json(res, 200, { name, ...(message ? { message } : {}) });
+      try {
+        const { message } = await signOutMcpGrant(name, projectRoot);
+        await removeHostMcpServer(name);
+        await forgetMcpSignIn(name);
+        json(res, 200, { name, ...(message ? { message } : {}) });
+      } catch (err) {
+        if (!(err instanceof McpOAuthError)) throw err;
+        json(res, MCP_OAUTH_HTTP_STATUS[err.code] ?? 500, { error: err.message, code: err.code });
+      }
       return true;
     }
     const inProject = (await listProjectMcpCatalog(projectRoot)).servers.some((e) => e.name === name);

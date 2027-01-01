@@ -77,6 +77,11 @@
   "src/config/loadStage.ts": {
     "afterCompletionByStage": "run-keyed"
   },
+  "src/config/mcpGrantStoreSelection.ts": {
+    "guarded": "host-constant",
+    "holders": "host-constant",
+    "injected": "host-constant"
+  },
   "src/config/mcpOAuth.ts": {
     "cachedBundle": "module-import",
     "grantTails": "path-lock"

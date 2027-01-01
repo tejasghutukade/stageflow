@@ -227,14 +227,14 @@ function checkStageMcpResolutionEffect(
         try: () => partitionHostLogin(resolution),
         catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
       });
-      const hostLogin = new Set(split.hostLogin.map((server) => server.name));
+      const hostLogin = new Map(split.hostLogin.map((server) => [server.name, server.url]));
       for (const server of allowlist) {
         if (!hostLogin.has(server)) {
           items.push({ kind: "mcp", status: "ok", server, stageId: stage.id });
           continue;
         }
         const stored = yield* Effect.tryPromise({
-          try: () => mcpStoredGrantStatus(server),
+          try: () => mcpStoredGrantStatus(server, hostLogin.get(server)),
           catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
         });
         const status = stored === "unavailable"

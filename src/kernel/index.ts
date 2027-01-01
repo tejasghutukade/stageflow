@@ -76,6 +76,13 @@ export {
   type HostConfigStoreErrorCode,
 } from "../config/hostConfigStore.js";
 export { MemoryHostConfigStore } from "../config/memoryHostConfigStore.js";
+export {
+  isMcpGrantConflict,
+  McpGrantStoreError,
+  type McpGrantStore,
+  type McpGrantStoreErrorCode,
+} from "../config/mcpGrantStore.js";
+export { MemoryMcpGrantStore } from "../config/memoryMcpGrantStore.js";
 export { MailboxStoreError, type MailboxStore, type MailboxStoreErrorCode } from "../email/mailboxStore.js";
 export { MemoryMailboxStore } from "../email/memoryMailboxStore.js";
 export {

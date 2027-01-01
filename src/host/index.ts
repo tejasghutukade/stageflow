@@ -22,6 +22,8 @@ import type { BlobStore } from "../blobs/blobStore.js";
 import type { EmailTriggerStorePort } from "../email/triggerStorePort.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
 import { claimHostConfigStore, HOST_CONFIG_STORE_CONFLICT } from "../config/hostConfigSelection.js";
+import type { McpGrantStore } from "../config/mcpGrantStore.js";
+import { claimMcpGrantStore, MCP_GRANT_STORE_CONFLICT } from "../config/mcpGrantStoreSelection.js";
 import type { HostConfigStore } from "../config/hostConfigStore.js";
 import type { CatalogDefinitionStore } from "../catalog/definitionStore.js";
 import type { MailboxStore } from "../email/mailboxStore.js";
@@ -121,6 +123,13 @@ export type HostStores = {
    * to `secrets`. Must pass `defineHostConfigStoreConformance`. Hosts running in one process must agree on it.
    */
   config?: HostConfigStore;
+  /**
+   * MCP sign-ins (OAuth grants and pending sign-ins), per owner and server name. With it every owner signs in to its own
+   * URL servers; without it only the local owner does, and the sign-ins are files under `$STAGEFLOW_HOME/agent`. With
+   * one given, those files are neither read nor written. The Host encrypts each text with a key it keeps in `secrets`,
+   * which must be given too. Must pass `defineMcpGrantStoreConformance`. Hosts running in one process must agree on it.
+   */
+  mcpGrants?: McpGrantStore;
   /**
    * What the Host has sent over channels and email, per owner, so a resumed stage or a retried tool call never sends
    * twice. Default: each project's `.stageflow/channel-sends.json` and `email-submissions.json`. With one given,
@@ -310,6 +319,10 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       `${STAGE_EXECUTION_ENV}=process runs every stage in the stage worker, which opens local stores and credentials; it cannot be used with injected stores, blobs, secrets or modelAccess`,
     );
   }
+  // A key file on disk would leave the sign-ins unreadable on a replaced disk, and readable to whoever has it.
+  if (stores.mcpGrants !== undefined && options.secrets === undefined) {
+    throw new CreateHostError("stores.mcpGrants needs secrets: the key that encrypts the sign-ins is kept there");
+  }
   const unknownTool = options.builtinTools?.find((name) => !STAGE_BUILTIN_TOOL_NAMES.includes(name));
   if (unknownTool !== undefined) {
     throw new CreateHostError(
@@ -362,9 +375,21 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
     if (error instanceof Error && error.message === SEND_STORES_CONFLICT) throw new CreateHostError(error.message);
     throw error;
   }
+  let uninstallGrants: () => void;
+  try {
+    uninstallGrants = claimMcpGrantStore(stores.mcpGrants);
+  } catch (error) {
+    uninstallSends();
+    uninstallConfig();
+    uninstallSecrets();
+    uninstallBlobs();
+    if (error instanceof Error && error.message === MCP_GRANT_STORE_CONFLICT) throw new CreateHostError(error.message);
+    throw error;
+  }
   const releaseWorker = workerBlocked ? claimStageWorkerUnavailable() : () => {};
   const uninstall = () => {
     releaseWorker();
+    uninstallGrants();
     uninstallSends();
     uninstallConfig();
     uninstallSecrets();

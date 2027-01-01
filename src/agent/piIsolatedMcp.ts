@@ -10,11 +10,14 @@ import {
 import { requestOwnerOrLocal } from "../config/fileHostConfigStore.js";
 import {
   hasStoredMcpGrant,
-  isMcpReconnectNeeded,
+  mcpReconnectNeeded,
+  mcpSignInsInStore,
   reconnectNeededMessage,
   ownerHasStoredSignIns,
   readMcpGrantTokens,
+  storedMcpSignsIn,
   useHostMcpGrantEnv,
+  type McpSignInServer,
 } from "../config/mcpOAuth.js";
 import { mcpAdapterServerName } from "../config/mcpToolCache.js";
 import { runWithOwner } from "../owner/context.js";
@@ -25,7 +28,7 @@ import {
 } from "../config/resolveStageMcpServers.js";
 import { underOwnNames } from "./mcpAdapterNames.js";
 import { guardMcpServerRequests, installMcpFetchGuard } from "./mcpWireStrip.js";
-import { underSessionSignIns, type McpSessionSignIns } from "./mcpOAuthWire.js";
+import { mcpSignInPlaceholder, underSessionSignIns, type McpSessionSignIns } from "./mcpOAuthWire.js";
 import { splitToolRules, type McpToolRules } from "./mcpToolRules.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { TOOL_OUTPUT_HARD_CEILING_BYTES } from "./toolOutputBudget.js";
@@ -114,6 +117,8 @@ export type IsolatedMcpAttach = {
   cancel?: () => void;
   /** Credentials the connections have sent so far. Grows while the session runs. */
   sent?: ReadonlySet<string>;
+  /** The url servers that have answered `401` so far, by declared name. Filled with a grant store only. */
+  refused?: ReadonlySet<string>;
 };
 
 // Stages get only the declared servers' direct tools: no mcpScript sandbox and
@@ -267,17 +272,24 @@ function mcpStatusSourceFromEvents(
   };
 }
 
-function connectFailed(name: string, status: string): StageMcpError {
-  const why = hasStoredMcpGrant(name) && isMcpReconnectNeeded(name) ? ` ${reconnectNeededMessage(name)}` : "";
+/** The owner whose sign-ins a connection uses, and the servers that refused it for want of one. */
+type ConnectContext = { owner: OwnerScope; refused: ReadonlySet<string> };
+
+async function connectFailed(name: string, status: string, context: ConnectContext): Promise<StageMcpError> {
+  const why = await runWithOwner(context.owner, () => mcpReconnectNeeded(name)).catch(() => false)
+    ? ` ${reconnectNeededMessage(name)}`
+    : "";
+  // With no token of its own the adapter cannot tell that a server wants a sign-in.
+  const shown = context.refused.has(name) ? "needs-auth" : status;
   return new StageMcpError(
-    `MCP server "${name}" failed to connect (status: ${status})${why}`,
+    `MCP server "${name}" failed to connect (status: ${shown})${why}`,
     "connect_failed",
   );
 }
 
-function timeoutError(pendingNames: readonly string[]): StageMcpError {
+async function timeoutError(pendingNames: readonly string[], context: ConnectContext): Promise<StageMcpError> {
   if (pendingNames.length === 1) {
-    return connectFailed(pendingNames[0]!, "timed out");
+    return connectFailed(pendingNames[0]!, "timed out", context);
   }
   const listed = pendingNames.map((name) => `"${name}"`).join(", ");
   return new StageMcpError(
@@ -317,12 +329,13 @@ function evaluateConnectStatus(
 function waitForIsolatedMcpConnect(
   snapshot: ResolvedMcpServers,
   source: IsolatedMcpStatusSource,
+  context: ConnectContext,
   options?: IsolatedMcpAttachOptions,
 ): { connecting: Promise<void>; cancel: () => void } {
   const serverNames = Object.keys(snapshot);
   const timeoutMs = options?.timeoutMs ?? DEFAULT_ISOLATED_MCP_CONNECT_TIMEOUT_MS;
   let lastSnapshot = source.read?.();
-  let finish: (error?: StageMcpError) => void = () => {};
+  let finish: (error?: StageMcpError | Promise<StageMcpError>) => void = () => {};
 
   const connecting = new Promise<void>((resolve, reject) => {
     let settled = false;
@@ -330,13 +343,13 @@ function waitForIsolatedMcpConnect(
     let poll: ReturnType<typeof setInterval> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    finish = (error?: StageMcpError) => {
+    finish = (error?: StageMcpError | Promise<StageMcpError>) => {
       if (settled) return;
       settled = true;
       unsubscribe?.();
       if (poll !== undefined) clearInterval(poll);
       if (timer !== undefined) clearTimeout(timer);
-      if (error) reject(error);
+      if (error) void Promise.resolve(error).then(reject, reject);
       else resolve();
     };
 
@@ -348,7 +361,7 @@ function waitForIsolatedMcpConnect(
         return;
       }
       if (result.kind === "fail") {
-        finish(connectFailed(result.name, result.status));
+        finish(connectFailed(result.name, result.status, context));
       }
     };
 
@@ -366,7 +379,7 @@ function waitForIsolatedMcpConnect(
     timer = setTimeout(() => {
       const pending = evaluateConnectStatus(serverNames, lastSnapshot);
       finish(
-        timeoutError(pending.kind === "wait" ? pending.pending : serverNames),
+        timeoutError(pending.kind === "wait" ? pending.pending : serverNames, context),
       );
     }, timeoutMs);
   });
@@ -391,6 +404,18 @@ export function emitIsolatedMcpStatus(
 function withoutStoredSignIn(entry: Record<string, unknown>): Record<string, unknown> {
   const { bearerTokenStore: _store, ...rest } = entry;
   return { ...rest, oauth: false, ...(rest.auth === "bearer" ? {} : { auth: false }) };
+}
+
+/**
+ * Whether a connection to `entry` could carry a sign-in from a grant store: a url server that brings no credential of
+ * its own and does not switch sign-in off.
+ */
+function takesStoredSignIn(entry: Record<string, unknown>): entry is Record<string, unknown> & { url: string } {
+  const { url, headers, auth, oauth, bearerToken, bearerTokenEnv, bearerTokenStore } = entry;
+  if (typeof url !== "string" || oauth === false || (auth !== undefined && auth !== "oauth")) return false;
+  if (bearerToken !== undefined || bearerTokenEnv !== undefined || bearerTokenStore !== undefined) return false;
+  const names = headers !== null && typeof headers === "object" ? Object.keys(headers) : [];
+  return !names.some((header) => header.toLowerCase() === "authorization");
 }
 
 /**
@@ -424,16 +449,41 @@ export async function attachIsolatedMcp(
   const names = new Map(Object.keys(snapshot).map((name) => [name, mcpAdapterServerName(name, owner)]));
   const rules = new Map<string, McpToolRules>();
   const servers: ResolvedMcpServers = {};
+  const inStore = mcpSignInsInStore();
+  const stored = new Map<string, McpSignInServer>();
+  const urls = new Map<string, string>();
   for (const [name, declared] of Object.entries(snapshot)) {
     const own = names.get(name)!;
     const split = own === name ? { entry: declared, rules: undefined } : splitToolRules(declared);
     if (split.rules) rules.set(name, split.rules);
-    servers[own] = signsIn
-      ? await runWithOwner(owner, () => withStoredSignIn(own, split.entry))
-      : withoutStoredSignIn(split.entry);
+    const entry = split.entry;
+    if (inStore && takesStoredSignIn(entry)) {
+      const headers = entry.headers as Record<string, string> | undefined;
+      const server: McpSignInServer = { name, url: entry.url, oauth: entry.oauth, ...(headers ? { headers } : {}) };
+      // A sign-in that cannot be read must not stop servers that need none. Its server is then not taken for one to
+      // sign in to: it fails to connect.
+      const signedIn = await runWithOwner(owner, () => storedMcpSignsIn(server)).catch(() => undefined);
+      if (signedIn !== undefined) urls.set(name, entry.url);
+      if (signedIn) {
+        const placeholder = mcpSignInPlaceholder(owner, name);
+        stored.set(placeholder, server);
+        servers[own] = { ...withoutStoredSignIn(entry), headers: { ...headers, Authorization: placeholder } };
+      } else {
+        servers[own] = withoutStoredSignIn(entry);
+      }
+    } else if (inStore) {
+      // The adapter is to keep no sign-in of its own. A local owner's command server, or the bearer token it saved with
+      // the adapter, is left as declared.
+      const asDeclared = own === name && (typeof entry.url !== "string" || entry.bearerTokenStore !== undefined);
+      servers[own] = asDeclared ? entry : withoutStoredSignIn(entry);
+    } else {
+      servers[own] = signsIn
+        ? await runWithOwner(owner, () => withStoredSignIn(own, entry))
+        : withoutStoredSignIn(entry);
+    }
   }
   let oauth = false;
-  if (signsIn && Object.values(snapshot).some((entry) => typeof entry.url === "string")) {
+  if (!inStore && signsIn && Object.values(snapshot).some((entry) => typeof entry.url === "string")) {
     try {
       useHostMcpGrantEnv();
       oauth = true;
@@ -444,9 +494,11 @@ export async function attachIsolatedMcp(
   const sent = new Set<string>();
   for (const entry of Object.values(servers)) guardMcpServerRequests(entry, sent);
   installMcpFetchGuard();
+  const refused = new Set<string>();
   const session: McpSessionSignIns = {
     owner,
-    servers: signsIn
+    ...(inStore ? { stored, refused: { urls, names: refused } } : {}),
+    servers: signsIn && !inStore
       ? Object.entries(servers).flatMap(([name, entry]) => (typeof entry.url === "string" ? [{ name, url: entry.url }] : []))
       : [],
   };
@@ -463,9 +515,10 @@ export async function attachIsolatedMcp(
   const { connecting, cancel } = waitForIsolatedMcpConnect(
     snapshot,
     mcpStatusSourceFromEvents(eventBus),
+    { owner, refused },
     options,
   );
   // A caller may await it long after it failed; until then the rejection is not an unhandled one.
   void connecting.catch(() => undefined);
-  return { extensionFactories, eventBus, connecting, cancel, sent };
+  return { extensionFactories, eventBus, connecting, cancel, sent, ...(inStore ? { refused } : {}) };
 }

@@ -26,6 +26,7 @@ export { defineIdentityStoreConformance } from "./identityStoreConformance.js";
 export { defineIdentitySettingsStoreConformance } from "./identitySettingsStoreConformance.js";
 export { defineInboundEventStoreConformance } from "./inboundEventStoreConformance.js";
 export { defineMailboxStoreConformance, type MailboxStoreFixture } from "./mailboxStoreConformance.js";
+export { defineMcpGrantStoreConformance, type McpGrantStoreFixture } from "./mcpGrantStoreConformance.js";
 export { defineMemoryStoreConformance, type MemoryStoreFixture } from "./memoryStoreConformance.js";
 export { defineRevisionStoreConformance, type RevisionStoreFixture } from "./revisionStoreConformance.js";
 export { defineRunEventStoreConformance, type RunEventStoreFixture } from "./runEventStoreConformance.js";

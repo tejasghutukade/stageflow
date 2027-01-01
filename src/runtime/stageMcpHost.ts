@@ -22,6 +22,9 @@ import {
   isMcpConnectFailure,
   isMcpReconnectNeeded,
   markMcpReconnectNeeded,
+  mcpReconnectNeeded,
+  mcpSignInsInStore,
+  refreshStoredMcpGrant,
   loadMcpOAuthAdapter,
   mcpGrantRefreshAllowed,
   mcpGrantSecretValues,
@@ -310,7 +313,7 @@ async function serverFailure(
     await stageMcpAttempt(() => noteMcpInsufficientScope(name, url, requiredScope(error)));
     return failed(view.code, insufficientScopeMessage(name));
   }
-  return isMcpReconnectNeeded(name) ? failed("needs_auth", reconnectNeededMessage(name)) : view;
+  return (await stageMcpAttempt(() => mcpReconnectNeeded(name))) ? failed("needs_auth", reconnectNeededMessage(name)) : view;
 }
 
 export function refusalForStoredGrant(
@@ -323,8 +326,10 @@ export function refusalForStoredGrant(
   return undefined;
 }
 
-async function requireStoredGrant(name: string): Promise<{ ok: false; code: string; message: string } | undefined> {
-  return refusalForStoredGrant(await stageMcpAttempt(() => mcpStoredGrantStatus(name)), name);
+async function requireStoredGrant(
+  { name, url }: FrozenHostLoginServer,
+): Promise<{ ok: false; code: string; message: string } | undefined> {
+  return refusalForStoredGrant(await stageMcpAttempt(() => mcpStoredGrantStatus(name, url)), name);
 }
 
 async function withHostClient<T>(
@@ -332,14 +337,18 @@ async function withHostClient<T>(
   signal: AbortSignal,
   run: (client: Client) => Promise<T>,
 ): Promise<T> {
-  const fetchFn = createGrantFetch(server);
+  // A grant store's refresh makes its own requests, so there is nothing to watch for here.
+  const fetchFn: FetchLike = mcpSignInsInStore() ? (input, init) => fetch(input, init) : createGrantFetch(server);
   const client = new Client({ name: "stageflow", version: "0.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL(server.url), {
     authProvider: {
       token: async () =>
         (await stageMcpAttempt(() => readMcpGrantTokens(server.name, server.url)))?.accessToken,
       onUnauthorized: async () => {
-        await refreshHostGrant(server, fetchFn);
+        if (!mcpSignInsInStore()) return refreshHostGrant(server, fetchFn);
+        const rejected = (await stageMcpAttempt(() => readMcpGrantTokens(server.name, server.url)))?.accessToken;
+        const outcome = await stageMcpAttempt(() => refreshStoredMcpGrant(server, rejected));
+        if (outcome !== "ok") throw new StageMcpGrantError(outcome);
       },
     },
     // `fetchFn` also serves the token endpoint; only requests to the server itself carry the entry's headers.
@@ -359,7 +368,7 @@ async function hostLoginList(
   signal: AbortSignal,
 ): Promise<{ ok: true; tools: StageMcpUpstreamTool[] } | { ok: false; code: string; message: string }> {
   if (signal.aborted) return cancelled();
-  const blocked = await stageMcpAttempt(() => requireStoredGrant(server.name));
+  const blocked = await stageMcpAttempt(() => requireStoredGrant(server));
   if (blocked) return blocked;
   try {
     return await stageMcpAttempt(() =>
@@ -388,7 +397,7 @@ async function hostLoginCall(
   signal: AbortSignal,
 ): Promise<StageMcpCallView> {
   if (signal.aborted) return cancelled();
-  const blocked = await stageMcpAttempt(() => requireStoredGrant(server.name));
+  const blocked = await stageMcpAttempt(() => requireStoredGrant(server));
   if (blocked) return blocked;
   try {
     return await stageMcpAttempt(() =>
