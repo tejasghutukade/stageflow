@@ -1,24 +1,24 @@
-import { authorizationHeaders, notifyControlTokenRequired } from "../api/controlToken";
+import { authorizationHeaders } from "../api/controlToken";
 import type { DialogAnswerBody } from "./dialogState";
 import type { LiveViewInput, LiveViewMode, LiveViewNavigateAction } from "./types";
 import type { TicketResult } from "./connection";
+import { apiFetch } from "../api/apiFetch";
 
 export const LIVE_VIEW_CSRF_HEADER = "x-stageflow-live-view";
 
 export async function requestLiveViewTicket(baseUrl: string, mode: LiveViewMode): Promise<TicketResult> {
-  const res = await fetch(`${baseUrl}/ticket`, {
+  const res = await apiFetch(`${baseUrl}/ticket`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authorizationHeaders() },
     body: JSON.stringify({ mode }),
   });
-  if (res.status === 401) notifyControlTokenRequired();
   if (!res.ok) return { status: res.status };
   const body = (await res.json().catch(() => ({}))) as { ticket?: unknown };
   return typeof body.ticket === "string" ? { ticket: body.ticket } : { status: 502 };
 }
 
 export async function postLiveViewInput(baseUrl: string, batch: LiveViewInput[]): Promise<number> {
-  const res = await fetch(`${baseUrl}/input`, {
+  const res = await apiFetch(`${baseUrl}/input`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", [LIVE_VIEW_CSRF_HEADER]: "1" },
@@ -28,7 +28,7 @@ export async function postLiveViewInput(baseUrl: string, batch: LiveViewInput[])
 }
 
 export async function postLiveViewDialog(baseUrl: string, body: DialogAnswerBody): Promise<number> {
-  const res = await fetch(`${baseUrl}/dialog`, {
+  const res = await apiFetch(`${baseUrl}/dialog`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", [LIVE_VIEW_CSRF_HEADER]: "1" },
@@ -38,7 +38,7 @@ export async function postLiveViewDialog(baseUrl: string, body: DialogAnswerBody
 }
 
 export async function postLiveViewReopenTab(baseUrl: string): Promise<number> {
-  const res = await fetch(`${baseUrl}/reopen-tab`, {
+  const res = await apiFetch(`${baseUrl}/reopen-tab`, {
     method: "POST",
     credentials: "same-origin",
     headers: { [LIVE_VIEW_CSRF_HEADER]: "1" },
@@ -47,7 +47,7 @@ export async function postLiveViewReopenTab(baseUrl: string): Promise<number> {
 }
 
 export async function postLiveViewNavigate(baseUrl: string, action: LiveViewNavigateAction): Promise<number> {
-  const res = await fetch(`${baseUrl}/navigate`, {
+  const res = await apiFetch(`${baseUrl}/navigate`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", [LIVE_VIEW_CSRF_HEADER]: "1" },

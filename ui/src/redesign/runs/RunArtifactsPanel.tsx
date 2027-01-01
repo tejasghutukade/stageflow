@@ -11,6 +11,7 @@ import {
   resolveDiskArtifactPath,
 } from "../../components/EnvelopeFields";
 import { stageCloneLabel } from "../../workspace/resolveRunWorkspace";
+import { apiFetch } from "../../api/apiFetch";
 
 function artifactUrl(runId: string, path: string): string {
   return `/api/runs/${encodeURIComponent(runId)}/artifact?path=${encodeURIComponent(path)}`;
@@ -18,7 +19,7 @@ function artifactUrl(runId: string, path: string): string {
 
 async function fetchArtifactByteSize(runId: string, path: string): Promise<number | null> {
   try {
-    const res = await fetch(artifactUrl(runId, path), {
+    const res = await apiFetch(artifactUrl(runId, path), {
       method: "HEAD",
       headers: { ...authorizationHeaders() },
     });
@@ -26,7 +27,7 @@ async function fetchArtifactByteSize(runId: string, path: string): Promise<numbe
       const len = res.headers.get("content-length");
       if (len) return Number.parseInt(len, 10);
     }
-    const full = await fetch(artifactUrl(runId, path), {
+    const full = await apiFetch(artifactUrl(runId, path), {
       headers: { ...authorizationHeaders() },
     });
     if (!full.ok) return null;

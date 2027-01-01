@@ -2,11 +2,12 @@ import { authorizationHeaders } from "../../../api/controlToken";
 import { evalRunExportUrl } from "../../../api/evalsClient";
 import type { EvalResultDetail, EvalRunDetail } from "../../../api/evalTypes";
 import { exportFileName } from "./configModel";
+import { apiFetch } from "../../../api/apiFetch";
 
 export type RunExport = EvalRunDetail & { results: EvalResultDetail[] };
 
 async function fetchExportText(evalRunId: string, what: "results" | "config"): Promise<string> {
-  const res = await fetch(evalRunExportUrl(evalRunId, what), { headers: authorizationHeaders() });
+  const res = await apiFetch(evalRunExportUrl(evalRunId, what), { headers: authorizationHeaders() });
   if (!res.ok) throw new Error(`Export failed (${res.status})`);
   return res.text();
 }

@@ -450,7 +450,7 @@ Since 0.73.98, a Host where people sign in elsewhere can have the console say so
 - the Host is managed (`STAGEFLOW_PLATFORM_URL` is set, so `host-info` reports `managed: true`);
 - the profile gives `links.signIn`.
 
-Otherwise the console asks for the control token, as a local Host does.
+Otherwise the console asks for the control token, as a local Host does. A `401` with the code `repository_auth_failed` is about a repository's git credentials, not the person: it shows neither, and the error stays where the request was made.
 
 **Sign in** opens `links.signIn` in the same tab with a `return_to` query parameter: the full address of the console page the person was on, on the console's own origin (the part after `#` is included). Send them back there once they are signed in. Your sign-in page receives `return_to` from the browser, so anyone can write one: redirect only when its origin is your console's, or the page is an open redirect.
 

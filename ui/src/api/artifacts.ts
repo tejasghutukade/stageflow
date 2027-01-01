@@ -1,5 +1,6 @@
 import { api } from "./client";
-import { authorizationHeaders, notifyControlTokenRequired } from "./controlToken";
+import { authorizationHeaders } from "./controlToken";
+import { apiFetch } from "./apiFetch";
 
 export type ArtifactOwner =
   | { kind: "stage"; pipeline: string; stage: string }
@@ -222,7 +223,6 @@ async function readArtifactError(res: Response): Promise<ArtifactRequestError> {
     last_error_code?: string | null;
     retry_after_seconds?: number;
   };
-  if (res.status === 401) notifyControlTokenRequired();
   return new ArtifactRequestError(
     res.status,
     body.code ?? body.last_error_code ?? undefined,
@@ -261,7 +261,7 @@ export async function fetchArtifactContent(
   projectRoot?: string,
   version?: number,
 ): Promise<ArtifactContentPayload> {
-  const res = await fetch(artifactContentPath(ownerKey, id, projectRoot, version), {
+  const res = await apiFetch(artifactContentPath(ownerKey, id, projectRoot, version), {
     headers: { ...authorizationHeaders() },
   });
   if (!res.ok) throw await readArtifactError(res);
@@ -319,7 +319,7 @@ function artifactActionPath(ownerKey: string, id: string, action: "data" | "refr
 }
 
 export async function fetchArtifactData(ownerKey: string, id: string, projectRoot?: string): Promise<ArtifactDataResponse> {
-  const res = await fetch(artifactActionPath(ownerKey, id, "data", projectRoot), {
+  const res = await apiFetch(artifactActionPath(ownerKey, id, "data", projectRoot), {
     headers: { ...authorizationHeaders() },
   });
   if (!res.ok) throw await readArtifactError(res);
@@ -345,7 +345,7 @@ export async function queryArtifactBinding(
   networkError?: string;
 }> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/artifacts/${encodeURIComponent(ownerKey)}/${encodeURIComponent(id)}/query${artifactQuery(projectRoot)}`,
       {
         method: "POST",
@@ -357,7 +357,6 @@ export async function queryArtifactBinding(
       | ArtifactBindingQueryResponse
       | { error?: string; code?: string; retry_after_seconds?: number }
       | null;
-    if (res.status === 401) notifyControlTokenRequired();
     return { status: res.status, body: parsed };
   } catch (error) {
     return { status: 0, body: null, networkError: error instanceof Error ? error.message : String(error) };
@@ -370,7 +369,7 @@ export async function approveArtifactOrigins(
   body: { origins_hash: string; version?: number },
   projectRoot?: string,
 ): Promise<{ origins: ArtifactOriginView; approved: true; approved_at: string }> {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/artifacts/${encodeURIComponent(ownerKey)}/${encodeURIComponent(id)}/origins/approve${artifactQuery(projectRoot)}`,
     {
       method: "POST",
@@ -392,7 +391,7 @@ export async function revokeArtifactOrigins(
   if (projectRoot) params.set("project_root", projectRoot);
   if (originsHash) params.set("origins_hash", originsHash);
   const query = params.toString();
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/artifacts/${encodeURIComponent(ownerKey)}/${encodeURIComponent(id)}/origins/approval${query ? `?${query}` : ""}`,
     { method: "DELETE", headers: { ...authorizationHeaders() } },
   );
@@ -406,7 +405,7 @@ export async function requestArtifactRefresh(
   projectRoot?: string,
   options?: { ifStale?: boolean; signal?: AbortSignal },
 ): Promise<{ status: number; body: unknown }> {
-  const res = await fetch(artifactActionPath(ownerKey, id, "refresh", projectRoot), {
+  const res = await apiFetch(artifactActionPath(ownerKey, id, "refresh", projectRoot), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authorizationHeaders() },
     body: JSON.stringify(options?.ifStale ? { ifStale: true } : {}),

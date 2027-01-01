@@ -6,6 +6,7 @@ import { authorizationHeaders } from "../api/controlToken";
 import { SandboxedHtml } from "../redesign/artifacts/renderers/SandboxedHtml";
 import { TextPreview } from "../redesign/artifacts/renderers/StaticPreview";
 import { isHtmlPreviewPath } from "../redesign/artifacts/renderers/htmlSandbox";
+import { apiFetch } from "../api/apiFetch";
 
 export type ArtifactReaderProps = {
   runId: string;
@@ -179,7 +180,7 @@ export function ArtifactReader({
       let objectUrl: string | null = null;
       setLoad({ status: "loading" });
       setImageSrc(null);
-      void fetch(artifactUrl(runId, path), {
+      void apiFetch(artifactUrl(runId, path), {
         headers: { ...authorizationHeaders() },
       })
         .then(async (res) => {
