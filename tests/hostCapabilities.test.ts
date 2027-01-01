@@ -53,6 +53,10 @@ describe("resolveHostCapabilities", () => {
       "local_tool_servers",
       "stage_sandbox",
       "file_choice",
+      "host_settings",
+      "host_maintenance",
+      "usage_data",
+      "skill_install",
     ]);
   });
 

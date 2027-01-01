@@ -252,6 +252,16 @@
     "PATCH x1",
     "POST x3"
   ],
+  "healthSurfaces.ts": [
+    "/api/health"
+  ],
+  "hostCapabilities.ts": [
+    "/^\\/api\\/(update|backup|archive|restore)(\\/|$)/",
+    "/^\\/api\\/settings$/",
+    "/^\\/api\\/skills\\/(install|[^/]+\\/doctor)$/",
+    "/^\\/api\\/telemetry(\\/|$)/",
+    "POST x2"
+  ],
   "hostDataRoutes.ts": [
     "/api/archive",
     "/api/archive/",

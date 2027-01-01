@@ -1,3 +1,4 @@
+import { capabilityAvailable, useHostInfo, useSlotsShown } from "../hostInfo";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   fetchPipelines,
@@ -107,7 +108,9 @@ export function NewRunPage({
     }));
   }, [selectedPipeline]);
 
-  const slotsFull = health != null && health.slotsAvailable === 0;
+  const slotsShown = useSlotsShown();
+  const providerSetup = capabilityAvailable(useHostInfo(), "provider_setup");
+  const slotsFull = slotsShown && health != null && health.slotsAvailable === 0;
   const heldWaiting =
     health != null
       ? waitingRunsAmongView(snapshot, health.activeRunIds).length
@@ -184,8 +187,12 @@ export function NewRunPage({
           <div className="gate__label"><span className="dot dot--waiting"></span> Providers not ready</div>
           <p className="gate__question">{authGateMessage}</p>
           <p style={{ margin: "var(--spacing-2) 0 0", fontSize: "var(--font-size-sm)" }}>
-            <a href="#/connect">Connect providers</a>
-            {" · "}
+            {providerSetup ? (
+              <>
+                <a href="#/connect">Connect providers</a>
+                {" · "}
+              </>
+            ) : null}
             <a href="#/settings">Open Settings</a>
           </p>
         </div>

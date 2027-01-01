@@ -1,3 +1,4 @@
+import { useSlotsShown } from "../hostInfo";
 import { StageflowIcon } from "./StageflowIcon";
 
 export type RailItem = {
@@ -39,6 +40,7 @@ export function AppRail({
   waitingCount,
   health,
 }: AppRailProps) {
+  const slotsShown = useSlotsShown();
   return (
     <nav className="rail">
       <a
@@ -94,23 +96,25 @@ export function AppRail({
         </a>
       ))}
 
-      <div className="rail__foot">
-        <div className="eyebrow">Capacity</div>
-        {health ? (
-          <>
-            <div className="capacity" aria-hidden="true">
-              {Array.from({ length: health.maxConcurrent }, (_, i) => (
-                <i key={i} {...(i < health.activeCount ? { "data-used": "true" } : {})} />
-              ))}
-            </div>
-            <div className="mono muted" style={{ fontSize: "var(--font-size-xs)" }}>
-              {health.activeCount} of {health.maxConcurrent} slots · {health.slotsAvailable === 0 ? "none free" : `${health.slotsAvailable} free`}
-            </div>
-          </>
-        ) : (
-          <div className="mono muted" style={{ fontSize: "var(--font-size-xs)" }}>—</div>
-        )}
-      </div>
+      {slotsShown ? (
+        <div className="rail__foot">
+          <div className="eyebrow">Capacity</div>
+          {health ? (
+            <>
+              <div className="capacity" aria-hidden="true">
+                {Array.from({ length: health.maxConcurrent }, (_, i) => (
+                  <i key={i} {...(i < health.activeCount ? { "data-used": "true" } : {})} />
+                ))}
+              </div>
+              <div className="mono muted" style={{ fontSize: "var(--font-size-xs)" }}>
+                {health.activeCount} of {health.maxConcurrent} slots · {health.slotsAvailable === 0 ? "none free" : `${health.slotsAvailable} free`}
+              </div>
+            </>
+          ) : (
+            <div className="mono muted" style={{ fontSize: "var(--font-size-xs)" }}>—</div>
+          )}
+        </div>
+      ) : null}
     </nav>
   );
 }

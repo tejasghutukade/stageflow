@@ -9,7 +9,11 @@ export type HostCapabilityId =
   | "inbound_email"
   | "local_tool_servers"
   | "stage_sandbox"
-  | "file_choice";
+  | "file_choice"
+  | "host_settings"
+  | "host_maintenance"
+  | "usage_data"
+  | "skill_install";
 
 export type HostCapability = {
   id: HostCapabilityId;
@@ -40,6 +44,11 @@ export function capabilityKnown(info: Pick<HostInfo, "capabilities" | "loaded">,
 /** False only when the Host reports the capability as off. An unreported id counts as on, as it does locally. */
 export function capabilityAvailable(info: Pick<HostInfo, "capabilities">, id: HostCapabilityId): boolean {
   return info.capabilities.find((c) => c.id === id)?.available ?? true;
+}
+
+/** True only when the Host operator switched it off: a Host that is not set up for it keeps its screens, which say so. */
+export function disabledByHost(info: Pick<HostInfo, "capabilities">, id: HostCapabilityId): boolean {
+  return info.capabilities.some((c) => c.id === id && c.reason === "disabled_by_host");
 }
 
 /** `sandbox_origin` from `GET /api/health`. A non-empty string is the shell origin. Null, absent, and non-strings mean the listener is off. */
@@ -170,6 +179,12 @@ export function useHostInfo(): HostInfo {
     getHostInfo,
     getHostInfo,
   );
+}
+
+/** Slot counts go with `host_settings`, and `/api/health` stops reporting them with `host_maintenance` off. */
+export function useSlotsShown(): boolean {
+  const info = useHostInfo();
+  return capabilityAvailable(info, "host_settings") && capabilityAvailable(info, "host_maintenance");
 }
 
 /** Origin for the console, API and MCP. */

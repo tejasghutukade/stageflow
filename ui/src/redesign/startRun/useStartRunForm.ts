@@ -334,11 +334,12 @@ export function maxQueuedRuns(
  * Start stays disabled only when that queue is already full.
  */
 export function startQueueDecision(input: {
-  slotsAvailable: number | null;
+  /** Null or absent when the Host reports no slot figures. */
+  slotsAvailable: number | null | undefined;
   queuedCount: number;
   maxQueued: number;
 }): { queueFull: boolean; queueLabel: string | null } {
-  if (input.slotsAvailable === null || input.slotsAvailable > 0) {
+  if (typeof input.slotsAvailable !== "number" || input.slotsAvailable > 0) {
     return { queueFull: false, queueLabel: null };
   }
   if (input.maxQueued > 0 && input.queuedCount < input.maxQueued) {

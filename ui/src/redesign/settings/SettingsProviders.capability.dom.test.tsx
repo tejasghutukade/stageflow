@@ -42,15 +42,15 @@ async function renderSettings(capabilities: HostCapability[]): Promise<HTMLDivEl
 }
 
 describe("Settings: provider setup switched off by the Host", () => {
-  it("hides the provider panel and shows one line", async () => {
+  it("drops the provider section", async () => {
     const view = await renderSettings([{ id: "provider_setup", available: false, reason: "disabled_by_host" }]);
-    expect(view.textContent).toContain(PROVIDER_SETUP_BY_HOST_TEXT);
+    expect(view.querySelector("#sf-settings-providers")).toBeNull();
     expect(view.textContent).not.toContain("Test connections");
   });
 
   it("keeps the provider panel when the Host offers provider setup", async () => {
     const view = await renderSettings([{ id: "provider_setup", available: true }]);
-    expect(view.textContent).not.toContain(PROVIDER_SETUP_BY_HOST_TEXT);
+    expect(view.querySelector("#sf-settings-providers")).not.toBeNull();
     expect(view.textContent).toContain("Test connections");
   });
 });

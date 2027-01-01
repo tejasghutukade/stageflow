@@ -3,6 +3,7 @@ import { controlTokenReady, wasControlTokenRequired } from "../../api/controlTok
 import { getUpdateStatus } from "./updateApi";
 import { updateApplyInProgress } from "./updatePanelModel";
 import type { UpdateStatus } from "./updateTypes";
+import { capabilityKnown, useHostInfo } from "../../hostInfo";
 
 const POLL_IDLE_MS = 10 * 60 * 1000;
 const POLL_APPLY_MS = 2_000;
@@ -19,9 +20,10 @@ export function useUpdateStatus(): UpdateStatusState {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const offered = capabilityKnown(useHostInfo(), "host_maintenance");
 
   const reload = useCallback(async () => {
-    if (wasControlTokenRequired()) return;
+    if (offered !== true || wasControlTokenRequired()) return;
     try {
       await controlTokenReady;
       if (wasControlTokenRequired()) return;
@@ -33,7 +35,7 @@ export function useUpdateStatus(): UpdateStatusState {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [offered]);
 
   useEffect(() => {
     void reload();

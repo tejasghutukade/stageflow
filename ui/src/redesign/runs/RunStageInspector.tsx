@@ -1,3 +1,4 @@
+import { useSlotsShown } from "../../hostInfo";
 import { providerErrorSummary } from "../../../../src/types/providerError.ts";
 import { RETRY_STAGE_TITLE } from "../../runActionCopy";
 import type { ReactNode } from "react";
@@ -130,6 +131,7 @@ export function RunStageInspector({
   artifactPath?: string | null;
 }) {
   const mayDrive = useMay("drive");
+  const slotsShown = useSlotsShown();
   useHotkeys(
     [
       {
@@ -189,7 +191,7 @@ export function RunStageInspector({
   const startedClock = stageStartedClock(stage);
   const elapsed = startedClock ? formatDurationMs(stageRowDurationMs(stage, now)) : null;
   const waitingMs = waiting ? stageWaitingMs(stage, now) : null;
-  const slot = runSlotLabel(run.run_id, health);
+  const slot = runSlotLabel(run.run_id, slotsShown ? health : health && { activeRunIds: health.activeRunIds });
 
   return (
     <InspectorColumn>

@@ -9,7 +9,7 @@ import type { RunManager } from "../runtime/runManager.js";
 import { INVALID_SLOT_COUNT_MESSAGE, INVALID_WORKSHOP_MODEL_MESSAGE, parseSlotCount, parseWorkshopModelSetting, readFactorySettings, writeFactorySettings } from "../runtime/settingsFile.js";
 import type { ModelCatalog } from "../models/catalog.js";
 import { resolveHostInfo } from "./hostInfo.js";
-import { capabilityDisabledBody, isCapabilityEnabled, resolveHostCapabilities, type HostCapabilityWiring } from "./hostCapabilities.js";
+import { capabilityDisabledBody, isCapabilityDisabledByHost, isCapabilityEnabled, resolveHostCapabilities, type HostCapabilityWiring } from "./hostCapabilities.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json } from "./routeSupport.js";
 import { requestAccess } from "../owner/access.js";
 
@@ -62,7 +62,7 @@ export async function handleSettingsRoutes(
     const factory = readFactorySettings(cwd);
     const defaultModel = await runsGetCall(() => readWorkshopOpenModel(modelCatalog));
     json(res, 200, {
-      maxConcurrent: health.maxConcurrent,
+      ...(isCapabilityDisabledByHost("host_settings") ? {} : { maxConcurrent: health.maxConcurrent }),
       ...credential,
       ...(factory.workshopModel !== undefined
         ? { workshopModel: factory.workshopModel }
