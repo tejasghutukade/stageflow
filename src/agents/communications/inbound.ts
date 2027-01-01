@@ -37,8 +37,6 @@ const MAX_REPLY_CHARS = 3500;
 /** Messages one sender may send an agent per minute before the rest are ignored. */
 const SENDER_LIMIT_PER_MINUTE = 20;
 
-/** Providers that reach an agent by webhook. AgentMail and iMessage are listened to instead (a stream the Host opens). */
-
 /**
  * Receives provider webhooks for agents. A request is accepted only when the connection has an
  * inbound secret and the provider's signature verifies; everything else is refused without
