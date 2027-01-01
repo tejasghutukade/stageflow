@@ -125,7 +125,7 @@ const EXPECTED_ISOLATED_GITHUB_ADAPTER_OPTIONS = {
     mcpServers: {
       github: {
         url: "https://mcp.example.invalid/github",
-        lifecycle: "lazy",
+        lifecycle: "eager",
         directTools: true,
       },
     },

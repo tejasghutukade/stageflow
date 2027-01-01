@@ -299,6 +299,114 @@ export function collectSecretValues(entry: Record<string, unknown>): string[] {
   return [...values];
 }
 
+/** Shorter values are left in results: they are settings more often than secrets. */
+const MIN_RESULT_SECRET_LENGTH = 8;
+
+/** A path or a plain URL under a name like `TOKEN_FILE` is not the secret. */
+const PLAIN_SETTING = /^(?:\/|[A-Za-z]:\\|https?:\/\/[^@?]*$)/;
+
+function stringsOf(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(stringsOf);
+  return isPlainObject(value) ? Object.values(value).flatMap(stringsOf) : [];
+}
+
+/** Headers that describe the content. */
+const CONTENT_HEADERS = new Set(["accept", "accept-language", "content-type", "user-agent"]);
+
+/** The last words of a header name that says which project, region or tools the server should use. */
+const SETTING_HEADER =
+  /(?:^|-)(?:(?:team|project|workspace|org|organization|region|toolsets|tools|version|readonly)(?:-(?:id|name))?|base-url)$/i;
+
+/** A routing or option header, which a result may well repeat and a later call may need. */
+function isSettingHeader(name: string, value: unknown): boolean {
+  if (typeof value !== "string" || !SETTING_HEADER.test(name) || SECRET_KEY.test(name)) return false;
+  if (AUTH_PREFIX.test(value) || TOKEN_PREFIX.test(value)) return false;
+  return !value.includes("://") || PLAIN_SETTING.test(value);
+}
+
+/** Lower-cased names of the headers of an entry that do not describe the content. */
+export function mcpOwnHeaderNames(headers: unknown): string[] {
+  if (!isPlainObject(headers)) return [];
+  return Object.keys(headers)
+    .map((name) => name.toLowerCase())
+    .filter((name) => !CONTENT_HEADERS.has(name));
+}
+
+/** Those of them that may hold a credential: every one that is not a setting. */
+export function mcpSecretHeaderNames(headers: unknown): string[] {
+  if (!isPlainObject(headers)) return [];
+  const settings = new Set(
+    Object.entries(headers)
+      .filter(([name, value]) => isSettingHeader(name, value))
+      .map(([name]) => name.toLowerCase()),
+  );
+  return mcpOwnHeaderNames(headers).filter((name) => !settings.has(name));
+}
+
+/**
+ * What to remove from the results of a server's tools: the parts of its RESOLVED entry that are secrets. Every header
+ * that neither describes the content nor names a setting counts, and any header filled with a console secret. Unlike
+ * `collectSecretValues`, an ordinary env value stays, since a result may well contain it.
+ */
+export function mcpResultSecretValues(
+  entry: Record<string, unknown>,
+  consoleSecrets: readonly string[],
+): string[] {
+  const { env: _env, headers: _headers, bearerToken, ...rest } = entry;
+  const values = new Set<string>(collectSecretValues(rest));
+  const add = (value: string): void => {
+    const bare = value.replace(AUTH_PREFIX, "");
+    for (const v of [value, bare, encodeURIComponent(bare)]) values.add(v);
+  };
+  if (isPlainObject(entry.env)) {
+    for (const [field, value] of Object.entries(entry.env)) {
+      if (typeof value === "string" && literalLooksSecret(field, value) && !PLAIN_SETTING.test(value)) add(value);
+    }
+  }
+  if (isPlainObject(entry.headers)) {
+    const secretHeaders = new Set(mcpSecretHeaderNames(entry.headers));
+    for (const [field, value] of Object.entries(entry.headers)) {
+      if (typeof value === "string" && secretHeaders.has(field.toLowerCase())) add(value);
+    }
+  }
+  // The adapter fills `${NAME}` in a bearer token, and reads `bearerTokenEnv`, from the Host's environment.
+  if (typeof bearerToken === "string") {
+    add(bearerToken.replace(/\$\{(\w+)\}/g, (match, name: string) => process.env[name] ?? match));
+  }
+  if (typeof entry.bearerTokenEnv === "string") add(process.env[entry.bearerTokenEnv] ?? "");
+  const sent = stringsOf(entry);
+  for (const secret of consoleSecrets) if (sent.some((text) => text.includes(secret))) add(secret);
+  return [...values].filter((value) => value.length >= MIN_RESULT_SECRET_LENGTH);
+}
+
+function urlCarriesSecret(url: string, consoleSecrets: readonly string[]): boolean {
+  if (consoleSecrets.some((secret) => secret !== "" && (url.includes(secret) || url.includes(encodeURIComponent(secret))))) {
+    return true;
+  }
+  if (collectSecretValues({ url }).length > 0) return true;
+  if (!URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  if (parsed.username !== "" || parsed.password !== "") return true;
+  if ([...parsed.searchParams].some(([key, value]) => literalLooksSecret(key, value))) return true;
+  return parsed.pathname.split("/").some((segment) => literalLooksSecret("", decodeSafe(segment)));
+}
+
+/** Whether a RESOLVED `url` entry carries a credential. A `command` entry is not looked at. */
+export function mcpUrlServerCarriesCredential(
+  entry: Record<string, unknown>,
+  consoleSecrets: readonly string[],
+): boolean {
+  if (typeof entry.url !== "string") return false;
+  // A console secret counts wherever it was filled in, a setting or content header included.
+  const text = JSON.stringify(entry);
+  if (consoleSecrets.some((secret) => secret.length >= MIN_SCRUB_LENGTH && text.includes(secret))) return true;
+  if (mcpSecretHeaderNames(entry.headers).length > 0) return true;
+  if (entry.auth === "bearer" || entry.bearerToken !== undefined || entry.bearerTokenEnv !== undefined) return true;
+  if (entry.auth === "oauth" || isPlainObject(entry.oauth)) return true;
+  return urlCarriesSecret(entry.url, consoleSecrets);
+}
+
 /** Remove secret values from text. Values shorter than 6 chars are ignored on purpose. */
 export function scrubText(text: string, secrets: Iterable<string>): string {
   let out = text;

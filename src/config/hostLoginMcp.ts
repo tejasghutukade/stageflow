@@ -1,10 +1,21 @@
 import type { ResolvedMcpServers } from "./resolveStageMcpServers.js";
 
-export type FrozenHostLoginServer = { readonly name: string; readonly url: string };
+export type FrozenHostLoginServer = {
+  readonly name: string;
+  readonly url: string;
+  /** The entry's own headers, filled. Sent to the server's origin only; memory only. */
+  readonly headers?: Readonly<Record<string, string>>;
+};
 
 const EMPTY: readonly FrozenHostLoginServer[] = Object.freeze([]);
 
-const byAttempt = new Map<string, readonly FrozenHostLoginServer[]>();
+type FrozenAttempt = {
+  readonly hostLogin: readonly FrozenHostLoginServer[];
+  /** Names the Claude backend refuses. See `HostLoginPartition.claudeRefused`. */
+  readonly claudeRefused: readonly string[];
+};
+
+const byAttempt = new Map<string, FrozenAttempt>();
 
 export function hostLoginAttemptKey(input: {
   runId?: string;
@@ -16,19 +27,25 @@ export function hostLoginAttemptKey(input: {
 
 export function freezeHostLoginServers(
   attemptKey: string,
-  servers: readonly { name: string; url: string }[],
+  servers: readonly FrozenHostLoginServer[],
+  claudeRefused: readonly string[] = [],
 ): readonly FrozenHostLoginServer[] {
   const frozen = Object.freeze(
-    servers.map((server) => Object.freeze({ name: server.name, url: server.url })),
+    servers.map(({ name, url, headers }) =>
+      Object.freeze({ name, url, ...(headers ? { headers: Object.freeze({ ...headers }) } : {}) })),
   );
-  byAttempt.set(attemptKey, frozen);
+  byAttempt.set(attemptKey, { hostLogin: frozen, claudeRefused: Object.freeze([...claudeRefused]) });
   return frozen;
 }
 
 export function readFrozenHostLoginServers(
   attemptKey: string,
 ): readonly FrozenHostLoginServer[] {
-  return byAttempt.get(attemptKey) ?? EMPTY;
+  return byAttempt.get(attemptKey)?.hostLogin ?? EMPTY;
+}
+
+export function readFrozenClaudeRefused(attemptKey: string): readonly string[] {
+  return byAttempt.get(attemptKey)?.claudeRefused ?? [];
 }
 
 export function resetFrozenHostLoginServersForTests(): void {

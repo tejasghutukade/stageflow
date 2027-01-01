@@ -504,7 +504,10 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
         resolvedMcpServers: { github: { url: "https://mcp.example.invalid/mcp" } },
       }),
     );
-    expect(attachSpy).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({ lifecycle: "eager" }));
+    expect(attachSpy).toHaveBeenCalledWith(expect.any(Object), expect.any(Object));
+    // Every server is eager; the adapter gets no choice from the caller.
+    const [adapterOptions] = createMcpAdapter.mock.calls.at(-1) as unknown as [{ config: { mcpServers: Record<string, unknown> } }];
+    expect(adapterOptions.config.mcpServers.github).toMatchObject({ lifecycle: "eager" });
   });
 
   it("fails the stage when the adapter registers mcpScript", async () => {

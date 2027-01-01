@@ -276,7 +276,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       ],
       extensionPaths,
       skillPaths,
-      mcp: { servers: resolvedMcp, lifecycle: "lazy" },
+      mcp: { servers: resolvedMcp },
       onModelRuntime: async (modelRuntime) => {
         if (!isCursorModelRef(modelId)) return;
         const key = await readCursorApiKey(cursorKeyEnv(owner), undefined, owner);

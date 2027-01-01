@@ -109,6 +109,7 @@ import {
 import { StageMcpError } from "../config/resolveStageMcpServers.js";
 import {
   hostLoginAttemptKey,
+  readFrozenClaudeRefused,
   readFrozenHostLoginServers,
 } from "../config/hostLoginMcp.js";
 import { stageMcpAllowlistRestricts } from "../runtime/stageMcpHost.js";
@@ -185,14 +186,12 @@ function resolveClaudeModel(stageModel: string): Preflight {
 export const OAUTH_BACKEND_UNSUPPORTED = "oauth_backend_unsupported";
 
 async function preflight(input: StageRunInput): Promise<Preflight> {
-  const hostLogin = readFrozenHostLoginServers(
-    hostLoginAttemptKey({
-      runId: input.runId,
-      stageId: runtimeStageId(input),
-      attempt: input.roots.attempt,
-    }),
-  );
-  if (hostLogin.length > 0) {
+  const attemptKey = hostLoginAttemptKey({
+    runId: input.runId,
+    stageId: runtimeStageId(input),
+    attempt: input.roots.attempt,
+  });
+  if (readFrozenHostLoginServers(attemptKey).length > 0 || readFrozenClaudeRefused(attemptKey).length > 0) {
     return { ok: false, reason: OAUTH_BACKEND_UNSUPPORTED };
   }
   if (

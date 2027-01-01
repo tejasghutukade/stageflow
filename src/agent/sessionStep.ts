@@ -26,8 +26,9 @@ import {
   capOpenRouterOutput,
   openRouterOverrideMaxTokens,
 } from "./openRouterOutputCap.js";
-import { attachIsolatedMcp, type IsolatedMcpAttach, type IsolatedMcpAttachOptions } from "./piIsolatedMcp.js";
-import { assemblePiSessionLoader, createPiSessionContext } from "./piSessionAssembly.js";
+import { attachIsolatedMcp, type IsolatedMcpAttach } from "./piIsolatedMcp.js";
+import { createMcpResultStripExtension, mcpSessionSecrets } from "./mcpResultStripExtension.js";
+import { assemblePiSessionLoader, createPiSessionContext, mcpExtensionTools } from "./piSessionAssembly.js";
 import { attachProviderProbe, type ProviderProbe } from "./providerProbe.js";
 import { createPiAgentSession } from "./piSessionFactory.js";
 import { createStageFileTools, type MissingFileHint } from "./stageFileTools.js";
@@ -116,7 +117,7 @@ export type SessionStepInput = {
   /** Provider extension paths, from `prepareProviderForSession`. The caller owns their restore. */
   extensionPaths?: string[];
   skillPaths?: string[];
-  mcp?: { servers: ResolvedMcpServers | undefined; lifecycle: IsolatedMcpAttachOptions["lifecycle"] };
+  mcp?: { servers: ResolvedMcpServers | undefined };
   /** The tools, built once the loader has loaded (MCP tool names are known only then). A string is a refusal. */
   tools: (context: SessionToolsContext) => Promise<SessionToolSpec | string> | SessionToolSpec | string;
   /** Called once the model runtime is open, before anything else (a runtime API key, for example). May throw. */
@@ -256,24 +257,30 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
   try {
     await input.onModelRuntime?.(modelRuntime);
     const servers = input.mcp?.servers;
-    attached = await attachIsolatedMcp(servers, {
-      owner: input.owner,
-      ...(input.mcp?.lifecycle !== undefined ? { lifecycle: input.mcp.lifecycle } : {}),
-    });
+    attached = await attachIsolatedMcp(servers, { owner: input.owner });
     const sessionContext = createPiSessionContext({
       workingState: input.context.workingState,
       ...(input.context.independence !== undefined ? { independence: input.context.independence } : {}),
     });
     const { contextWiring, settingsManager } = sessionContext;
+    // First, so no later extension (the output budget writes to disk) sees a server's credential.
+    let mcpLoader: DefaultResourceLoader | undefined;
+    const stripping: InlineExtension[] = attached.extensionFactories !== undefined && servers !== undefined
+      ? [{
+          name: "stageflow-mcp-result-strip",
+          factory: createMcpResultStripExtension({
+            isMcpTool: (name) => mcpLoader !== undefined && mcpExtensionTools(mcpLoader).includes(name),
+            secrets: mcpSessionSecrets(servers, input.owner, attached.sent),
+          }),
+        }]
+      : [];
     const assembled = await assemblePiSessionLoader({
       cwd: input.cwd,
       agentDir: input.agentDir,
       context: sessionContext,
       systemPrompt: input.systemPrompt,
       ...(input.systemPromptIncludesGuidance === true ? { systemPromptIncludesGuidance: true } : {}),
-      ...(input.leadingExtensions !== undefined
-        ? { leadingExtensions: input.leadingExtensions(contextWiring) }
-        : {}),
+      leadingExtensions: [...stripping, ...(input.leadingExtensions?.(contextWiring) ?? [])],
       attached,
       ...(input.extensionPaths !== undefined && input.extensionPaths.length > 0
         ? { additionalExtensionPaths: input.extensionPaths }
@@ -302,6 +309,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       });
     }
     const loader = assembled.loader;
+    mcpLoader = loader;
     const spec = await input.tools({ loader, wiring: contextWiring, mcpAttached: attached.extensionFactories !== undefined });
     if (typeof spec === "string") {
       await cleanup();

@@ -34,6 +34,8 @@ import {
   partitionHostLogin,
   resolveStageMcpServersDetailed,
 } from "../config/resolveStageMcpServers.js";
+import { originHeaderFetch } from "../config/mcpHttp.js";
+import { mcpSecretHeaderNames } from "../config/mcpRedaction.js";
 import type { StageMcpTools } from "../types/stage.js";
 import type { DerivedBindingKind } from "./stageRoots.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
@@ -308,7 +310,8 @@ async function withHostClient<T>(
         await refreshHostGrant(server, fetchFn);
       },
     },
-    fetch: fetchFn,
+    // `fetchFn` also serves the token endpoint; only requests to the server itself carry the entry's headers.
+    fetch: server.headers ? originHeaderFetch(server.url, server.headers, fetchFn) : fetchFn,
     onInsufficientScope: "throw",
   });
   try {
@@ -453,12 +456,19 @@ function missingNamedTool(
   return named.some((name) => name !== "*" && !live.has(name));
 }
 
+function headerSecrets(server: FrozenHostLoginServer): string[] {
+  const secret = new Set(mcpSecretHeaderNames(server.headers));
+  return Object.entries(server.headers ?? {})
+    .filter(([name]) => secret.has(name.toLowerCase()))
+    .flatMap(([, value]) => [value, value.replace(/^(?:Bearer|Basic|Token)\s+/i, "")]);
+}
+
 async function grantSecrets(server: FrozenHostLoginServer): Promise<string[]> {
   try {
-    return await stageMcpAttempt(() => mcpGrantSecretValues(server.name, server.url));
+    return [...headerSecrets(server), ...await stageMcpAttempt(() => mcpGrantSecretValues(server.name, server.url))];
   } catch {
     const key = (process.env[OAUTH_FILE_KEY_ENV] ?? "").trim();
-    return key.length >= 8 ? [key] : [];
+    return [...headerSecrets(server), ...(key.length >= 8 ? [key] : [])];
   }
 }
 
@@ -527,9 +537,11 @@ export async function classifyParentHostLogin(input: {
       catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
     }),
   );
-  return partitionHostLogin(resolution, {
-    bindingKind: repository ? "repository" : input.bindingKind === "checkout" ? "checkout" : "none",
-  }).hostLogin;
+  const split = await stageMcpAttempt(() =>
+    partitionHostLogin(resolution, {
+      bindingKind: repository ? "repository" : input.bindingKind === "checkout" ? "checkout" : "none",
+    }));
+  return split.hostLogin;
 }
 
 export async function serveStageMcpList(input: {
