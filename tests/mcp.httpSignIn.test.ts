@@ -73,6 +73,21 @@ describe("which console HTTP servers are signed in to", () => {
     expect(server.requests).toEqual([]);
   });
 
+  it("signs in to a declared OAuth server with a !command header, without sending the command line", async () => {
+    await mkdir(path.join(home, "mcp"), { recursive: true });
+    await writeFile(
+      path.join(home, "mcp", ".mcp.json"),
+      JSON.stringify({
+        mcpServers: { srv: { url: "https://boards.example/mcp", auth: "oauth", headers: { "X-API-Key": "!echo made-by-command", "X-Team": "boards" } } },
+      }),
+    );
+    const resolution = await resolveStageMcpServersDetailed({ projectRoot: home, allowlist: ["srv"], env: {}, scope: { kind: "stage", secrets: [] } });
+    const split = await partitionHostLogin(resolution);
+    expect(split.hostLogin.map((server) => server.name)).toEqual(["srv"]);
+    expect(JSON.stringify(split.hostLogin)).not.toContain("made-by-command");
+    expect(JSON.stringify(split.hostLogin)).toContain("boards");
+  });
+
   it("leaves an open server to the stage worker", async () => {
     const server = await started({ auth: "open" });
     await saveHostMcpServer("srv", { url: server.url });

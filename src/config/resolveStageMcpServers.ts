@@ -836,11 +836,16 @@ function isHttpMcpUrl(url: string): boolean {
   }
 }
 
+/** A "!command" value is the worker's to run: sent from here, the server would receive the command line itself. */
+const isCommandValue = (value: unknown): boolean =>
+  typeof value === "string" && value.startsWith("!") && !value.startsWith("!!");
+
 function stringHeaders(entry: ResolvedMcpServerConfig): Record<string, string> {
   if (!isPlainObject(entry.headers)) return {};
   return Object.fromEntries(
     Object.entries(entry.headers).filter(
-      (header): header is [string, string] => typeof header[1] === "string" && header[0].toLowerCase() !== "authorization",
+      (header): header is [string, string] =>
+        typeof header[1] === "string" && !isCommandValue(header[1]) && header[0].toLowerCase() !== "authorization",
     ),
   );
 }
@@ -853,8 +858,10 @@ function stringHeaders(entry: ResolvedMcpServerConfig): Record<string, string> {
 async function signsIn(name: string, url: string, entry: ResolvedMcpServerConfig): Promise<boolean> {
   if ((await mcpStoredGrantStatus(name)) !== "not_authenticated") return true;
   const headers = stringHeaders(entry);
-  // A "!command" value is the worker's to run: sent from here, the server would receive the command line itself.
-  if (Object.values(headers).some((value) => value.startsWith("!") && !value.startsWith("!!"))) return false;
+  // The server cannot be asked without the header a command makes, so only a declared sign-in counts.
+  if (isPlainObject(entry.headers) && Object.values(entry.headers).some(isCommandValue)) {
+    return entry.auth === "oauth" || isPlainObject(entry.oauth);
+  }
   return (await mcpServerAsksForSignIn(url, headers)) ?? Object.keys(headers).length === 0;
 }
 
