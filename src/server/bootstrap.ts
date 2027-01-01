@@ -1048,7 +1048,7 @@ async function bootstrapAsHost(
   const stopStageHeartbeat = startStageHeartbeat({
     intervalMs: resolveStageHeartbeatMs(env),
     store,
-    activeRuns: () => manager.getActiveRunIds(),
+    activeRuns: () => manager.getRunIdsWithLiveStages(),
     logger: rootLogger,
   });
   startup.add(() => stopStageHeartbeat());

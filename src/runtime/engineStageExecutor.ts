@@ -203,6 +203,7 @@ async function resumeCaptured(
           { attempt: input.attempt },
         );
       }
+      await appendResumed(deps, input.stageInstanceId, input.attempt);
       const answer = input.answers[0]?.answer;
       if (answer !== undefined) parkedHandle.deliverAnswer(answer as never);
     }
@@ -256,15 +257,7 @@ async function resumeCaptured(
   if (stage === undefined) {
     return { status: "failed", reason: `stage config missing for "${input.stageInstanceId}"` };
   }
-  if (input.mode === "continue") {
-    await deps.store.appendStageEvent(
-      deps.owner,
-      deps.runId,
-      input.stageInstanceId,
-      { event: "resumed" },
-      { attempt: input.attempt },
-    );
-  }
+  await appendResumed(deps, input.stageInstanceId, input.attempt);
   try {
     if (deps.executionMode === "process") {
       return await resumeProcess(deps, stage, dag, input);
@@ -409,6 +402,11 @@ async function resumeProcess(
     reason: launchResult.reason,
     providerError: launchResult.providerError,
   });
+}
+
+/** The stage reads as running again; without this an answered stage stays `waiting_for_input`. */
+async function appendResumed(deps: EngineStageExecutorDeps, stageId: string, attempt: number): Promise<void> {
+  await deps.store.appendStageEvent(deps.owner, deps.runId, stageId, { event: "resumed" }, { attempt });
 }
 
 async function failIfStillResumed(

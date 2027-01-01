@@ -73,6 +73,8 @@ type Live = {
   events: RunEventStore;
   tail: Promise<void>;
   executor?: StageExecutorPort;
+  /** Turns of the loop queued or running. */
+  turns: number;
   /** Loops waiting on running attempts, woken when an operator action is appended. */
   nudged: Set<() => void>;
   /** Operators stopping this run or its stages, for the failures their stopped sessions record. */
@@ -129,6 +131,11 @@ export class NextEngineHost {
     for (const live of this.live.values()) {
       if (!live.controller.signal.aborted) live.controller.abort(NEXT_ENGINE_PROCESS_DROP);
     }
+  }
+
+  /** Runs whose loop is working now, however it was woken. */
+  drivingRunIds(): string[] {
+    return [...this.live].filter(([, live]) => live.turns > 0).map(([runId]) => runId);
   }
 
   isNextRun(runId: string): boolean {
@@ -267,6 +274,7 @@ export class NextEngineHost {
       controller: new AbortController(),
       events: this.openStore(ctx),
       tail: Promise.resolve(),
+      turns: 0,
       nudged: new Set(),
       abandonActors: new Map(),
     };
@@ -325,7 +333,11 @@ export class NextEngineHost {
       return { ok: false, outcome: "failed", runId, runDir: "", reason: `Run not found: ${runId}` };
     }
     const turn = live.tail.then(() => this.asOwner(live.ctx.owner, () => this.once(live)));
-    live.tail = turn.then(() => undefined, () => undefined);
+    live.turns += 1;
+    const settled = (): void => {
+      live.turns -= 1;
+    };
+    live.tail = turn.then(settled, settled);
     return turn;
   }
 
