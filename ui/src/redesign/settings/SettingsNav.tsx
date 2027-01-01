@@ -10,6 +10,7 @@ import {
 } from "react-icons/lu";
 import type { IconType } from "react-icons";
 import { capabilityAvailable, useHostInfo, type HostInfo } from "../../hostInfo";
+import { accessAllows } from "../../access";
 
 export type SettingsSection =
   | "general"
@@ -36,14 +37,16 @@ export const SETTINGS_SECTIONS: {
   { id: "privacy", label: "Privacy & telemetry", icon: LuShield },
 ];
 
-/** The sections a Host's switched-off capabilities take out of Settings. */
-export function hiddenSettingsSections(info: Pick<HostInfo, "capabilities">): Set<SettingsSection> {
+/** The sections a Host takes out of Settings: switched-off capabilities, and with a profile the caller's scope. */
+export function hiddenSettingsSections(info: Pick<HostInfo, "capabilities" | "profile" | "access" | "managed">): Set<SettingsSection> {
   const off = (id: Parameters<typeof capabilityAvailable>[1]) => !capabilityAvailable(info, id);
   const hidden = new Set<SettingsSection>();
   if (off("host_settings")) hidden.add("general").add("concurrency");
   if (off("host_maintenance")) hidden.add("concurrency").add("updates");
   if (off("provider_setup")) hidden.add("providers");
   if (off("usage_data")) hidden.add("privacy");
+  // A Host that is not managed keeps the section below drive: its control token field is there.
+  if (info.profile && info.managed && !accessAllows(info.access, "drive")) hidden.add("mcp");
   return hidden;
 }
 

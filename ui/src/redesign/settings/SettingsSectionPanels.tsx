@@ -6,6 +6,7 @@ import type { CatalogSnapshot } from "../../catalog/source";
 import { heldWaitingCount } from "../../catalog/views";
 import { agentsApi, type StageflowToolCatalog } from "../../api/agents";
 import { useHostInfo } from "../../hostInfo";
+import { useHiddenBelow } from "../../access";
 import { MCP_BARE_URL_NOTES, cursorMcpConfigJson, mcpEndpointUrl } from "../../mcpConnect";
 import type { NotifyPreference } from "../../useWaitingNotifications";
 import { computeConcurrencySlots } from "./settingsConcurrency";
@@ -282,7 +283,9 @@ export function SettingsMcpPanel() {
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [openToolsets, setOpenToolsets] = useState<ReadonlySet<string>>(() => new Set());
   const hostInfo = useHostInfo();
+  const connectHidden = useHiddenBelow("drive");
   const url = mcpEndpointUrl(window.location, {
+    mcpUrl: hostInfo.profile?.mcpUrl,
     publicOrigin: hostInfo.publicUrl,
     viteDev: import.meta.env.DEV,
     toolsets: [...selected],
@@ -330,6 +333,8 @@ export function SettingsMcpPanel() {
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-clip rounded-xl border border-[#ffffff12] bg-[var(--sf-panel)] p-4">
+      {connectHidden ? null : (
+        <>
         <div className="flex items-center gap-2">
           <LuServer className="size-[15px] text-[var(--sf-text-2)]" aria-hidden="true" />
           <span className="min-w-0 flex-1 font-sans text-[15px] font-semibold text-[var(--sf-text-1)]">
@@ -477,6 +482,8 @@ export function SettingsMcpPanel() {
             {snippet}
           </pre>
         </div>
+        </>
+      )}
         {hostInfo.managed ? (
           <p className="font-sans text-xs text-[var(--sf-text-3)]" data-testid="mcp-managed-note">
             This workspace is hosted. MCP clients sign in with a drive API key from your
@@ -503,7 +510,7 @@ export function SettingsMcpPanel() {
             />
           </label>
         )}
-        {import.meta.env.DEV ? (
+        {import.meta.env.DEV && !connectHidden ? (
           <p className="font-sans text-xs text-[var(--sf-text-3)]">
             Vite hot-reload cannot serve MCP. This snippet uses the default sf
             ui URL. If that process used --port, paste the MCP endpoint printed

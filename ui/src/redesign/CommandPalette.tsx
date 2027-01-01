@@ -41,7 +41,7 @@ import {
   LuWorkflow,
 } from "react-icons/lu";
 import { artifactDetailPath } from "../routes";
-import { useMay } from "../access";
+import { useHiddenBelow, useMay } from "../access";
 import { pageOff, useHostInfo } from "../hostInfo";
 
 export type CommandPaletteProps = {
@@ -102,6 +102,7 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const mayDrive = useMay("drive");
   const hostInfo = useHostInfo();
+  const guideHidden = useHiddenBelow("drive");
   const { snapshot } = useRunCatalog();
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -204,7 +205,7 @@ export function CommandPalette({
         pipelines,
         query,
         artifactHits,
-        hiddenNav: (id) => pageOff(hostInfo, id) !== undefined,
+        hiddenNav: (id) => pageOff(hostInfo, id) !== undefined || (guideHidden && id === "guide"),
         ctx: {
           firstWaitingRunId: waiting[0]?.run_id,
           firstBrokenRunId: broken[0]?.run_id,
