@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Keycap } from "../Keycap";
-import { SettingsNav, type SettingsSection, sectionLabel } from "./SettingsNav";
+import { hiddenSettingsSections, SETTINGS_SECTIONS, SettingsNav, type SettingsSection, sectionLabel } from "./SettingsNav";
+import { capabilityAvailable, useHostInfo } from "../../hostInfo";
 import { LuCheck, LuChevronRight, LuSettings } from "react-icons/lu";
 
 export type SettingsLayoutProps = {
@@ -16,7 +17,10 @@ export function SettingsLayout({
   providersNavCount,
   children,
 }: SettingsLayoutProps) {
-  const crumb = sectionLabel(section);
+  const info = useHostInfo();
+  const hidden = hiddenSettingsSections(info);
+  const shown = hidden.has(section) ? (SETTINGS_SECTIONS.find((s) => !hidden.has(s.id))?.id ?? section) : section;
+  const crumb = sectionLabel(shown);
 
   return (
     <div className="flex h-screen min-h-0 flex-col overflow-hidden">
@@ -30,17 +34,21 @@ export function SettingsLayout({
           </span>
         </div>
         <div className="flex items-center gap-2.5">
-          <LuCheck className="size-3.5 text-[var(--sf-ok)]" aria-hidden="true" />
-          <span className="font-sans text-xs text-[var(--sf-text-2)]">Saved to</span>
-          <span className="font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-2)]">
-            ~/.stageflow/config.yaml
-          </span>
+          {capabilityAvailable(info, "host_maintenance") ? (
+            <>
+              <LuCheck className="size-3.5 text-[var(--sf-ok)]" aria-hidden="true" />
+              <span className="font-sans text-xs text-[var(--sf-text-2)]">Saved to</span>
+              <span className="font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-2)]">
+                ~/.stageflow/config.yaml
+              </span>
+            </>
+          ) : null}
           <Keycap className="text-[var(--sf-text-3)]">⌘,</Keycap>
         </div>
       </div>
       <div className="flex min-h-0 flex-1">
         <SettingsNav
-          active={section}
+          active={shown}
           onSelect={onSectionChange}
           providersConnected={providersNavCount}
         />

@@ -1,3 +1,4 @@
+import { disabledByHost, useHostInfo } from "../../../hostInfo";
 import { useEffect, useState, type ReactNode } from "react";
 import { showToast } from "../../../toast";
 import { ModelPicker } from "../../../components/ModelPicker";
@@ -254,6 +255,7 @@ export function AgentDefinitionForm({
   authorWroteInstructions = false,
   webChatUrl = null,
 }: Props) {
+  const browserSessions = !disabledByHost(useHostInfo(), "browser_sessions");
   const editable = mode !== "view" && onChange !== undefined;
   const full = mode !== "create";
   const markChanges = mode === "edit" && saved != null;
@@ -643,7 +645,7 @@ export function AgentDefinitionForm({
           ) : null}
         </div>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className={`grid grid-cols-1 gap-3 ${browserSessions ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
           <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--sf-hairline)] px-3.5 py-3">
             <span className="text-xs font-medium leading-[1.33333] text-[var(--sf-text-2)]">Skills</span>
             <ChipListField
@@ -655,13 +657,15 @@ export function AgentDefinitionForm({
             />
             <FieldMessages {...at("tools.skills")} />
           </div>
-          <div className="flex items-start justify-between gap-2 rounded-lg border border-[var(--sf-hairline)] px-3.5 py-3">
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium leading-[1.33333] text-[var(--sf-text-2)]">Browser</span>
-              <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">{def.tools.browser ? "On" : "Off"}</span>
+          {browserSessions ? (
+            <div className="flex items-start justify-between gap-2 rounded-lg border border-[var(--sf-hairline)] px-3.5 py-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium leading-[1.33333] text-[var(--sf-text-2)]">Browser</span>
+                <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">{def.tools.browser ? "On" : "Off"}</span>
+              </div>
+              <Toggle on={def.tools.browser} onChange={update ? (browser) => setTools({ ...def.tools, browser }) : undefined} label="Browser" />
             </div>
-            <Toggle on={def.tools.browser} onChange={update ? (browser) => setTools({ ...def.tools, browser }) : undefined} label="Browser" />
-          </div>
+          ) : null}
           <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--sf-hairline)] px-3.5 py-3">
             <span className="text-xs font-medium leading-[1.33333] text-[var(--sf-text-2)]">Secrets</span>
             <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">None. MCP servers bring their own.</span>

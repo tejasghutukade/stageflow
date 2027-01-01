@@ -9,6 +9,7 @@ import {
   LuSlidersHorizontal,
 } from "react-icons/lu";
 import type { IconType } from "react-icons";
+import { capabilityAvailable, useHostInfo, type HostInfo } from "../../hostInfo";
 
 export type SettingsSection =
   | "general"
@@ -35,6 +36,17 @@ export const SETTINGS_SECTIONS: {
   { id: "privacy", label: "Privacy & telemetry", icon: LuShield },
 ];
 
+/** The sections a Host's switched-off capabilities take out of Settings. */
+export function hiddenSettingsSections(info: Pick<HostInfo, "capabilities">): Set<SettingsSection> {
+  const off = (id: Parameters<typeof capabilityAvailable>[1]) => !capabilityAvailable(info, id);
+  const hidden = new Set<SettingsSection>();
+  if (off("host_settings")) hidden.add("general").add("concurrency");
+  if (off("host_maintenance")) hidden.add("concurrency").add("updates");
+  if (off("provider_setup")) hidden.add("providers");
+  if (off("usage_data")) hidden.add("privacy");
+  return hidden;
+}
+
 export function sectionLabel(section: SettingsSection): string {
   return SETTINGS_SECTIONS.find((s) => s.id === section)?.label ?? "Settings";
 }
@@ -54,6 +66,7 @@ export function SettingsNav({
   onSelect,
   providersConnected,
 }: SettingsNavProps) {
+  const hidden = hiddenSettingsSections(useHostInfo());
   return (
     <nav
       className="flex w-[200px] shrink-0 flex-col gap-0.5 border-r border-r-[#ffffff12] px-3 py-5"
@@ -62,7 +75,7 @@ export function SettingsNav({
       <div className="px-2.5 pb-2 pt-0 text-[11px] font-medium uppercase tracking-[0.88px] text-[var(--sf-text-3)]">
         Settings
       </div>
-      {SETTINGS_SECTIONS.map((section) => {
+      {SETTINGS_SECTIONS.filter((section) => !hidden.has(section.id)).map((section) => {
         const isActive = active === section.id;
         const Icon = section.icon;
         return (

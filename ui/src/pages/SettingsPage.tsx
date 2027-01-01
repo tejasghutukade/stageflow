@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsLayout } from "../redesign/settings/SettingsLayout";
 import {
+  hiddenSettingsSections,
   parseSettingsSection,
   SETTINGS_SECTIONS,
   settingsPath,
@@ -10,8 +11,7 @@ import {
 import { SettingsPrivacyTelemetryPanel } from "../redesign/settings/SettingsPrivacyTelemetryPanel";
 import { SettingsUpdatesPanel } from "../redesign/settings/SettingsUpdatesPanel";
 import { SettingsProvidersPanel } from "../redesign/settings/SettingsProvidersPanel";
-import { ProviderSetupByHost } from "../redesign/settings/ProviderSetupByHost";
-import { capabilityKnown, useHostInfo } from "../hostInfo";
+import { capabilityAvailable, capabilityKnown, useHostInfo } from "../hostInfo";
 import { SettingsProjectMcpPanel } from "../redesign/settings/SettingsProjectMcpPanel";
 import {
   SettingsConcurrencyPanel,
@@ -94,6 +94,9 @@ export function SettingsPage({
   const [providersNavCount, setProvidersNavCount] = useState<string | undefined>(
     undefined,
   );
+  const hostInfo = useHostInfo();
+  const hidden = hiddenSettingsSections(hostInfo);
+  const hiddenKey = [...hidden].join();
   const programmaticScrollRef = useRef(false);
   const initialScrollDoneRef = useRef(false);
 
@@ -156,7 +159,7 @@ export function SettingsPage({
 
     for (const el of observed) observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [hiddenKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -215,7 +218,9 @@ export function SettingsPage({
     }
   }
 
-  const providerSetup = capabilityKnown(useHostInfo(), "provider_setup");
+  const providerSetup = capabilityKnown(hostInfo, "provider_setup");
+  const usageData = capabilityKnown(hostInfo, "usage_data");
+  const hostMaintenance = capabilityAvailable(hostInfo, "host_maintenance");
 
   const onProvidersSummary = useCallback((connected: number, total: number) => {
     setProvidersNavCount(total > 0 ? `${connected}/${total}` : undefined);
@@ -240,40 +245,43 @@ export function SettingsPage({
       providersNavCount={providersNavCount}
     >
       <ScopeGate need="manage">
-        <section id={settingsSectionDomId("general")} className="scroll-mt-1">
-          <SettingsGeneralPanel
-            workshopModel={workshopModel}
-            workshopModelSaving={workshopModelSaving}
-            workshopModelError={workshopModelError}
-            onWorkshopModelChange={(v) => void onWorkshopModelChange(v)}
-            health={health}
-            formatDiskBytes={formatDiskBytes}
-          />
-        </section>
-        <section id={settingsSectionDomId("providers")} className="scroll-mt-1">
-          {providerSetup === null ? null : providerSetup ? (
-            <SettingsProvidersPanel onProvidersSummary={onProvidersSummary} />
-          ) : (
-            <ProviderSetupByHost />
-          )}
-        </section>
-      </ScopeGate>
-      <div className="grid w-full grid-cols-[1fr_1.25fr] gap-3">
-        <section
-          id={settingsSectionDomId("concurrency")}
-          className="min-w-0 scroll-mt-1"
-        >
-          <ScopeGate need="manage" quiet>
-            <SettingsConcurrencyPanel
-              snapshot={snapshot}
+        {hidden.has("general") ? null : (
+          <section id={settingsSectionDomId("general")} className="scroll-mt-1">
+            <SettingsGeneralPanel
+              workshopModel={workshopModel}
+              workshopModelSaving={workshopModelSaving}
+              workshopModelError={workshopModelError}
+              onWorkshopModelChange={(v) => void onWorkshopModelChange(v)}
               health={health}
-              healthEverLoaded={healthEverLoaded}
-              slotsSaving={slotsSaving}
-              slotsError={slotsError}
-              onSlotsChange={(v) => void onSlotsChange(v)}
+              showDisk={hostMaintenance}
+              formatDiskBytes={formatDiskBytes}
             />
-          </ScopeGate>
-        </section>
+          </section>
+        )}
+        {hidden.has("providers") ? null : (
+          <section id={settingsSectionDomId("providers")} className="scroll-mt-1">
+            {providerSetup ? <SettingsProvidersPanel onProvidersSummary={onProvidersSummary} /> : null}
+          </section>
+        )}
+      </ScopeGate>
+      <div className={`grid w-full gap-3${hidden.has("concurrency") ? "" : " grid-cols-[1fr_1.25fr]"}`}>
+        {hidden.has("concurrency") ? null : (
+          <section
+            id={settingsSectionDomId("concurrency")}
+            className="min-w-0 scroll-mt-1"
+          >
+            <ScopeGate need="manage" quiet>
+              <SettingsConcurrencyPanel
+                snapshot={snapshot}
+                health={health}
+                healthEverLoaded={healthEverLoaded}
+                slotsSaving={slotsSaving}
+                slotsError={slotsError}
+                onSlotsChange={(v) => void onSlotsChange(v)}
+              />
+            </ScopeGate>
+          </section>
+        )}
         <section id={settingsSectionDomId("mcp")} className="min-w-0 scroll-mt-1">
           <SettingsMcpPanel />
         </section>
@@ -289,12 +297,16 @@ export function SettingsPage({
             onNotifySelect={(v) => void onNotifySelect(v)}
           />
         </section>
-        <section id={settingsSectionDomId("updates")} className="scroll-mt-1">
-          <SettingsUpdatesPanel />
-        </section>
-        <section id={settingsSectionDomId("privacy")} className="scroll-mt-1">
-          <SettingsPrivacyTelemetryPanel />
-        </section>
+        {hidden.has("updates") ? null : (
+          <section id={settingsSectionDomId("updates")} className="scroll-mt-1">
+            <SettingsUpdatesPanel />
+          </section>
+        )}
+        {hidden.has("privacy") ? null : (
+          <section id={settingsSectionDomId("privacy")} className="scroll-mt-1">
+            {usageData ? <SettingsPrivacyTelemetryPanel /> : null}
+          </section>
+        )}
         <div className="min-h-[45vh] shrink-0" aria-hidden="true" />
       </ScopeGate>
     </SettingsLayout>

@@ -105,7 +105,7 @@ export function stageWaitingMs(
 
 export function runSlotLabel(
   runId: string,
-  health: Pick<CapacityHealth, "activeRunIds" | "maxConcurrent"> | null,
+  health: (Pick<CapacityHealth, "activeRunIds"> & Partial<Pick<CapacityHealth, "maxConcurrent">>) | null,
 ): string | null {
   const index = health?.activeRunIds?.indexOf(runId) ?? -1;
   if (index < 0) return null;

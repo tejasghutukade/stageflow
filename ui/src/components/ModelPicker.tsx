@@ -219,10 +219,14 @@ export function ModelPicker({
             {nothingConnected ? (
               <Note>
                 No connected providers.{" "}
+                {!capabilityAvailable(hostInfo, "provider_setup") ? "Type a provider/model id above." : (
+                <>
                 <a href="#/settings" className="text-[var(--sf-running)] underline-offset-2 hover:underline" onClick={() => setOpen(false)}>
                   Connect one in Providers
                 </a>{" "}
                 to choose from its models, or type a provider/model id above.
+                </>
+                )}
               </Note>
             ) : null}
 

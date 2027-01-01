@@ -17,6 +17,8 @@ import {
 } from "./failedViews";
 import { formatRunElapsed } from "./inboxViews";
 import { matchLikelyFix } from "./likelyFixRules";
+import { capabilityAvailable, useHostInfo } from "../../hostInfo";
+import { PROVIDER_SETUP_BY_HOST_TEXT } from "../settings/ProviderSetupByHost";
 import {
   LuExternalLink,
   LuFileText,
@@ -117,6 +119,7 @@ export function FailedFocusPane({
 
   const stage = detail?.stages.find((s) => s.stage_id === stageId);
   const failedReason = failedReasonFromRun(run, stage);
+  const providerSetup = capabilityAvailable(useHostInfo(), "provider_setup");
   const likelyFix = matchLikelyFix(failedReason ?? undefined);
   const activity = lastDisplayableFailedStageEvents(stage?.events ?? []);
   const artifacts = stage?.artifacts ?? [];
@@ -248,15 +251,17 @@ export function FailedFocusPane({
                 {likelyFix.title}
               </h3>
               <p className="text-xs leading-relaxed text-[var(--sf-text-2)]">
-                {likelyFix.body}
+                {providerSetup ? likelyFix.body : PROVIDER_SETUP_BY_HOST_TEXT}
               </p>
-              <a
-                href={likelyFix.settingsHref}
-                className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-[var(--sf-needs)] hover:underline"
-              >
-                Open Providers settings
-                <LuExternalLink className="size-3" aria-hidden="true" />
-              </a>
+              {providerSetup ? (
+                <a
+                  href={likelyFix.settingsHref}
+                  className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-[var(--sf-needs)] hover:underline"
+                >
+                  Open Providers settings
+                  <LuExternalLink className="size-3" aria-hidden="true" />
+                </a>
+              ) : null}
             </div>
           </section>
         ) : null}

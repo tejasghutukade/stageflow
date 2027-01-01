@@ -24,6 +24,10 @@ import {
   runReadyzChecks,
 } from "../diagnostics/checks.js";
 import { buildEgressHealth } from "../net/proxy.js";
+import { getRequestOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import type { RunStore } from "../runstore/port.js";
+import { isCapabilityDisabledByHost } from "./hostCapabilities.js";
 import { toolchainHealthMap } from "../preflight/toolchain.js";
 
 export type CatalogRootApiRecord = {
@@ -92,6 +96,57 @@ async function providersLiveSummary(
   } catch {
     return { configured: [], note };
   }
+}
+
+/** Health fields about the Host's machine and its slots, dropped when `host_maintenance` is off. */
+const HOST_FIGURES = [
+  "disk",
+  "artifact_store",
+  "store_filesystem",
+  "stageflow_home",
+  "toolchain",
+  "egress",
+  "proxy",
+  "config",
+  "cache",
+  "container",
+  "activeCount",
+  "maxConcurrent",
+  "slotsAvailable",
+  "queuedCount",
+  "activeStageProcesses",
+  "maxActiveStageProcesses",
+];
+
+async function ownRunIds(store: Pick<RunStore, "readRunMeta">, owner: OwnerScope, runIds: readonly string[]): Promise<string[]> {
+  const own = await Promise.all(
+    runIds.map((runId) =>
+      store.readRunMeta(owner, runId).then(
+        (meta) => meta.ownerScope === owner.id,
+        () => false,
+      ),
+    ),
+  );
+  return runIds.filter((_, index) => own[index]);
+}
+
+/**
+ * What the request's owner may see of a health payload, on `/api/health` and the MCP health tool: never another
+ * owner's run ids, and no Host figures when `host_maintenance` is off.
+ */
+export async function ownerHealthView(
+  payload: Record<string, unknown>,
+  store: Pick<RunStore, "readRunMeta">,
+): Promise<Record<string, unknown>> {
+  const activeRunIds = await ownRunIds(store, getRequestOwner(), (payload.activeRunIds as string[] | undefined) ?? []);
+  const view: Record<string, unknown> = { ...payload, activeRunIds };
+  const capacity = payload.capacity as { global: Record<string, unknown> } | undefined;
+  if (capacity) view.capacity = { ...capacity, global: { ...capacity.global, activeRunIds } };
+  if (isCapabilityDisabledByHost("host_maintenance")) {
+    for (const field of HOST_FIGURES) delete view[field];
+    if (capacity) view.capacity = { global: { activeRunIds } };
+  }
+  return view;
 }
 
 export function handleLivez(
@@ -213,5 +268,5 @@ export async function handleApiHealth(
   boot: StageflowHostBootstrap,
   activity?: () => Promise<HostActivity>,
 ): Promise<void> {
-  json(res, 200, await buildRichHealthPayload(boot, activity));
+  json(res, 200, await ownerHealthView(await buildRichHealthPayload(boot, activity), boot.store!));
 }

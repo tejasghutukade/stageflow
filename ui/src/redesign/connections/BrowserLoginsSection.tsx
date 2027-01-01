@@ -1,3 +1,4 @@
+import { disabledByHost, useHostInfo } from "../../hostInfo";
 import { useCallback, useEffect, useState } from "react";
 import { LuChrome, LuCircleAlert, LuLogIn, LuRefreshCw, LuTrash2, LuUndo2 } from "react-icons/lu";
 import {
@@ -141,6 +142,10 @@ function LoginRow({
 
 /** The saved browser logins this Host holds: which sites, where each was made, and the two actions Stageflow can take. */
 export function BrowserLoginsSection() {
+  return disabledByHost(useHostInfo(), "browser_sessions") ? null : <BrowserLogins />;
+}
+
+function BrowserLogins() {
   const [profiles, setProfiles] = useState<BrowserProfile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
