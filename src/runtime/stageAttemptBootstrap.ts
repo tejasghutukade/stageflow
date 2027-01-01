@@ -352,12 +352,13 @@ async function resolveAttemptMcpServers(
   servers: ResolvedMcpServers | undefined;
   worker: ResolvedMcpServers | undefined;
   hostLogin: readonly FrozenHostLoginServer[];
+  claudeRefused: readonly string[];
   origins: ConfigOriginRecord[];
   setups: Record<string, McpSetup>;
 }> {
   const names = allowlist ?? [];
   if (names.length === 0) {
-    return { servers: undefined, worker: undefined, hostLogin: [], origins: [], setups: {} };
+    return { servers: undefined, worker: undefined, hostLogin: [], claudeRefused: [], origins: [], setups: {} };
   }
   const env = {
     ...(options.stageEnv ?? {}),
@@ -376,6 +377,7 @@ async function resolveAttemptMcpServers(
     servers: ResolvedMcpServers | undefined;
     worker: ResolvedMcpServers | undefined;
     hostLogin: readonly FrozenHostLoginServer[];
+    claudeRefused: readonly string[];
     origins: ConfigOriginRecord[];
     setups: Record<string, McpSetup>;
   }> => {
@@ -395,12 +397,13 @@ async function resolveAttemptMcpServers(
       ...stageIdOpt,
       ...(options.pinnedSetups !== undefined ? { pinnedSetups: options.pinnedSetups } : {}),
     });
-    const split = partitionHostLogin(resolution, { bindingKind, workspaceSourced });
+    const split = await partitionHostLogin(resolution, { bindingKind, workspaceSourced });
     const catalogPath = mcpCatalogPath(projectRoot);
     return {
       servers: Object.keys(resolution.servers).length > 0 ? resolution.servers : undefined,
       worker: Object.keys(split.worker).length > 0 ? split.worker : undefined,
       hostLogin: split.hostLogin,
+      claudeRefused: split.claudeRefused,
       origins: names.map((name) => ({
         name,
         origin,
@@ -524,6 +527,7 @@ async function openStageWithOperatorCatalog(
   let mcpSetups: Record<string, McpSetup> = {};
   let workerMcpServers: ResolvedMcpServers | undefined;
   let hostLogin: readonly FrozenHostLoginServer[] = [];
+  let claudeRefused: readonly string[] = [];
   const origins: ConfigOriginRecord[] = [];
   try {
     const mcp = await resolveAttemptMcpServers(
@@ -547,6 +551,7 @@ async function openStageWithOperatorCatalog(
     resolvedMcpServers = mcp.servers;
     workerMcpServers = mcp.worker;
     hostLogin = mcp.hostLogin;
+    claudeRefused = mcp.claudeRefused;
     mcpSetups = mcp.setups;
     origins.push(...mcp.origins);
   } catch (err) {
@@ -633,6 +638,7 @@ async function openStageWithOperatorCatalog(
       attempt: input.roots.attempt,
     }),
     hostLogin,
+    claudeRefused,
   );
   try {
     const opened = Effect.runSyncExit(

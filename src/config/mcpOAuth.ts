@@ -378,6 +378,15 @@ export async function mcpGrantSecretValues(name: string, url: string): Promise<s
   return values;
 }
 
+/** Whether a credential file is kept under this server name. Reads no key and opens no connection. */
+export function hasStoredMcpGrant(name: string): boolean {
+  if (!ownerHasStoredSignIns(requestOwnerOrLocal())) return false;
+  if ((process.env.PI_CODING_AGENT_DIR ?? "").trim() === "") {
+    process.env.PI_CODING_AGENT_DIR = path.join(globalStageflowHome(), "agent");
+  }
+  return existsSync(grantCredentialsPath(name));
+}
+
 export async function mcpStoredGrantStatus(name: string): Promise<McpOAuthStatus | "unavailable"> {
   // A status read also runs with no request (a library caller listing a catalog).
   if (!ownerHasStoredSignIns(requestOwnerOrLocal())) return "not_authenticated";

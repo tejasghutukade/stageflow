@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.91] - 2026-12-31
+
+### Security
+- A credential an MCP server echoes in a tool result is replaced with `[redacted]` before the model, the transcript, the log or a saved output file gets it, in agents and Pi stages: sign-in tokens, the entry's `headers` (all but the content ones and [setting headers](docs/mcp-servers.md#setting-headers) such as `X-Project-Id` or `X-Region`), secret `env` values, and secrets in the `url` and `args`. A `url` server's tool results, descriptions, error messages and failed responses are also stripped of the credentials sent to it, so `!command` header and bearer values are covered (not for a server with `caFile`); names, protocol versions and other protocol data are never changed. See [Credentials in tool results](docs/mcp-servers.md#credentials-in-tool-results). ([#395](https://github.com/tejasghutukade/stageflow/issues/395))
+- Claude stages do not redact MCP tool results. A console `url` server with no `Authorization` header that carries a credential still fails a Claude stage with `oauth_backend_unsupported`, also when it needs no sign-in and so is no longer called by the Host. **Upgrade note:** in agents and Pi stages a working server may now answer differently: a header value of 8 characters or more is redacted wherever a tool result, description or failed response repeats it, even under an ordinary name such as `X-Channel`, unless it is a content or setting header.
+
+### Fixed
+- An agent session with an MCP server, over HTTP or stdio, no longer fails with a 30 s connect timeout. Sessions now connect their servers when they open.
+- For the local owner, a console HTTP server that needs no sign-in, or has its own header such as `X-API-Key`, no longer ends `needs_auth` in a stage. A server with no `Authorization` header and no stored sign-in is asked once, without a token, whether it signs in, so preflight now makes that request. See [Which servers the Host calls](docs/mcp-servers.md#which-servers-the-host-calls).
+- A signed-in server now receives the entry's own `headers`, from stages and agents. Those headers do not follow a redirect to another origin.
+- A `403`, `408`, `429` or `5xx` answer to the sign-in check counts as no answer, not as "needs no sign-in".
+- An MCP connection that fails before the session awaits it no longer raises an unhandled rejection.
+- Not covered: the value a `!command` in a `command` server's `env` produces is not removed from tool results.
+
 ## [0.73.90] - 2026-12-31
 
 ### Added

@@ -28,7 +28,8 @@ import type { FrozenHostLoginServer } from "./hostLoginMcp.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { listCachedMcpTools } from "./mcpToolCache.js";
 import { mcpStoredGrantStatus, ownerHasStoredSignIns } from "./mcpOAuth.js";
-import { assertSafeMcpUrl, McpUrlPolicyError } from "./mcpRedaction.js";
+import { mcpServerAsksForSignIn } from "./mcpHttp.js";
+import { assertSafeMcpUrl, McpUrlPolicyError, mcpUrlServerCarriesCredential } from "./mcpRedaction.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { getNamedSecrets } from "../logging/namedSecrets.js";
 import { redact } from "../logging/redact.js";
@@ -835,10 +836,54 @@ function isHttpMcpUrl(url: string): boolean {
   }
 }
 
-export function partitionHostLogin(
+/** A "!command" value is the worker's to run: sent from here, the server would receive the command line itself. */
+const isCommandValue = (value: unknown): boolean =>
+  typeof value === "string" && value.startsWith("!") && !value.startsWith("!!");
+
+function stringHeaders(entry: ResolvedMcpServerConfig): Record<string, string> {
+  if (!isPlainObject(entry.headers)) return {};
+  return Object.fromEntries(
+    Object.entries(entry.headers).filter(
+      (header): header is [string, string] =>
+        typeof header[1] === "string" && !isCommandValue(header[1]) && header[0].toLowerCase() !== "authorization",
+    ),
+  );
+}
+
+/**
+ * Whether a console URL server with no `Authorization` header is one to sign in to. A stored sign-in says so;
+ * otherwise the server is asked once, without a sign-in, and a 401 means it is. With no answer, an entry with no headers of its own is taken for one to sign in to,
+ * so a server never signed in to is not reported ready.
+ */
+async function signsIn(name: string, url: string, entry: ResolvedMcpServerConfig): Promise<boolean> {
+  if ((await mcpStoredGrantStatus(name)) !== "not_authenticated") return true;
+  const headers = stringHeaders(entry);
+  // The server cannot be asked without the header a command makes, so only a declared sign-in counts.
+  if (isPlainObject(entry.headers) && Object.values(entry.headers).some(isCommandValue)) {
+    return entry.auth === "oauth" || isPlainObject(entry.oauth);
+  }
+  return (await mcpServerAsksForSignIn(url, headers)) ?? Object.keys(headers).length === 0;
+}
+
+export type HostLoginPartition = {
+  hostLogin: readonly FrozenHostLoginServer[];
+  worker: ResolvedMcpServers;
+  /**
+   * Worker servers with a credential that would be the Host's to call if they signed in. The Claude backend cannot
+   * remove that credential from tool results, so it refuses them.
+   */
+  claudeRefused: readonly string[];
+};
+
+/**
+ * Which servers the Host calls for a stage (those to sign in to) and which the stage worker connects to itself. A
+ * stage, the parent that forked it and preflight all ask here, so they agree.
+ */
+export async function partitionHostLogin(
   resolution: StageMcpResolution,
   options: HostLoginPartitionOptions = {},
-): { hostLogin: readonly FrozenHostLoginServer[]; worker: ResolvedMcpServers } {
+): Promise<HostLoginPartition> {
+  const claudeRefused: string[] = [];
   const hostLogin: FrozenHostLoginServer[] = [];
   const worker: ResolvedMcpServers = {};
   // An owner with no stored sign-in connects like any server that needs none, with the headers it declares.
@@ -854,11 +899,15 @@ export function partitionHostLogin(
       url !== undefined &&
       isHttpMcpUrl(url) &&
       !hasResolvedAuthorization(entry);
-    if (hostLoginServer && url !== undefined) {
-      hostLogin.push(Object.freeze({ name, url }));
+    if (hostLoginServer && url !== undefined && (await signsIn(name, url, entry))) {
+      const headers = stringHeaders(entry);
+      hostLogin.push(Object.freeze({ name, url, ...(Object.keys(headers).length > 0 ? { headers } : {}) }));
     } else {
       worker[name] = entry;
+      if (hostLoginServer && mcpUrlServerCarriesCredential(entry, Object.values(await hostSecretsOrThrow()))) {
+        claudeRefused.push(name);
+      }
     }
   }
-  return { hostLogin: Object.freeze(hostLogin), worker };
+  return { hostLogin: Object.freeze(hostLogin), worker, claudeRefused: Object.freeze(claudeRefused) };
 }

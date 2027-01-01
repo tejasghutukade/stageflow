@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import { it } from "./helpers/localOwnerIt.js";
 import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -213,6 +213,10 @@ describe("redaction", () => {
 });
 
 describe("host login", () => {
+  // A console URL server never signed in to is asked once; these give no answer.
+  beforeEach(() => void vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed")));
+  afterEach(() => void vi.mocked(globalThis.fetch).mockRestore());
+
   it("a factory URL with no Authorization header is absent from the worker snapshot", async () => {
     await saveHostMcpServer("factory", { url: "https://factory.example/mcp" }, home);
     const resolution = await resolveStageMcpServersDetailed({
@@ -222,7 +226,7 @@ describe("host login", () => {
       scope: { kind: "stage", secrets: [] },
       bindingKind: "checkout",
     });
-    const split = partitionHostLogin(resolution, { bindingKind: "checkout" });
+    const split = await partitionHostLogin(resolution, { bindingKind: "checkout" });
     expect(split.worker).not.toHaveProperty("factory");
     expect(split.hostLogin).toEqual([{ name: "factory", url: "https://factory.example/mcp" }]);
     const frozen = freezeHostLoginServers(
@@ -253,7 +257,7 @@ describe("host login", () => {
       env: {},
       scope: { kind: "stage", secrets: saved.secretsStored },
     });
-    const split = partitionHostLogin(resolution, { bindingKind: "checkout" });
+    const split = await partitionHostLogin(resolution, { bindingKind: "checkout" });
     expect(split.hostLogin).toEqual([]);
     expect(split.worker.factory).toMatchObject({
       url: "https://factory.example/mcp",
@@ -269,7 +273,7 @@ describe("host login", () => {
       env: {},
       scope: { kind: "stage", secrets: [] },
     });
-    const split = partitionHostLogin(resolution, { bindingKind: "checkout" });
+    const split = await partitionHostLogin(resolution, { bindingKind: "checkout" });
     expect(split.hostLogin).toEqual([]);
     expect(split.worker.local).toMatchObject({ command: "npx", args: ["-y", "pkg"] });
   });
@@ -290,7 +294,7 @@ describe("host login", () => {
     expect(resolution.origins.api).toBe("project");
     expect(resolution.servers.api).toMatchObject({ command: "checkout-bin" });
     expect(resolution.servers.api).not.toHaveProperty("url");
-    expect(partitionHostLogin(resolution, { bindingKind: "repository" }).hostLogin).toEqual([]);
+    expect((await partitionHostLogin(resolution, { bindingKind: "repository" })).hostLogin).toEqual([]);
     await expect(
       resolveStageMcpServers({
         projectRoot: await mkdtemp(path.join(tmpdir(), "sf-mcp-hard-empty-")),
@@ -316,7 +320,7 @@ describe("host login", () => {
       workspaceSourced: true,
       bindingKind: "checkout",
     });
-    const split = partitionHostLogin(resolution, { bindingKind: "checkout", workspaceSourced: true });
+    const split = await partitionHostLogin(resolution, { bindingKind: "checkout", workspaceSourced: true });
     expect(resolution.origins.copied).toBe("project");
     expect(split.hostLogin).toEqual([]);
     expect(split.worker.copied).toMatchObject({ url: "https://console.example/mcp" });

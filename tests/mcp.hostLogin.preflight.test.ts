@@ -157,12 +157,13 @@ describe("project MCP list", () => {
 describe("host-login preflight and sf run --json", () => {
   it("stored not_authenticated is needs_auth and sends no token request", async () => {
     await isolate();
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    // Never signed in: the server is asked once, without a token, and refuses.
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 401 }));
     try {
       const result = await runPipelinePreflight(await loaded(), { projectRoot: root });
       expect(result.ok).toBe(false);
       expect(mcpCheck(result.checks)).toMatchObject({ status: "needs_auth", server: "docs" });
-      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(fetchSpy.mock.calls.map(([url]) => String(url))).toEqual(["https://boards.example/mcp"]);
       expect(JSON.stringify(result)).not.toContain(sentinel);
       expect(JSON.stringify(result)).not.toContain("boards.example");
     } finally {
@@ -225,7 +226,8 @@ describe("host-login preflight and sf run --json", () => {
     };
     const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent, store, cwd: root, projectRoot: root });
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    // Never signed in: the server is asked without a token, and refuses.
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 401 }));
     try {
       execFileSync("git", ["init"], { cwd: root, stdio: "ignore" });
       await writeFile(path.join(root, ".mcp.json"), JSON.stringify({
@@ -254,7 +256,10 @@ describe("host-login preflight and sf run --json", () => {
       expect(text).not.toContain(sentinel);
       expect(text).not.toContain("boards.example");
       expect(text).not.toMatch(/access_token|refresh_token|Bearer /);
-      expect(fetchSpy).not.toHaveBeenCalled();
+      for (const [url, init] of fetchSpy.mock.calls) {
+        expect(String(url)).toBe("https://boards.example/mcp");
+        expect(new Headers(init?.headers).has("authorization")).toBe(false);
+      }
       expect(await store.listRuns(LOCAL_OWNER)).toHaveLength(0);
     } finally {
       fetchSpy.mockRestore();

@@ -94,7 +94,38 @@ A secret that belongs to no console server (none names it, and none has since it
 For remote (`url`) servers that use OAuth, choose **Sign in** on the server. Stageflow starts the server's own flow and shows the authorize address; approve it in a browser. The redirect lands on `localhost`, which a remote or containerised Host cannot receive, so **copy the full address from the browser's address bar and paste it back** into the dialog. Status is `authenticated`, `expired` or `not_authenticated`; **Sign out** removes the tokens.
 
 - Tokens are stored encrypted (AES-256-GCM) in `agent/mcp-oauth-encrypted`, keyed by `secrets/mcp-oauth.key` (generated on first use). `PI_MCP_ADAPTER_OAUTH_FILE_KEY` overrides the key. Back up the store and the key **together**.
-- A stage may use a signed-in console server. The Host calls that server with the stored grant. Three limits remain. A workspace catalog (a repository binding, or a checkout whose `.mcp.json` is workspace-sourced) does not receive the console sign-in. A Claude stage fails before the model with `oauth_backend_unsupported` when a signed-in server remains. An eval calls a signed-in server only when that run records `allow_host_login` (`--allow-host-login` on `sf eval run`, or `allow_host_login: true` on `run_eval`, `try_eval_case`, and `POST /api/evals/:id/runs`). Stdio servers and HTTP servers with a resolved `Authorization` header still run when the flag is omitted. `allow_real_tools` is the separate consent for an agent eval to act on the project.
+- A stage may use a signed-in console server. The Host calls that server with the stored grant. Three limits remain. A workspace catalog (a repository binding, or a checkout whose `.mcp.json` is workspace-sourced) does not receive the console sign-in. A Claude stage fails before the model with `oauth_backend_unsupported` when a signed-in server remains, or when a console server without an `Authorization` header carries another credential ([Credentials in tool results](#credentials-in-tool-results)). An eval calls a signed-in server only when that run records `allow_host_login` (`--allow-host-login` on `sf eval run`, or `allow_host_login: true` on `run_eval`, `try_eval_case`, and `POST /api/evals/:id/runs`). Stdio servers and HTTP servers with a resolved `Authorization` header still run when the flag is omitted. `allow_real_tools` is the separate consent for an agent eval to act on the project.
+
+### Which servers the Host calls
+
+For the local owner, a stage reaches a console HTTP server with no resolved `Authorization` header in one of two ways:
+
+- **It signs in:** the Host calls it for the stage with the stored grant. A server with a stored sign-in counts. Otherwise the Host asks the server once, with the entry's headers and no token, and a `401` means it signs in; without a sign-in it ends `needs_auth`. If the server gives no answer (a network failure, a redirect off its origin, `403`, `408`, `429` or `5xx`), an entry with no headers of its own is taken for one that signs in.
+- **It does not** (an open server, or one with its own header such as `X-API-Key`): the stage worker connects to it, like a server with an `Authorization` header. A [Claude stage](#credentials-in-tool-results) still refuses one with a credential.
+
+The stage, the process that starts it and preflight apply the same rule. On the Host's calls to a signed-in server, the entry's own `headers` are sent to that server's origin only, never in place of `Authorization`, and not to the token endpoint.
+
+An agent session and Check use a stored sign-in for a server with headers of its own too. The MCP client then sends those headers to the server's origin, which includes a token endpoint on that origin.
+
+## Credentials in tool results
+
+A server can echo what it was sent. Before a tool result of an MCP server reaches the model, the transcript, the log or a saved output file, these are replaced with `[redacted]` (values of 8 characters or more):
+
+- the stored sign-in's access and refresh token, read again on each call;
+- every header the entry declares, however its value was filled, except the content ones (`Accept`, `Accept-Language`, `Content-Type`, `User-Agent`) and [setting headers](#setting-headers);
+- `env` values that look like secrets (the rule in [Secrets](#secrets)), other than paths and plain URLs;
+- every console secret the entry is filled with, `bearerToken`, and secrets in the `url` and `args`;
+- on a `url` server's connection, the `Authorization` token and credential headers as they were sent, so a value a `!command` produced is covered too (not for a server with `caFile`).
+
+Ordinary `env` values such as `NODE_ENV=production` stay.
+
+#### Setting headers
+
+A header that only tells the server what to work on is left in results, so that a later call can use it. Its name is, or ends after a `-` with, `Team`, `Project`, `Workspace`, `Org`, `Organization`, `Region`, `Toolsets`, `Tools`, `Version` or `Readonly` (each optionally followed by `-Id` or `-Name`), or `Base-Url`; for example `X-Project-Id`, `X-MCP-Toolsets` or `Notion-Version`. It is still treated as a credential when its name looks like a secret (the rule in [Secrets](#secrets)), its value starts like a token or with `Bearer`, `Basic` or `Token`, its value is a URL with `@` or `?`, or it is filled with a console secret. Do not put a credential under one of these names.
+
+On a `url` server's connection, what a request carried (its headers, its `Authorization` token and secrets in the `url`) is also removed from the text the server's responses hold for people: tool, prompt and resource descriptions and titles, server instructions, error messages, and the whole body of a response that is not `2xx`. Protocol data (names, schema keys, protocol versions, URIs, event addresses) is never changed, so a credential a server repeats there stays. A successful response that is not an MCP message, or not JSON or an event stream, is left as sent. An entry's headers do not follow a redirect to another origin. Not covered: a server with `caFile` (the response and redirect handling, not the result rules above), the tool descriptions of a `command` server in a transcript or the tool cache (Check's answer is stripped), and the value a `!command` in a `command` server's `env` produces, which is not removed from its tool results.
+
+This covers agents and Pi stages. **Claude stages do not redact MCP tool results:** what a server echoes there, including a header or token it was sent, reaches the model, the transcript and the log as sent. One case is refused: for the local owner, a console `url` server with no `Authorization` header that carries a credential (a header other than the content and setting ones above, `auth` or `bearerToken`, or a secret in the `url`) fails a Claude stage with `oauth_backend_unsupported`, as a signed-in server does. Use the Pi backend for it. Other servers run, project and workspace ones with credentials included.
 
 ## Using servers
 
@@ -109,7 +140,7 @@ tools:
     notion: [search, fetch]  # only these
 ```
 
-A tool is granted as `<server>.<tool>` (for example `notion.search`), which is also the name to use in `approvals.ask_first`. Servers attach lazily when a session first needs them, in an isolated process per agent runtime. A warning (`agent.mcp_server_unknown`) appears in the editor when a granted server is in neither the project `.mcp.json` nor the console list. Idle runtimes are released after 30 minutes (`STAGEFLOW_AGENT_SESSION_IDLE_MINUTES`; `0` keeps them). See [Agents](agents.md).
+A tool is granted as `<server>.<tool>` (for example `notion.search`), which is also the name to use in `approvals.ask_first`. A session connects its granted servers when it opens, in an isolated process per agent runtime, and fails if one does not connect within 30 seconds. A warning (`agent.mcp_server_unknown`) appears in the editor when a granted server is in neither the project `.mcp.json` nor the console list. Idle runtimes are released after 30 minutes (`STAGEFLOW_AGENT_SESSION_IDLE_MINUTES`; `0` keeps them). See [Agents](agents.md).
 
 ### From a pipeline stage
 
@@ -122,7 +153,7 @@ secrets: [LINEAR_TOKEN]   # a console secret, or a registered Host secret
 - `mcp:` is an allowlist of server names. Console servers merge in over the project `.mcp.json`; **a project `.mcp.json` is no longer required** when the listed servers exist in the console. If neither source defines a listed name, `sf validate` fails with `Unknown MCP server`.
 - `secrets: [NAME]` may now name a console secret. It fills `${NAME}` in the stage's MCP servers and is never exported to the stage's environment (a warning says so; `as: env` has no effect for it).
 - **Repository-bound stages** read `.mcp.json` from the checked-out repository, which is untrusted workspace content: they never see console servers or console secrets, and the workspace-config trust rules apply ([yaml-catalog — Stage MCP](yaml-catalog.md#stage-mcp)).
-- A signed-in console server (HTTP, no resolved `Authorization` header) is available to a stage, with the limits in [OAuth sign-in](#oauth-sign-in): workspace catalogs, Claude (`oauth_backend_unsupported`), and the eval confirm `allow_host_login`.
+- A console server that signs in (see [Which servers the Host calls](#which-servers-the-host-calls)) is available to a stage, with the limits in [OAuth sign-in](#oauth-sign-in): workspace catalogs, Claude (`oauth_backend_unsupported`), and the eval confirm `allow_host_login`.
 
 ## Security policy in one place
 
@@ -171,6 +202,7 @@ OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / 
 | Check says `unresolved_var` | A `${NAME}` has no value for an agent/probe. Set the secret in the panel, or list a Host variable in `STAGEFLOW_MCP_ENV_ALLOW` |
 | `unresolved_var` says the console secret "is not filled into this entry" | It [belongs to another server](#which-server-a-secret-belongs-to), or its server's URL moved. Enter it again for this server, or use another secret name |
 | Check says `needs_auth` | The server wants OAuth. Use **Sign in** |
+| A stage says `needs_auth` for a server with a token | The server refused it (`401`), or gave no answer and its entry has no header: check the token and that the Host can reach the server |
 | Check says `connect_failed` | Server unreachable or command failed. For stdio the `command` must exist **inside the container** |
 | Save fails: "provider or cloud credential name" | Rename the variable, or allow-list it |
 | Save fails: "link-local or cloud-metadata address" | Blocked on purpose; use a normal host name |

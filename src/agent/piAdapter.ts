@@ -1625,7 +1625,7 @@ async function prepareStageSessionWiring(
       ],
       extensionPaths: additionalExtensionPaths,
       skillPaths: additionalSkillPaths,
-      mcp: { servers: mcpSnapshot, lifecycle: "eager" },
+      mcp: { servers: mcpSnapshot },
       onSessionCreated: () => {
         ensureStageSessionFlushed(sessionManager, runtimeStageId(input));
       },
