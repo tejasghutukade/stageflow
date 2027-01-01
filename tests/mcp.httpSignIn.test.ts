@@ -62,6 +62,17 @@ describe("which console HTTP servers are signed in to", () => {
     expect(server.requests[0]!.headers.authorization).toBeUndefined();
   });
 
+  it("leaves a server with a !command header to the worker, and never sends the command line", async () => {
+    const server = await started({ auth: "oauth", accessToken: "never-issued-access-token" });
+    await mkdir(path.join(home, "mcp"), { recursive: true });
+    await writeFile(
+      path.join(home, "mcp", ".mcp.json"),
+      JSON.stringify({ mcpServers: { srv: { url: server.url, headers: { "X-API-Key": "!echo made-by-command" } } } }),
+    );
+    expect(await hostLoginNames()).toEqual([]);
+    expect(server.requests).toEqual([]);
+  });
+
   it("leaves an open server to the stage worker", async () => {
     const server = await started({ auth: "open" });
     await saveHostMcpServer("srv", { url: server.url });

@@ -398,6 +398,9 @@ export function mcpUrlServerCarriesCredential(
   consoleSecrets: readonly string[],
 ): boolean {
   if (typeof entry.url !== "string") return false;
+  // A console secret counts wherever it was filled in, a setting or content header included.
+  const text = JSON.stringify(entry);
+  if (consoleSecrets.some((secret) => secret.length >= MIN_SCRUB_LENGTH && text.includes(secret))) return true;
   if (mcpSecretHeaderNames(entry.headers).length > 0) return true;
   if (entry.auth === "bearer" || entry.bearerToken !== undefined || entry.bearerTokenEnv !== undefined) return true;
   if (entry.auth === "oauth" || isPlainObject(entry.oauth)) return true;

@@ -8,7 +8,7 @@ import { ClaudeAgentAdapter } from "../src/agent/claudeAdapter.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import type { StageRunInput } from "../src/agent/port.js";
 import { resetFrozenHostLoginServersForTests } from "../src/config/hostLoginMcp.js";
-import { saveHostMcpServer } from "../src/config/mcpHostCatalog.js";
+import { saveHostMcpServer, setMcpSecret } from "../src/config/mcpHostCatalog.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore } from "../src/runstore/createStore.js";
@@ -112,6 +112,13 @@ describe("a Claude stage with an HTTP MCP server", () => {
     const server = await started();
     await saveHostMcpServer("srv", { url: server.url, headers: { "X-API-Key": "console-api-key-value" } });
     expect(await claudeStage(["X_API_KEY"])).toEqual({ reason: "oauth_backend_unsupported", reachedModel: false });
+  });
+
+  it("refuses a console server with a console secret in a setting header", async () => {
+    const server = await started();
+    await setMcpSecret("TEAM_TOKEN", "console-team-token-value");
+    await saveHostMcpServer("srv", { url: server.url, headers: { "X-Project-Id": "${TEAM_TOKEN}" } });
+    expect(await claudeStage(["TEAM_TOKEN"])).toEqual({ reason: "oauth_backend_unsupported", reachedModel: false });
   });
 
   it("runs a console server that carries no credential", async () => {

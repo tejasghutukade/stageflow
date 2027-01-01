@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A signed-in server now receives the entry's own `headers`, from stages and agents. Those headers do not follow a redirect to another origin.
 - A `403`, `408`, `429` or `5xx` answer to the sign-in check counts as no answer, not as "needs no sign-in".
 - An MCP connection that fails before the session awaits it no longer raises an unhandled rejection.
+- Not covered: the value a `!command` in a `command` server's `env` produces is not removed from tool results.
 
 ## [0.73.89] - 2026-12-31
 

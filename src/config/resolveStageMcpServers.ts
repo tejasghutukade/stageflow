@@ -853,6 +853,8 @@ function stringHeaders(entry: ResolvedMcpServerConfig): Record<string, string> {
 async function signsIn(name: string, url: string, entry: ResolvedMcpServerConfig): Promise<boolean> {
   if ((await mcpStoredGrantStatus(name)) !== "not_authenticated") return true;
   const headers = stringHeaders(entry);
+  // A "!command" value is the worker's to run: sent from here, the server would receive the command line itself.
+  if (Object.values(headers).some((value) => value.startsWith("!") && !value.startsWith("!!"))) return false;
   return (await mcpServerAsksForSignIn(url, headers)) ?? Object.keys(headers).length === 0;
 }
 
