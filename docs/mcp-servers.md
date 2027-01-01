@@ -58,17 +58,31 @@ Values are write-only. The API, the console and logs show names and "set / not s
 
 Placeholders: `${NAME}` is required; `${NAME:-default}` falls back to `default` when no value is available.
 
+### Which server a secret belongs to
+
+A console secret is bound to the server it was saved for. Stageflow records the **origin** (scheme, host and port) of that server's `url`, and fills the secret only into console entries with that origin, in their own `url`, `headers`, `bearerToken` and `oauth`. A `command` server has no origin: its secret is bound to the server's name and fills that server's `command`, `args`, `env` and `cwd`. A server whose whole `url` is one secret (`${MCP_URL}`) is bound by name the same way.
+
+- A project `.mcp.json` entry cannot use a console server's secret, whatever its URL.
+- A console server on another origin cannot use it either. Two servers on different origins need two secret names.
+- A refused placeholder fails as unresolved, naming the server and the placeholder, never the value.
+- Saving a server with a URL on another origin clears the binding: enter the secret again (it shows as "needed"). A literal token pasted with the new URL counts as entering it.
+- A secret placeholder may not make up part of a URL's host or port.
+- A secret saved before 0.73.89, or set before its server was saved, is bound on first use to the console entries that name it, when they all have one origin. When they disagree it is not filled until only one origin names it. When no console entry names it, agents and Check do not use it.
+- The record is kept as `secretOrigins` beside the server list in `mcp/.mcp.json` (or in the embedder's config store).
+
 ### Who fills `${NAME}`
 
 | Caller | Console secret | Host environment | Notes |
 |--------|:--------------:|:----------------:|-------|
-| **Agent** (a session of an [agent](agents.md)) | yes | only names in `STAGEFLOW_MCP_ENV_ALLOW` | Same rule as Check, so a server that checks green resolves the same way in a session |
-| **Check** (probe) | yes | only names in `STAGEFLOW_MCP_ENV_ALLOW` | |
-| **Pipeline stage** | only names the stage lists in `secrets:` | no (the stage's curated environment only) | A listed console secret fills MCP servers only and is **not** put in the stage environment |
+| **Agent** (a session of an [agent](agents.md)) | into the server it belongs to | only names in `STAGEFLOW_MCP_ENV_ALLOW` | Same rule as Check, so a server that checks green resolves the same way in a session |
+| **Check** (probe) | into the server it belongs to | only names in `STAGEFLOW_MCP_ENV_ALLOW` | |
+| **Pipeline stage** | only names the stage lists in `secrets:`, into the server each belongs to | no (the stage's curated environment only) | A listed console secret fills MCP servers only and is **not** put in the stage environment |
 | **`sf validate`** | placeholders checked, no value read | | A name declared in `secrets:` is accepted when a console secret of that name exists |
 | **Workspace-sourced catalog** (repository-bound stage) | never | never | Such stages never see console servers or secrets |
 
-A console secret **wins** over a Host environment variable of the same name.
+Where a console secret may fill a placeholder, it **wins** over a Host environment variable of the same name.
+
+A secret that belongs to no console server (none names it, and none ever did) is a plain stage secret: a stage that lists it under `secrets:` can fill a project `.mcp.json` entry with it.
 
 `STAGEFLOW_MCP_ENV_ALLOW` is a comma-separated list of exact variable names (`-e STAGEFLOW_MCP_ENV_ALLOW=NOTION_KEY,GITHUB_PAT`). It is the only way the Host's own environment reaches an agent's or probe's MCP servers. Control tokens can never be listed. It is also what lets a provider or cloud credential name be used as a placeholder.
 
@@ -113,6 +127,7 @@ secrets: [LINEAR_TOKEN]   # a console secret, or a registered Host secret
 |------|----------------|
 | Tokens extracted from configs into a `0600` store; configs hold `${NAME}` only | save |
 | Secret values write-only; masked on read; scrubbed from errors and probe output | API, probe |
+| A console secret fills only the server it was saved for ([origin](#which-server-a-secret-belongs-to)) | stage, agent, probe |
 | No link-local / metadata URLs | save, probe, OAuth, resolve |
 | No control-token or (unless allow-listed) provider/cloud credential placeholders | save |
 | Host env reaches MCP only through `STAGEFLOW_MCP_ENV_ALLOW` | agent, probe |
@@ -136,7 +151,7 @@ All routes take the same control token as the rest of `/api`. Names in paths are
 | `DELETE /api/project-mcp/:name` | Remove a console server | 200; 404 `not_found`; 409 `project_defined` |
 | `GET /api/project-mcp/:name/tools` | Tools cached from the last successful connect: `{ name, tools, cachedAt }`, or `tools: null` | 200 |
 | `POST /api/project-mcp/:name/probe` | Check: `{ name, status, error?, tools? }` where status is `connected`, `needs_auth`, `connect_failed`, `unresolved_var`, `invalid_config`, `missing_catalog` or `cancelled`. Times out after 30 s; aborts if the request is dropped | 200 |
-| `GET /api/mcp-secrets` | `{ secrets: [{ name, usedBy }], needed: [{ name, usedBy, set }] }`; `set` is true for a stored secret or a present allow-listed Host variable. Never values | 200 |
+| `GET /api/mcp-secrets` | `{ secrets: [{ name, usedBy }], needed: [{ name, usedBy, set }] }`; `set` is true for a stored secret (not one waiting to be entered again) or a present allow-listed Host variable. Never values | 200 |
 | `PUT /api/mcp-secrets/:name` | Body `{ value }` (string) | 200; 400 `invalid_secret`, `invalid_body` |
 | `DELETE /api/mcp-secrets/:name` | Remove a secret | 200; 404 `not_found` |
 | `GET /api/project-mcp/:name/oauth` | `{ name, status }` | 200; 400 `not_http`, `invalid_server`; 404 `not_found` |
@@ -151,6 +166,7 @@ OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / 
 | You see | Cause and fix |
 |---------|---------------|
 | Check says `unresolved_var` | A `${NAME}` has no value for an agent/probe. Set the secret in the panel, or list a Host variable in `STAGEFLOW_MCP_ENV_ALLOW` |
+| `unresolved_var` says the console secret "is not filled into this entry" | It [belongs to another server](#which-server-a-secret-belongs-to), or its server's URL moved. Enter it again for this server, or use another secret name |
 | Check says `needs_auth` | The server wants OAuth. Use **Sign in** |
 | Check says `connect_failed` | Server unreachable or command failed. For stdio the `command` must exist **inside the container** |
 | Save fails: "provider or cloud credential name" | Rename the variable, or allow-list it |

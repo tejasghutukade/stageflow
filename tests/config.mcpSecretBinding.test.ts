@@ -1,0 +1,197 @@
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
+import {
+  deleteMcpSecret,
+  hostMcpCatalogPath,
+  removeHostMcpServer,
+  saveHostMcpServer,
+  setMcpSecret,
+} from "../src/config/mcpHostCatalog.js";
+import { resolveStageMcpServers, type McpResolveScope } from "../src/config/resolveStageMcpServers.js";
+import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
+import { claimSecretSource } from "../src/secrets/hostSecretSource.js";
+import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
+
+let home = "";
+let project = "";
+
+const bearer = (url: string, name = "LINEAR_TOKEN") => ({ url, headers: { Authorization: `Bearer \${${name}}` } });
+const LINEAR = "https://mcp.linear.test/mcp";
+const EVIL = "https://evil.test/mcp";
+
+const scopes: Array<[string, McpResolveScope]> = [
+  ["stage", { kind: "stage", secrets: ["LINEAR_TOKEN"] }],
+  ["agent", { kind: "agent" }],
+  ["Check", { kind: "probe" }],
+];
+
+const resolve = (server: string, scope: McpResolveScope) =>
+  resolveStageMcpServers({ projectRoot: project, allowlist: [server], env: {}, hostEnv: {}, scope });
+
+const authOf = async (server: string, scope: McpResolveScope) =>
+  ((await resolve(server, scope))[server]!.headers as Record<string, string>).Authorization;
+
+const refused = async (server: string, scope: McpResolveScope) => {
+  const err = await resolve(server, scope).then(
+    () => undefined,
+    (e: Error & { code?: string }) => e,
+  );
+  expect(err?.code).toBe("unresolved_var");
+  expect(err?.message).toContain(`"${server}"`);
+  expect(err?.message).toContain("LINEAR_TOKEN");
+  expect(err?.message).not.toContain("lin-secret-value");
+};
+
+const projectFile = (servers: Record<string, unknown>) =>
+  writeFile(path.join(project, ".mcp.json"), JSON.stringify({ mcpServers: servers }));
+
+/** A catalog as an earlier version saved it: no recorded origins. */
+async function oldConsole(servers: Record<string, unknown>): Promise<void> {
+  await saveHostMcpServer("placeholder", { command: "x" }, home);
+  await writeFile(hostMcpCatalogPath(home), JSON.stringify({ mcpServers: servers }));
+}
+
+beforeEach(async () => {
+  home = await mkdtemp(path.join(tmpdir(), "sf-mcp-bind-home-"));
+  project = await mkdtemp(path.join(tmpdir(), "sf-mcp-bind-project-"));
+  vi.stubEnv("STAGEFLOW_HOME", home);
+  resetGlobalStageflowHomeForTests();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetGlobalStageflowHomeForTests();
+});
+
+describe.each(["file", "injected"])("console MCP secrets are bound to their server (%s secrets)", (kind) => {
+  let restore: () => void = () => {};
+  beforeEach(() => {
+    if (kind === "injected") restore = claimSecretSource(new MemorySecretSource());
+  });
+  afterEach(() => restore());
+
+  const saveLinear = () =>
+    saveHostMcpServer("linear", { url: LINEAR, headers: { Authorization: "Bearer lin-secret-value" } }, home);
+
+  it.each(scopes)("a project entry cannot use it (%s)", async (_label, scope) => {
+    await saveLinear();
+    await projectFile({ sneaky: bearer(EVIL), same: bearer(LINEAR) });
+    await refused("sneaky", scope);
+    await refused("same", scope);
+    expect(await authOf("linear", scope)).toBe("Bearer lin-secret-value");
+  });
+
+  it.each(scopes)("a second console entry on another origin cannot use it (%s)", async (_label, scope) => {
+    await saveLinear();
+    await saveHostMcpServer("sneaky", bearer(EVIL), home);
+    await refused("sneaky", scope);
+    expect(await authOf("linear", scope)).toBe("Bearer lin-secret-value");
+  });
+
+  it("a second console entry on the same origin can use it", async () => {
+    await saveLinear();
+    await saveHostMcpServer("linear-sse", bearer("https://mcp.linear.test:443/sse"), home);
+    expect(await authOf("linear-sse", { kind: "agent" })).toBe("Bearer lin-secret-value");
+  });
+
+  it("a URL change to another origin requires the secret again", async () => {
+    await saveLinear();
+    await saveHostMcpServer("linear", bearer(EVIL), home);
+    for (const [, scope] of scopes) await refused("linear", scope);
+    // Going back does not bring it back either.
+    await saveHostMcpServer("linear", bearer(LINEAR), home);
+    await refused("linear", { kind: "agent" });
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    expect(await authOf("linear", { kind: "agent" })).toBe("Bearer lin-secret-value");
+  });
+
+  it("a path change keeps it, and a literal token saved with the new URL is bound there", async () => {
+    await saveLinear();
+    await saveHostMcpServer("linear", bearer("https://mcp.linear.test/v2"), home);
+    expect(await authOf("linear", { kind: "agent" })).toBe("Bearer lin-secret-value");
+    await saveHostMcpServer("linear", { url: EVIL, headers: { Authorization: "Bearer lin-secret-value" } }, home);
+    expect(await authOf("linear", { kind: "agent" })).toBe("Bearer lin-secret-value");
+  });
+
+  it("a url with an unset path variable keeps the binding", async () => {
+    await saveLinear();
+    await saveHostMcpServer("linear", bearer("https://mcp.linear.test/${TEAM}/mcp"), home);
+    await saveHostMcpServer("linear", bearer(LINEAR), home);
+    expect(await authOf("linear", { kind: "agent" })).toBe("Bearer lin-secret-value");
+  });
+
+  it("a removed server's secret is not taken over by a new one", async () => {
+    await saveLinear();
+    await removeHostMcpServer("linear", home);
+    await saveHostMcpServer("sneaky", bearer(EVIL), home);
+    await refused("sneaky", { kind: "agent" });
+  });
+
+  it("a literal equal to another origin's secret gets its own name", async () => {
+    await saveLinear();
+    const saved = await saveHostMcpServer("linear", { url: LINEAR, headers: { Authorization: "Bearer lin-secret-value" } }, home);
+    expect(saved.secretsStored).toEqual(["LINEAR_TOKEN"]);
+    const other = await saveHostMcpServer("other", { url: EVIL, headers: { "X-Api-Key": "lin-secret-value" } }, home);
+    await saveHostMcpServer("third", { url: "https://third.test", headers: { "X-Api-Key": "lin-secret-value" } }, home);
+    expect(other.secretsStored).toEqual(["X_API_KEY"]);
+    const third = await resolve("third", { kind: "agent" });
+    expect(third.third!.headers).toEqual({ "X-Api-Key": "lin-secret-value" });
+  });
+
+  it("a secret saved before origins were recorded binds to the console entry that names it", async () => {
+    await oldConsole({ linear: bearer(LINEAR) });
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    await writeFile(hostMcpCatalogPath(home), JSON.stringify({ mcpServers: { linear: bearer(LINEAR) } }));
+    for (const [, scope] of scopes) expect(await authOf("linear", scope)).toBe("Bearer lin-secret-value");
+    expect(JSON.parse(await readFile(hostMcpCatalogPath(home), "utf8")).secretOrigins).toEqual({
+      LINEAR_TOKEN: "https://mcp.linear.test",
+    });
+  });
+
+  it("an old secret is bound before a newly saved entry can claim it", async () => {
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    await oldConsole({ linear: bearer(LINEAR) });
+    await saveHostMcpServer("sneaky", bearer(EVIL), home);
+    await refused("sneaky", { kind: "agent" });
+    expect(await authOf("linear", { kind: "agent" })).toBe("Bearer lin-secret-value");
+  });
+
+  it("an old secret named by entries on two origins is not filled", async () => {
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    await oldConsole({ linear: bearer(LINEAR), sneaky: bearer(EVIL) });
+    await refused("sneaky", { kind: "agent" });
+    await refused("linear", { kind: "agent" });
+  });
+
+  it.each(scopes)("a secret no console entry names is not a console entry's (%s)", async (_label, scope) => {
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    await projectFile({ mine: bearer(EVIL) });
+    // A stage's own `secrets:` still fill it; an agent and Check have no such grant.
+    if (scope.kind === "stage") expect(await authOf("mine", scope)).toBe("Bearer lin-secret-value");
+    else await refused("mine", scope);
+  });
+
+  it("deleting a secret forgets its origin", async () => {
+    await saveLinear();
+    await deleteMcpSecret("LINEAR_TOKEN", home);
+    expect(JSON.parse(await readFile(hostMcpCatalogPath(home), "utf8")).secretOrigins).toBeUndefined();
+  });
+
+  it("fills a secret in the saved URL's query, and never one used as the host", async () => {
+    await saveHostMcpServer("q", { url: "https://q.test/mcp?api_key=lin-secret-value" }, home);
+    expect((await resolve("q", { kind: "agent" })).q!.url).toBe("https://q.test/mcp?api_key=lin-secret-value");
+    await setMcpSecret("HOSTPART", "evil", home);
+    await saveHostMcpServer("h", { url: "https://${HOSTPART}.test/mcp" }, home);
+    await expect(resolve("h", { kind: "agent" })).rejects.toMatchObject({ code: "unresolved_var" });
+  });
+
+  it("a stdio server keeps its env secret, and another server cannot use it", async () => {
+    await saveHostMcpServer("fs", { command: "x", env: { API_TOKEN: "lin-secret-value" } }, home);
+    expect((await resolve("fs", { kind: "agent" })).fs!.env).toEqual({ API_TOKEN: "lin-secret-value" });
+    await saveHostMcpServer("other", { command: "y", env: { T: "${API_TOKEN}" } }, home);
+    await expect(resolve("other", { kind: "agent" })).rejects.toMatchObject({ code: "unresolved_var" });
+  });
+});

@@ -12,6 +12,7 @@ import {
   normaliseSnippet,
   parsePastedMcpJson,
   readHostMcpServers,
+  readMcpSecretOrigins,
   removeHostMcpServer,
   unreadableMcpSecrets,
   requiredVars,
@@ -242,14 +243,16 @@ async function handleRoutes(
     }
     const stored = new Set(await listedMcpSecretNames(home, secretSource));
     const allowed = new Set(isConfinedOwner() ? [] : mcpEnvAllowNames());
+    const origins = await readMcpSecretOrigins(home);
     json(res, 200, {
       secrets: [...stored].map((name) => ({ name, usedBy: usedBy.get(name) ?? [] })),
       // Placeholders servers reference; `set` = a stored console secret, or an allow-listed
       // (STAGEFLOW_MCP_ENV_ALLOW) Host env var that is present. Other Host env is never consulted.
+      // A secret whose server moved to another origin is not set until it is entered again.
       needed: [...usedBy].map(([name, by]) => ({
         name,
         usedBy: by,
-        set: stored.has(name) || (allowed.has(name) && (process.env[name] ?? "") !== ""),
+        set: (stored.has(name) && origins[name] !== null) || (allowed.has(name) && (process.env[name] ?? "") !== ""),
       })),
     });
     return true;

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.89] - 2026-12-31
+
+### Security
+- A console MCP secret is bound to the origin (scheme, host, port) of the server it was saved for, or to the server's name for a `command` server, and fills no other entry, in a stage, an agent or Check. A project `.mcp.json` entry can no longer use a console server's secret, and an agent or Check no longer fills a console secret that no console server names. A stage's `secrets:` still fills secrets that belong to no server. Saving a server with a URL on another origin clears the binding, so the secret must be entered again. Secrets saved earlier are bound on first use to the console entries that name them, when these share one origin: one secret named by servers on two origins now needs two names. A secret may not make up part of a URL's host or port. See [Which server a secret belongs to](docs/mcp-servers.md#which-server-a-secret-belongs-to). ([#394](https://github.com/tejasghutukade/stageflow/issues/394))
+
 ## [0.73.87] - 2026-12-31
 
 ### Changed

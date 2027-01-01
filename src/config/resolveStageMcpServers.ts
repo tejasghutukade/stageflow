@@ -10,7 +10,9 @@ import {
   remoteOnlyFields,
   withoutCommandAndEnvFields,
 } from "./mcpRemoteOnly.js";
+import { mcpEntryOrigin, mcpSecretReferences, URL_SECRET_FIELDS, type McpSecretOrigins } from "./mcpSecretOrigins.js";
 import {
+  bindMcpSecretOrigins,
   isMcpHostFailure,
   mcpEnvAllowNames,
   readHostMcpServers,
@@ -86,8 +88,10 @@ export type InspectedMcpCatalog = {
 /**
  * Who is asking. Without a scope only the project `.mcp.json` is visible; with one, servers saved
  * from the console are merged in (console entry wins on a name clash) and secrets are filled by
- * the rules of that scope:
- * - stage:    console secrets whose names the stage declared in `secrets:`, plus the stage env
+ * the rules of that scope. A console secret fills only a console entry of the origin it is bound to
+ * (`mcpSecretOrigins.ts`).
+ * - stage:    console secrets whose names the stage declared in `secrets:`, plus the stage env; a declared
+ *             secret that belongs to no console server also fills a project entry
  * - agent:    console secrets plus Host env names listed in STAGEFLOW_MCP_ENV_ALLOW
  * - probe:    same as agent, so a probe and an agent run resolve one config identically
  * - validate: placeholders are checked but no secret value is ever read into the output
@@ -338,6 +342,7 @@ function interpolateString(
   env: NodeJS.ProcessEnv,
   serverName: string,
   stageId?: string,
+  refused?: ReadonlySet<string>,
 ): string {
   return value.replace(INTERPOLATION_TOKEN, (_match, inner: string) => {
     const withDefault = ENV_VAR_WITH_DEFAULT.exec(inner);
@@ -352,6 +357,12 @@ function interpolateString(
       }
       const stagePart =
         stageId !== undefined ? ` (stage "${stageId}")` : "";
+      if (refused?.has(inner)) {
+        throw new StageMcpError(
+          `Unresolved MCP catalog variable "${inner}" for server "${serverName}"${stagePart}. The console secret of that name is not filled into this entry: it belongs to another server, or must be entered again. A project .mcp.json entry cannot use a console server's secret.`,
+          "unresolved_var",
+        );
+      }
       throw new StageMcpError(
         `Unresolved MCP catalog variable "${inner}" for server "${serverName}"${stagePart}. Declare it in secrets: (use as: env for tokens needed in MCP env) or use \${${inner}:-default}.`,
         "unresolved_var",
@@ -364,30 +375,17 @@ function interpolateString(
   });
 }
 
-function interpolateField(
-  key: string,
-  value: unknown,
-  env: NodeJS.ProcessEnv,
-  serverName: string,
-  stageId?: string,
-): unknown {
+function interpolateField(key: string, value: unknown, fill: (text: string) => string): unknown {
   if ((key === "command" || key === "url" || key === "cwd") && typeof value === "string") {
-    return interpolateString(value, env, serverName, stageId);
+    return fill(value);
   }
   if (key === "args" && Array.isArray(value)) {
-    return value.map((item) =>
-      typeof item === "string"
-        ? interpolateString(item, env, serverName, stageId)
-        : item,
-    );
+    return value.map((item) => (typeof item === "string" ? fill(item) : item));
   }
   if ((key === "env" || key === "headers") && isPlainObject(value)) {
     const copied: Record<string, unknown> = {};
     for (const [field, fieldValue] of Object.entries(value)) {
-      copied[field] =
-        typeof fieldValue === "string"
-          ? interpolateString(fieldValue, env, serverName, stageId)
-          : fieldValue;
+      copied[field] = typeof fieldValue === "string" ? fill(fieldValue) : fieldValue;
     }
     return copied;
   }
@@ -397,11 +395,11 @@ function interpolateField(
 /** Settings the adapter would otherwise fill itself, from the whole Host environment. */
 const ADAPTER_FILLED_FIELDS = ["bearerToken", "oauth", "caFile"] as const;
 
-function interpolateDeep(value: unknown, env: NodeJS.ProcessEnv, serverName: string, stageId?: string): unknown {
-  if (typeof value === "string") return interpolateString(value, env, serverName, stageId);
-  if (Array.isArray(value)) return value.map((item) => interpolateDeep(item, env, serverName, stageId));
+function interpolateDeep(value: unknown, fill: (text: string) => string): unknown {
+  if (typeof value === "string") return fill(value);
+  if (Array.isArray(value)) return value.map((item) => interpolateDeep(item, fill));
   if (!isPlainObject(value)) return value;
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, interpolateDeep(v, env, serverName, stageId)]));
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, interpolateDeep(v, fill)]));
 }
 
 function hasPathSeparator(value: string): boolean {
@@ -461,16 +459,18 @@ function stampSpawnRoot(
   return resolved;
 }
 
+/** Fills `${NAME}` in one field of one entry. */
+type FieldFill = (key: string) => (text: string) => string;
+
 function interpolateServer(
   entry: Record<string, unknown>,
-  env: NodeJS.ProcessEnv,
+  fillOf: FieldFill,
   serverName: string,
   projectRoot: string,
-  stageId?: string,
 ): ResolvedMcpServerConfig {
   const resolved: ResolvedMcpServerConfig = {};
   for (const [key, value] of Object.entries(entry)) {
-    resolved[key] = interpolateField(key, value, env, serverName, stageId);
+    resolved[key] = interpolateField(key, value, fillOf(key));
   }
   return stampSpawnRoot(resolved, projectRoot, serverName);
 }
@@ -525,31 +525,68 @@ function stagePaths(stageEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return artifacts === undefined ? {} : { [STAGEFLOW_STAGE_ARTIFACTS_DIR_ENV]: artifacts };
 }
 
-/** The values `${NAME}` may be filled from, by scope. Console secrets win over Host env. */
-async function envForScope(
+/** What `${NAME}` may be filled from, by scope: `env` for any field, `secrets` only where the binding allows. */
+type ScopeValues = { env: NodeJS.ProcessEnv; secrets: Record<string, string> };
+
+async function valuesForScope(
   scope: McpResolveScope,
   stageEnv: NodeJS.ProcessEnv,
   hostEnv: NodeJS.ProcessEnv,
-): Promise<NodeJS.ProcessEnv> {
+): Promise<ScopeValues> {
   const secrets = await hostSecretsOrThrow();
   // An owner other than the Host's owner reads nothing of this Host: its own console secrets fill its placeholders.
   const confined = scope.kind !== "validate" && isConfinedOwner();
-  if (scope.kind === "stage") {
-    const declared = new Set(scope.secrets);
-    const own = Object.fromEntries(Object.entries(secrets).filter(([n]) => declared.has(n)));
-    return confined ? { ...stagePaths(stageEnv), ...own } : { ...stageEnv, ...own };
-  }
+  if (scope.kind === "stage") return { env: confined ? stagePaths(stageEnv) : stageEnv, secrets };
   const allowed: NodeJS.ProcessEnv = {};
   for (const n of mcpEnvAllowNames(hostEnv)) {
     if (hostEnv[n] !== undefined) allowed[n] = hostEnv[n];
   }
   if (scope.kind === "validate") {
     const names = new Set([...Object.keys(secrets), ...Object.keys(allowed), ...Object.keys(stageEnv)]);
-    return Object.fromEntries([...names].map((n) => [n, VALIDATE_PLACEHOLDER]));
+    return { env: Object.fromEntries([...names].map((n) => [n, VALIDATE_PLACEHOLDER])), secrets: {} };
   }
-  if (confined) return secrets;
   // agent and probe: one rule, so the same config resolves the same way in both.
-  return { ...allowed, ...secrets };
+  return { env: confined ? {} : allowed, secrets };
+}
+
+type EntrySecrets = {
+  /** `env` plus the console secrets this entry may be given. */
+  env: NodeJS.ProcessEnv;
+  /** Console secrets it names and may not be given. */
+  refused: ReadonlySet<string>;
+  /** The origin its url must still have once filled, when a secret goes into it. */
+  origin?: string;
+};
+
+function secretsForEntry(
+  server: string,
+  entry: Record<string, unknown>,
+  origin: McpServerOrigin,
+  values: ScopeValues,
+  bindings: { records: McpSecretOrigins; consoleNames: ReadonlySet<string> },
+  scope: McpResolveScope,
+): EntrySecrets {
+  const names = new Set(Object.keys(values.secrets));
+  const declared = scope.kind === "stage" ? new Set(scope.secrets) : undefined;
+  const own = origin === "console" ? mcpEntryOrigin(server, entry, names, values.env) : undefined;
+  const env: NodeJS.ProcessEnv = { ...values.env };
+  const refused = new Set<string>();
+  let used = false;
+  for (const name of mcpSecretReferences(entry)) {
+    if (!names.has(name) || (declared !== undefined && !declared.has(name))) continue;
+    const record = bindings.records[name];
+    // A stage's own grant still fills a secret that is no console server's.
+    const allowed = origin === "console"
+      ? own !== undefined && record === own
+      : declared !== undefined && record === undefined && !bindings.consoleNames.has(name);
+    if (allowed) {
+      env[name] = values.secrets[name];
+      used = true;
+    } else {
+      refused.add(name);
+    }
+  }
+  return { env, refused, ...(used && own !== undefined ? { origin: own } : {}) };
 }
 
 export type ResolveStageMcpOptions = {
@@ -672,6 +709,28 @@ function assertNoLocalTools(name: string, entry: Record<string, unknown>, filled
   }
 }
 
+/** A binding to the server name (`url:`, its url is itself the secret) has no origin to compare. */
+function hasOrigin(url: string, origin: string): boolean {
+  if (origin.startsWith("url:")) return true;
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+/** Binds what is still unbound, on this first use. Nothing to bind when no secret can be filled. */
+async function secretOriginsOrThrow(values: ScopeValues): Promise<McpSecretOrigins> {
+  const names = Object.keys(values.secrets);
+  if (names.length === 0) return {};
+  try {
+    return await bindMcpSecretOrigins(new Set(names), values.env);
+  } catch (err) {
+    if (isMcpHostFailure(err)) throw new StageMcpError(err.message, err.code);
+    throw err;
+  }
+}
+
 export async function resolveStageMcpServersDetailed(
   options: ResolveStageMcpOptions,
 ): Promise<StageMcpResolution> {
@@ -695,11 +754,16 @@ export async function resolveStageMcpServersDetailed(
   const scope = scopeForResolve(options);
   const catalog = await loadMcpCatalog(options.projectRoot, scope ? { scope } : {});
   assertMcpAllowlistKnown(catalog.servers, allowlist);
-  const env: NodeJS.ProcessEnv = scope
-    ? await envForScope(scope, options.env, options.hostEnv ?? process.env)
-    : isConfinedOwner()
-      ? stagePaths(options.env)
-      : options.env;
+  const values: ScopeValues = scope
+    ? await valuesForScope(scope, options.env, options.hostEnv ?? process.env)
+    : { env: isConfinedOwner() ? stagePaths(options.env) : options.env, secrets: {} };
+  const consoleServers = Object.fromEntries(
+    Object.entries(catalog.servers).filter(([name]) => catalog.origins[name] === "console"),
+  );
+  const bindings = {
+    records: await secretOriginsOrThrow(values),
+    consoleNames: new Set(Object.values(consoleServers).flatMap((entry) => [...mcpSecretReferences(entry)])),
+  };
   const servers: ResolvedMcpServers = {};
   const origins: Record<string, McpServerOrigin> = {};
   const setups: Record<string, McpSetup> = {};
@@ -724,13 +788,29 @@ export async function resolveStageMcpServersDetailed(
       assertNoLocalTools(name, entry, false);
     }
     const passed = remoteOnly ? remoteOnlyFields(entry) : localToolsOff ? withoutCommandAndEnvFields(entry) : entry;
-    servers[name] = interpolateServer(passed, env, name, options.projectRoot, options.stageId);
+    const own = scope
+      ? secretsForEntry(name, passed, origins[name]!, values, bindings, scope)
+      : { env: values.env, refused: new Set<string>() };
+    const isUrl = typeof passed.url === "string";
+    // A URL entry gets its secrets in its url, headers and sign-in fields only.
+    const fillOf: FieldFill = (key) => {
+      const takesSecrets = !isUrl || (URL_SECRET_FIELDS as readonly string[]).includes(key);
+      return (text) =>
+        interpolateString(text, takesSecrets ? own.env : values.env, name, options.stageId, own.refused);
+    };
+    servers[name] = interpolateServer(passed, fillOf, name, options.projectRoot);
     if (localToolsOff && !remoteOnly) {
       // With local tools off the adapter gets no `${NAME}` to fill, so the scope's rules hold for these too.
       for (const field of ADAPTER_FILLED_FIELDS) {
         const value = servers[name]![field];
-        if (value !== undefined) servers[name]![field] = interpolateDeep(value, env, name, options.stageId);
+        if (value !== undefined) servers[name]![field] = interpolateDeep(value, fillOf(field));
       }
+    }
+    if (isUrl && own.origin !== undefined && !hasOrigin(String(servers[name]!.url), own.origin)) {
+      throw new StageMcpError(
+        `Unresolved MCP catalog variable in "url" for server "${name}": the filled url leaves the server its console secrets belong to`,
+        "unresolved_var",
+      );
     }
     // Again on the filled values: a secret may hold what the entry did not.
     if (remoteOnly) assertRemoteOnly(name, servers[name]!, true);

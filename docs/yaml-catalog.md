@@ -830,7 +830,7 @@ Pass MCP servers (from the project `.mcp.json` and servers saved in the console,
 
 `mcp` is a list of server names or a map of server name to tool names. A list means every tool of those servers. A map names the only tools of that server. A tool list whose only entry is `"*"` means every tool of that server, the same as naming the server in a list. An empty tool list is invalid (`stage.invalid_mcp`), as is a bare string. `sf validate` checks server names and shape and does not connect. It accepts a tool name it has not seen.
 
-Interpolation resolves against the **stage's curated environment** (not the Host ambient env), plus any console secret the stage lists under `secrets:` (a console secret fills MCP servers only and is never put in the stage environment; see [MCP servers](mcp-servers.md#from-a-pipeline-stage)). Default MCP connect timeout is **30s**. Missing catalog `command` binaries on `PATH` fail validate with a distinct error. See [migration-stage-environment.md](migration-stage-environment.md).
+Interpolation resolves against the **stage's curated environment** (not the Host ambient env), plus any console secret the stage lists under `secrets:` (a console secret fills MCP servers only, only the server it [belongs to](mcp-servers.md#which-server-a-secret-belongs-to), and is never put in the stage environment; see [MCP servers](mcp-servers.md#from-a-pipeline-stage)). Default MCP connect timeout is **30s**. Missing catalog `command` binaries on `PATH` fail validate with a distinct error. See [migration-stage-environment.md](migration-stage-environment.md).
 
 ```yaml
 stages:
