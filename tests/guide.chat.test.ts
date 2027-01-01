@@ -309,6 +309,42 @@ describe("stageflow guide", () => {
     expect(stored?.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
   });
 
+  it("keeps the typed message when Stop arrives while the thread is still being read", async () => {
+    const memory = new MemoryDraftStore();
+    let release = () => {};
+    let gate: Promise<void> | undefined;
+    const drafts = createDraftsHost({
+      hostOwner: LOCAL_OWNER,
+      store: {
+        get: async (...args) => {
+          const held = gate;
+          gate = undefined;
+          await held;
+          return memory.get(...args);
+        },
+        put: (...args) => memory.put(...args),
+        delete: (...args) => memory.delete(...args),
+        list: (...args) => memory.list(...args),
+      },
+    }).current();
+    const host = createWorkshopOperatorHost([{ type: "echo" }]);
+    const thread = await createGuideThread(drafts);
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const turn = (async () => {
+      for await (const _frame of guideChat.streamTurn({ host, threadId: thread.id, text: "kept", drafts })) {
+        // drain
+      }
+    })();
+    expect(guideChat.abortTurn(thread.id)).toBe(true);
+    release();
+    await turn;
+
+    const stored = await readGuideThread(thread.id, drafts);
+    expect(stored?.messages.map((message) => [message.role, message.text])).toEqual([["user", "kept"]]);
+  });
+
   it("round-trips model through parseGuideThread and setGuideThreadModel", async () => {
     storeRoot = await mkdtemp(path.join(tmpdir(), "sf-guide-"));
     const thread = await createGuideThread(storeRoot);

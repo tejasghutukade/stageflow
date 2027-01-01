@@ -160,7 +160,6 @@ export function createGuideChat(): GuideChat {
       try {
         record = await readGuideThread(input.threadId, drafts);
         if (!record) throw new GuideError("guide.not_found", 404);
-        if (turnAbort.signal.aborted) return;
         const threadId = record.id;
         const now = new Date().toISOString();
         const attachmentMeta = attachments.map(({ name, size, mediaType }) => ({ name, size, mediaType }));
@@ -187,6 +186,8 @@ export function createGuideChat(): GuideChat {
         );
         if (!saved) throw new GuideError("guide.not_found", 404);
         const sessionModel = saved.model;
+        // Stopped before the model was asked: the message stays, and nothing is sent.
+        if (turnAbort.signal.aborted) return;
 
         const queue = createFrameQueue();
         live = queue;
