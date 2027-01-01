@@ -2,6 +2,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
 import { createRunCatalog } from "./catalog/runCatalog";
 import { RunCatalogProvider } from "./catalog/useRunCatalog";
 import { setHostInfoForTests, type HostInfo, type HostProfile } from "./hostInfo";
@@ -61,6 +62,20 @@ describe("Help and account menu", () => {
     const container = await render(rail, profile ? { profile } : {});
     expect(menuButton(container)).toBeNull();
     expect(guide(container)).not.toBeNull();
+  });
+});
+
+describe("the workspace name", () => {
+  it("is the profile's in the console's rail header and command palette", async () => {
+    window.location.hash = "#/inbox";
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    setHostInfoForTests({ ...BASE, profile: { workspaceName: "Acme research" } });
+    const container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    await act(async () => root?.render(createElement(App)));
+    expect(container.querySelector("nav")?.textContent).toContain("Acme research");
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true })));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Acme research");
   });
 });
 
