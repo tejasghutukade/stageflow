@@ -120,7 +120,7 @@ export function createEvalGate(options: {
       return { allow: false, reason: text };
     }
 
-    if (requiresAskFirst(definition, call.tool, options.projectRoot)) {
+    if (call.askFirst || requiresAskFirst(definition, call.tool, options.projectRoot)) {
       if (policy.approvals === "deny") return refuse("denied", APPROVAL_NOT_GRANTED(call.tool));
       if (policy.approvals === "record_only" || !kind.readOnly) return refuse("would_ask_first", APPROVAL_NOT_GRANTED(call.tool));
     }

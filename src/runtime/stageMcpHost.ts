@@ -46,7 +46,8 @@ import {
   resolveStageMcpServersDetailed,
 } from "../config/resolveStageMcpServers.js";
 import { originHeaderFetch } from "../config/mcpHttp.js";
-import { mcpSecretHeaderNames } from "../config/mcpRedaction.js";
+import { mcpSecretHeaderNames, scrubText } from "../config/mcpRedaction.js";
+import { hostMcpToolPolicy } from "../agent/mcpToolGate.js";
 import type { StageMcpTools } from "../types/stage.js";
 import type { DerivedBindingKind } from "./stageRoots.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
@@ -79,6 +80,7 @@ export type StageMcpUpstreamTool = {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
 };
 
 export type StageMcpUpstream = {
@@ -380,6 +382,7 @@ async function hostLoginList(
           name: tool.name,
           ...(tool.description !== undefined ? { description: tool.description } : {}),
           ...(tool.inputSchema !== undefined ? { inputSchema: tool.inputSchema as Record<string, unknown> } : {}),
+          ...(tool.annotations !== undefined ? { annotations: tool.annotations as Record<string, unknown> } : {}),
         })),
       };
     }),
@@ -612,8 +615,14 @@ export async function serveStageMcpList(input: {
       return failed("mcp_tool_missing", "mcp_tool_missing");
     }
     const secrets = await grantSecrets(server);
+    const policy = await stageMcpAttempt(() =>
+      hostMcpToolPolicy(server.name, listed.tools.map((tool) => ({
+        ...tool,
+        ...(tool.description !== undefined ? { description: scrubText(tool.description, secrets) } : {}),
+      }))));
     for (const tool of listed.tools) {
       if (!stageMcpToolPermitted(input.stage, server.name, tool.name)) continue;
+      if (policy(tool.name).verdict.state === "off") continue;
       const description = tool.description !== undefined ? stripText(tool.description, secrets) : undefined;
       tools.push({
         server: server.name,
@@ -639,6 +648,8 @@ export async function serveStageMcpCall(input: {
   if (input.signal.aborted) return cancelled();
   const server = input.frozen.find((item) => item.name === input.server);
   if (!server || !stageMcpToolPermitted(input.stage, input.server, input.tool)) return denied();
+  const { refusal } = (await stageMcpAttempt(() => hostMcpToolPolicy(server.name)))(input.tool);
+  if (refusal) return failed(refusal.error, refusal.message);
   noteFeatureUsed("mcp");
   prepareMcpOAuth();
   if (input.signal.aborted) return cancelled();

@@ -26,6 +26,7 @@ import {
   capOpenRouterOutput,
   openRouterOverrideMaxTokens,
 } from "./openRouterOutputCap.js";
+import { createMcpCallBudget, type McpCallBudget } from "./mcpCallBudget.js";
 import { attachIsolatedMcp, type IsolatedMcpAttach } from "./piIsolatedMcp.js";
 import { createMcpResultStripExtension, mcpSessionSecrets } from "./mcpResultStripExtension.js";
 import { assemblePiSessionLoader, createPiSessionContext, mcpExtensionTools } from "./piSessionAssembly.js";
@@ -58,6 +59,8 @@ export type SessionToolSpec = {
    */
   names: string[];
   custom: ToolDefinition[];
+  /** The `custom` tools that call an MCP server, so they count against the call limit. */
+  mcpTools?: readonly string[];
   /**
    * Required: every built-in name is bound to this executor whether or not `names` lists it, so no session ever gets
    * Pi's own Host-side file and shell tools. A session with none passes a refusing executor.
@@ -117,7 +120,14 @@ export type SessionStepInput = {
   /** Provider extension paths, from `prepareProviderForSession`. The caller owns their restore. */
   extensionPaths?: string[];
   skillPaths?: string[];
-  mcp?: { servers: ResolvedMcpServers | undefined };
+  mcp?: {
+    servers: ResolvedMcpServers | undefined;
+    /** Whether an Ask tool can be put to a person. `asks` then says which calls the caller's gate has to ask about. */
+    canAsk?: boolean;
+    onAttached?: (asks: (toolName: string) => boolean) => void;
+    /** The caller's own tools call MCP servers too (`mcpTools`), with or without servers here. */
+    hostTools?: boolean;
+  };
   /** The tools, built once the loader has loaded (MCP tool names are known only then). A string is a refusal. */
   tools: (context: SessionToolsContext) => Promise<SessionToolSpec | string> | SessionToolSpec | string;
   /** Called once the model runtime is open, before anything else (a runtime API key, for example). May throw. */
@@ -172,6 +182,8 @@ export type SessionStep = {
   run(step: SessionStepRun, options?: { signal?: AbortSignal }): Promise<SessionStepResult>;
   /** Aborts the running turn. Tools see the abort through their signal. */
   abort(): Promise<void>;
+  /** Starts the MCP call limit over, for a caller that limits each turn rather than the session. */
+  resetMcpCalls(): void;
   /** Abort (bounded), dispose and stop MCP. Safe to call twice. */
   shutdown(): Promise<void>;
 };
@@ -189,6 +201,13 @@ type PiAssistantUsage = {
   cacheWrite: number;
   cost?: { total?: number };
 };
+
+/** The MCP calls already answered in the transcript. */
+function mcpCallsIn(sessionManager: SessionManager, isMcpTool: (name: string) => boolean): number {
+  const entries = (sessionManager.getBranch?.() ?? []) as ReadonlyArray<{ type?: string; message?: { role?: string; toolName?: string } }>;
+  return entries.filter((entry) =>
+    entry.type === "message" && entry.message?.role === "toolResult" && isMcpTool(entry.message.toolName ?? "")).length;
+}
 
 /** Add one assistant message's usage and cost (as pi-ai reports it) to a ledger. Other messages are ignored. */
 export function addAssistantMessageUsage(usage: StageUsage, message: unknown): void {
@@ -257,7 +276,9 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
   try {
     await input.onModelRuntime?.(modelRuntime);
     const servers = input.mcp?.servers;
-    attached = await attachIsolatedMcp(servers, { owner: input.owner });
+    attached = await attachIsolatedMcp(servers, { owner: input.owner, canAsk: input.mcp?.canAsk === true });
+    const asks = attached.asks;
+    if (asks) input.mcp?.onAttached?.(asks);
     const sessionContext = createPiSessionContext({
       workingState: input.context.workingState,
       ...(input.context.independence !== undefined ? { independence: input.context.independence } : {}),
@@ -274,13 +295,33 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
           }),
         }]
       : [];
+    const hostMcpTools = new Set<string>();
+    const isMcpTool = (name: string) =>
+      hostMcpTools.has(name) || (mcpLoader !== undefined && mcpExtensionTools(mcpLoader).includes(name));
+    // A session that resumes has made the calls its transcript holds.
+    let mcpCalls: McpCallBudget | undefined;
+    const callLimit: InlineExtension = {
+      name: "stageflow-mcp-call-limit",
+      factory: (pi) => {
+        pi.on("tool_call", async (event) => {
+          if (!isMcpTool(event.toolName)) return undefined;
+          mcpCalls ??= createMcpCallBudget(undefined, mcpCallsIn(input.sessionManager, isMcpTool));
+          const reason = mcpCalls.take();
+          return reason === undefined ? undefined : { block: true, reason };
+        });
+      },
+    };
     const assembled = await assemblePiSessionLoader({
       cwd: input.cwd,
       agentDir: input.agentDir,
       context: sessionContext,
       systemPrompt: input.systemPrompt,
       ...(input.systemPromptIncludesGuidance === true ? { systemPromptIncludesGuidance: true } : {}),
-      leadingExtensions: [...stripping, ...(input.leadingExtensions?.(contextWiring) ?? [])],
+      leadingExtensions: [
+        ...stripping,
+        ...(attached.extensionFactories !== undefined || input.mcp?.hostTools === true ? [callLimit] : []),
+        ...(input.leadingExtensions?.(contextWiring) ?? []),
+      ],
       attached,
       ...(input.extensionPaths !== undefined && input.extensionPaths.length > 0
         ? { additionalExtensionPaths: input.extensionPaths }
@@ -315,6 +356,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       await cleanup();
       return fail({ kind: "tools_rejected", message: spec });
     }
+    for (const name of spec.mcpTools ?? []) hostMcpTools.add(name);
     // Pi keeps each built-in's allowlist slot but runs the last custom tool with the same name; caller customs must follow builtins.
     const { executor, env, readonlyDir, missingFileGuidance, workspaceLabel, missingFileHint } = spec.builtins;
     const customTools: ToolDefinition[] = [
@@ -449,6 +491,10 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
         }
       },
       abort: () => live.abort(),
+      resetMcpCalls() {
+        mcpCalls ??= createMcpCallBudget();
+        mcpCalls.reset();
+      },
       async shutdown() {
         if (closed) return;
         closed = true;

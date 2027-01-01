@@ -259,6 +259,8 @@ export type ProjectMcpCatalogEntry = {
   tools: string[];
   /** True only for a console-origin server whose stored status is authenticated. */
   usableByStages: boolean;
+  /** Tools that are new or changed and so off. Absent when there are none. */
+  needsApproval?: number;
 };
 
 export type ProjectMcpCatalogListStatus = "ok" | "missing_catalog" | "invalid_config";
@@ -311,6 +313,10 @@ export async function listProjectMcpCatalog(
     }
     for (const row of servers) {
       row.tools = cachedToolNames(row.name);
+      // Imported here: the tool settings resolve entries with this module.
+      const { mcpToolsNeedingApproval } = await import("./mcpToolSettings.js");
+      const waiting = await mcpToolsNeedingApproval(projectRoot, row.name).catch(() => 0);
+      if (waiting > 0) row.needsApproval = waiting;
       if (row.transport === "http") {
         const stored = await mcpStoredGrantStatus(row.name);
         if (stored !== "unavailable") row.authStatus = stored;

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.96] - 2027-01-01
+
+### Security
+- Each MCP tool is **Allow**, **Ask** or **Off**, and Stageflow keeps a digest of what was approved (name, description, input schema, annotations). A tool a server adds or changes afterwards is Off until it is set again. Settings → Project MCP → Tools, and `GET`/`PUT /api/project-mcp/:name/tools`. **Upgrade note:** a server already configured keeps its tools: what it lists the first time after upgrading is approved. Claude stages and `cursor/...` models are not covered. See [Tool permissions](docs/mcp-servers.md#tool-permissions). ([#400](https://github.com/tejasghutukade/stageflow/issues/400))
+- MCP sampling is switched off explicitly: a server cannot ask the Host to call a model.
+
+### Changed
+- **Behaviour change:** a server newly added from the console or API starts with every tool on **Ask** and `exposeResources: false`. A pipeline stage cannot run its tools until they are allowed.
+- **Behaviour change:** one Pi stage attempt, or one agent turn, may make 100 MCP calls; later calls are refused. `STAGEFLOW_MCP_CALL_LIMIT` changes the limit.
+- **Behaviour change:** in an agent session a tool held by an entry's `approveTools` is now put to a person, as `approvals.ask_first` is. It used to be refused. Stages still refuse it.
+- A tool hidden by an entry's `includeTools` or `excludeTools` is filtered by Stageflow instead of by the MCP adapter, so a server's cached tool list is read again once after upgrading.
+- `PUT /api/project-mcp/:name` and import keep `includeTools`, `excludeTools`, `approveTools` and `exposeResources`; they used to drop them. A save that does not name them keeps the saved ones, and one that names an invalid value is `invalid_server`.
+- The console server list (`mcp/.mcp.json`, or `stores.config`) now also holds the tool records (`toolPins`), and is written when a server first lists its tools, project servers included.
+- Every session with MCP servers now reads the console server list, so a corrupt one also fails a repository-bound stage.
+- `GET /api/project-mcp/:name/tools` gives each tool's setting, and `GET /api/project-mcp` counts tools needing approval (`needsApproval`).
+
 ## [0.73.95] - 2027-01-01
 
 ### Added

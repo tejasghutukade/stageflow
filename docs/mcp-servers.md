@@ -151,6 +151,37 @@ On a `url` server's connection, what a request carried (its headers, its `Author
 
 This covers agents and Pi stages. **Claude stages do not redact MCP tool results:** what a server echoes there, including a header or token it was sent, reaches the model, the transcript and the log as sent. One case is refused: for the local owner, a console `url` server with no `Authorization` header that carries a credential (a header other than the content and setting ones above, `auth` or `bearerToken`, or a secret in the `url`) fails a Claude stage with `oauth_backend_unsupported`, as a signed-in server does. Use the Pi backend for it. Other servers run, project and workspace ones with credentials included.
 
+## Tool permissions
+
+A server's tool names, descriptions and input schemas are text the server wrote, and they reach the model. Stageflow keeps what was approved, and each tool is set to one of:
+
+| Setting | Agent | Pipeline stage |
+|---------|-------|----------------|
+| **Allow** | Runs (the agent's `approvals.ask_first` still applies) | Runs |
+| **Ask** | A person approves each call, as for `approvals.ask_first` | Does not run; the call returns an error that says why |
+| **Off** | Not given to the model | Not given to the model |
+
+Set them in **Settings → Project MCP → Tools**, or with `PUT /api/project-mcp/:name/tools` (needs the `manage` scope).
+
+**What is approved.** For each tool a digest of its name, description, input schema and annotations. A tool the server adds, or one whose digest changes, is **Off** until someone sets it again; the list shows it as needing approval. A change the server announces during a session applies from the next call. The first call after a change may still show the model the approved text, and is refused.
+
+**Where the starting setting comes from.**
+
+- A server you **add** from the console or API starts with every tool it first lists on **Ask**, and offers no resources (`exposeResources: false`). A pipeline stage gets nothing from it until you allow its tools.
+- A server that was already configured, and every project `.mcp.json` server, has what it lists the first time after this version approved as **Allow**. Everything later is compared with that. A project entry is told apart by its name and its URL or command, so changing those starts a new record.
+
+**Resources** are tools named `read_<resource>` and follow the same rules. Their digest covers the name, description and URI. Set `"exposeResources": true` on an entry to offer them; those of a server added this way then wait for approval.
+
+**Server entry rules.** `includeTools`, `excludeTools` and `approveTools` (`true`, or a list) on an entry still apply. They only restrict: a tool they hide or hold cannot be loosened by its setting, and the list says so. Saving a console server keeps them, unless the new config names them. In an agent session `approveTools` now asks a person, where it used to refuse.
+
+**Call limit.** One stage attempt, or one agent turn, may make 100 MCP calls (`STAGEFLOW_MCP_CALL_LIMIT`, a positive integer). Further calls are refused.
+
+**Sampling is off.** A server cannot ask the Host to call a model.
+
+The records are kept with the console's server list (`mcp/.mcp.json`, or `stores.config`), per owner. Removing a console server removes its record.
+
+**Not covered:** [Claude stages](#credentials-in-tool-results) and `cursor/...` models connect to servers themselves, so these settings, the digests and the call limit do not apply to them.
+
 ## Using servers
 
 ### From an agent
@@ -202,12 +233,13 @@ All routes take the same control token as the rest of `/api`. Names in paths are
 
 | Method and path | Purpose | Statuses |
 |-----------------|---------|----------|
-| `GET /api/project-mcp` | List servers: `{ status: ok \| missing_catalog \| invalid_config, servers: [{ name, transport: stdio \| http, origin: project \| console }] }` | 200 |
+| `GET /api/project-mcp` | List servers: `{ status: ok \| missing_catalog \| invalid_config, servers: [{ name, transport: stdio \| http, origin: project \| console, needsApproval? }] }` | 200 |
 | `POST /api/project-mcp/import` | Paste JSON: body `{ json }` (or the map itself). Returns `{ added, secretsStored, errors: [{ name, error }] }` | 200; 400 `invalid_body`, `invalid_server`, `reserved_name` |
 | `GET /api/project-mcp/:name` | Read one console server, secrets masked (`••••`) | 200; 404 `not_found` (project-defined servers cannot be read back) |
 | `PUT /api/project-mcp/:name` | Create or replace: body `{ config }`. Returns `{ name, secretsStored }` | 200; 400 `invalid_body`, `invalid_server`, `reserved_name`, `invalid_secret` |
 | `DELETE /api/project-mcp/:name` | Remove a console server: `{ name, message? }`; `message` says what to remove at the provider | 200; 404 `not_found`; 409 `project_defined` |
-| `GET /api/project-mcp/:name/tools` | Tools cached from the last successful connect: `{ name, tools, cachedAt }`, or `tools: null` | 200 |
+| `GET /api/project-mcp/:name/tools` | `{ name, tools, cachedAt? }`, or `tools: null` when the server has not listed anything. Each tool: `name` (the name to grant), `description`, and once listed `tool` (the server's own name), `state` (`allow`, `ask`, `off`), `needsApproval` (`new` or `changed`) and `heldByConfig` | 200 |
+| `PUT /api/project-mcp/:name/tools` | Body `{ tools: { "<tool>": "allow" \| "ask" \| "off" } }`. Approves each named tool as last listed and returns the list | 200; 400 `invalid_body`, `tool_not_listed`; 404 `not_found` |
 | `POST /api/project-mcp/:name/probe` | Check: `{ name, status, error?, tools? }` where status is `connected`, `needs_auth`, `connect_failed`, `unresolved_var`, `invalid_config`, `missing_catalog` or `cancelled`. Times out after 30 s; aborts if the request is dropped | 200 |
 | `GET /api/mcp-secrets` | `{ secrets: [{ name, usedBy }], needed: [{ name, usedBy, set }] }`; `set` is true for a stored secret (not one waiting to be entered again) or a present allow-listed Host variable. Never values | 200 |
 | `PUT /api/mcp-secrets/:name` | Body `{ value }` (string) | 200; 400 `invalid_secret`, `invalid_body` |

@@ -82,7 +82,7 @@ describe("project MCP write routes", () => {
       tools: [],
       usableByStages: false,
     }]);
-    expect((await call("GET", "/api/project-mcp/docs")).body.config).toEqual({ url: "https://docs.test/mcp" });
+    expect((await call("GET", "/api/project-mcp/docs")).body.config).toEqual({ url: "https://docs.test/mcp", exposeResources: false });
     expect((await call("DELETE", "/api/project-mcp/docs")).status).toBe(200);
     expect((await call("DELETE", "/api/project-mcp/docs")).status).toBe(404);
   });

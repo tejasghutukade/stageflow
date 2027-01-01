@@ -27,6 +27,10 @@ MCP tools on the Host act on the Host's own project (the directory `sf ui` or `s
 
 Agent sessions, probes and pipeline stages all connect their servers at the start. In agents and Pi stages, credentials a server echoes are replaced with `[redacted]` in its tool results. Claude stages do not redact MCP tool results. A URL server gets the Host OAuth credential store when that store can be prepared (`$STAGEFLOW_HOME/secrets/mcp-oauth.key`). Sign-in itself is the REST or console flow below.
 
+## Tool permissions
+
+Each tool of a server is Allow, Ask or Off. A pipeline stage runs Allow tools only; an agent asks a person before an Ask tool. A server added from the console or REST starts with every tool on Ask, so a stage that needs it fails its calls until the user allows them. A tool the server adds or changes later is Off until approved again. Allowing a tool widens what unattended stages can do: ask the user before you set one. Claude stages and `cursor/...` models are not covered.
+
 ## There is no CLI and no MCP write
 
 Nothing in `sf` and nothing in the MCP tool list can add, replace, or remove a project MCP server, set an MCP secret, or run MCP OAuth. The MCP tools stop at `list_catalog` with `kind: mcp_servers` and `probe_project_mcp`.
@@ -54,7 +58,8 @@ A server entry has exactly one of `command` (stdio) or `url` (`http://` or `http
 | Add or replace a console server | `PUT /api/project-mcp/<name>` with body `{ "config": { …entry… } }` |
 | Remove a console server | `DELETE /api/project-mcp/<name>` |
 | Import several | `POST /api/project-mcp/import` with a `.mcp.json` object, `{ "mcpServers": { … } }`, or `{ "json": <that object> }` |
-| Cached tool names | `GET /api/project-mcp/<name>/tools` (`tools: null` when nothing is cached) |
+| Tools and their settings | `GET /api/project-mcp/<name>/tools` (`tools: null` when nothing is listed) |
+| Set tools to Allow, Ask or Off | `PUT /api/project-mcp/<name>/tools` with body `{ "tools": { "<tool>": "allow" } }` |
 | Probe | `POST /api/project-mcp/<name>/probe` |
 
 `PUT` returns `{ name, secretsStored }`. `secretsStored` is the list of secret names created from literal tokens in the config. The response does not contain the values.

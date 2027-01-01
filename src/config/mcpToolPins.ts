@@ -1,0 +1,183 @@
+/**
+ * Allow, Ask or Off per MCP tool, and what of a tool was approved. A tool's name, description, input schema and
+ * annotations are text the server wrote: one that is new, or differs from what was approved, is Off until a person
+ * sets it again. Pure; `mcpHostCatalog` keeps the records, beside the console's server list.
+ */
+import { canonicalJson, sha256Hex } from "../util/canonicalJson.js";
+
+export type McpToolState = "allow" | "ask" | "off";
+
+export const MCP_TOOL_STATES: readonly McpToolState[] = ["allow", "ask", "off"];
+
+/** One tool as a server lists it. A resource is the tool the adapter makes of it, with its `uri`. */
+export type McpListedTool = {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+  annotations?: unknown;
+  uri?: string;
+};
+
+/** `shown` leaves out the annotations, which the adapter's cache does not keep and the model is not given. */
+export type McpToolDigest = { full: string; shown: string };
+
+export type McpSeenTool = McpToolDigest & { description?: string };
+
+/** What was approved and what was last listed. */
+export type McpPinSection = {
+  approved: Record<string, McpToolDigest>;
+  seen: Record<string, McpSeenTool>;
+};
+
+export type McpPinKind = "tools" | "resources";
+
+export type McpServerPins = {
+  /** Set on a server newly added from the console or API: what it lists first is Ask, not Allow. */
+  initial?: "ask";
+  tools?: McpPinSection;
+  resources?: McpPinSection;
+  approveTools?: string[];
+  excludeTools?: string[];
+};
+
+export type McpToolPins = Record<string, McpServerPins>;
+
+export type McpToolVerdict = { state: McpToolState; pending?: "new" | "changed" };
+
+export type McpListing = { tools: readonly McpListedTool[]; resources?: readonly McpListedTool[] };
+
+const own = <T>(record: Record<string, T> | undefined, name: string): T | undefined =>
+  record !== undefined && Object.hasOwn(record, name) ? record[name] : undefined;
+
+/** The adapter's name for the tool that reads a resource. */
+export function resourceToolName(resource: string): string {
+  let result = resource.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "").toLowerCase();
+  if (!result || /^\d/.test(result)) result = `resource${result ? `_${result}` : ""}`;
+  return `read_${result}`;
+}
+
+/** The digest of every entry a server lists under one name; usually there is one. */
+export function toolDigest(entries: readonly McpListedTool[]): McpToolDigest {
+  const of = (full: boolean) =>
+    sha256Hex(canonicalJson(entries.map((tool) => ({
+      name: tool.name,
+      description: tool.description ?? "",
+      inputSchema: tool.inputSchema,
+      uri: tool.uri,
+      ...(full ? { annotations: tool.annotations } : {}),
+    })).map((entry) => canonicalJson(entry)).sort()));
+  return { full: of(true), shown: of(false) };
+}
+
+function seenOf(listed: readonly McpListedTool[]): Record<string, McpSeenTool> {
+  const byName = new Map<string, McpListedTool[]>();
+  for (const tool of listed) byName.set(tool.name, [...(byName.get(tool.name) ?? []), tool]);
+  return Object.fromEntries([...byName].map(([name, entries]) => {
+    const description = entries[0]!.description;
+    return [name, { ...toolDigest(entries), ...(description !== undefined ? { description } : {}) }];
+  }));
+}
+
+function listSection(record: McpServerPins, kind: McpPinKind, listed: readonly McpListedTool[]): McpServerPins {
+  const seen = seenOf(listed);
+  const section = record[kind];
+  if (section !== undefined) return { ...record, [kind]: { approved: section.approved, seen } };
+  const approved = Object.fromEntries(Object.entries(seen).map(([name, { full, shown }]) => [name, { full, shown }]));
+  return {
+    ...record,
+    [kind]: { approved, seen },
+    ...(record.initial === "ask" && listed.length > 0
+      ? { approveTools: [...new Set([...(record.approveTools ?? []), ...Object.keys(seen)])] }
+      : {}),
+  };
+}
+
+/**
+ * `record` after a server listed `listing`. The first listing of a server is what gets approved; later ones only say
+ * what is there now. A server that has listed no resources by then has none approved.
+ */
+export function withListing(record: McpServerPins | undefined, listing: McpListing): McpServerPins {
+  const current = record ?? {};
+  const tools = listSection(current, "tools", listing.tools);
+  if (listing.resources === undefined && tools.resources !== undefined) return tools;
+  return listSection(tools, "resources", listing.resources ?? []);
+}
+
+function sectionOf(record: McpServerPins, name: string): McpPinSection | undefined {
+  const resources = record.resources;
+  return own(resources?.seen, name) ?? own(resources?.approved, name) ? resources : record.tools;
+}
+
+/** `withListing` for a listing that holds no resources and says nothing about them. */
+export function withTools(record: McpServerPins | undefined, tools: readonly McpListedTool[]): McpServerPins {
+  return listSection(record ?? {}, "tools", tools);
+}
+
+/** The digest approved for `name`. Undefined for a server that has not listed anything yet. */
+export function approvedDigest(record: McpServerPins | undefined, name: string): McpToolDigest | undefined {
+  return record === undefined ? undefined : own(sectionOf(record, name)?.approved, name);
+}
+
+/** What `record` says about `name`, before the entry's own rules, which can only restrict it further. */
+export function toolVerdict(record: McpServerPins | undefined, name: string): McpToolVerdict {
+  const section = record === undefined ? undefined : sectionOf(record, name);
+  if (record === undefined || section === undefined) return { state: record?.initial === "ask" ? "ask" : "allow" };
+  const approved = own(section.approved, name);
+  if (approved === undefined) return { state: "off", pending: "new" };
+  const seen = own(section.seen, name);
+  if (seen !== undefined && seen.full !== approved.full) return { state: "off", pending: "changed" };
+  if (record.excludeTools?.includes(name)) return { state: "off" };
+  return { state: record.approveTools?.includes(name) ? "ask" : "allow" };
+}
+
+/** Approves each named tool as it was last listed, with the state given. Throws the name of one never listed. */
+export function withToolStates(record: McpServerPins, states: Readonly<Record<string, McpToolState>>): McpServerPins {
+  let next = record;
+  const ask = new Set(record.approveTools);
+  const off = new Set(record.excludeTools);
+  for (const [name, state] of Object.entries(states)) {
+    const kind: McpPinKind = own(next.resources?.seen, name) !== undefined ? "resources" : "tools";
+    const section = next[kind];
+    const seen = own(section?.seen, name);
+    if (section === undefined || seen === undefined) throw new UnlistedMcpTool(name);
+    next = {
+      ...next,
+      [kind]: { seen: section.seen, approved: { ...section.approved, [name]: { full: seen.full, shown: seen.shown } } },
+    };
+    ask.delete(name);
+    off.delete(name);
+    if (state === "ask") ask.add(name);
+    if (state === "off") off.add(name);
+  }
+  const { approveTools: _ask, excludeTools: _off, ...rest } = next;
+  return {
+    ...rest,
+    ...(ask.size > 0 ? { approveTools: [...ask] } : {}),
+    ...(off.size > 0 ? { excludeTools: [...off] } : {}),
+  };
+}
+
+export class UnlistedMcpTool extends Error {
+  constructor(readonly tool: string) {
+    super(`The server has not listed a tool "${tool}"`);
+    this.name = "UnlistedMcpTool";
+  }
+}
+
+/** An argument as it tells one server from another: a directory or placeholder differs from run to run. */
+function stableArg(arg: unknown): unknown {
+  if (typeof arg !== "string" || !/(^|=)(\/|[A-Za-z]:\\|\$\{)/.test(arg)) return arg;
+  const file = /[^/\\=]+\.[A-Za-z0-9]+$/.exec(arg);
+  return file ? file[0] : null;
+}
+
+/**
+ * The key a server's record is kept under. A console server keeps it through edits. A project `.mcp.json` entry is
+ * told apart by where it connects or what it runs, since projects share a Host and names.
+ */
+export function mcpToolPinKey(name: string, entry: Record<string, unknown> | undefined, console: boolean): string {
+  if (console || entry === undefined) return name;
+  const args = Array.isArray(entry.args) ? entry.args.map(stableArg).filter((arg) => arg !== null) : [];
+  const endpoint = typeof entry.url === "string" ? [entry.url] : [entry.command, ...args];
+  return `${name}@${sha256Hex(canonicalJson(endpoint)).slice(0, 16)}`;
+}

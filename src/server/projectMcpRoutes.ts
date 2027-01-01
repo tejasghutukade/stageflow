@@ -29,6 +29,7 @@ import {
 } from "../config/mcpRemoteOnly.js";
 import { maskEntry } from "../config/mcpRedaction.js";
 import { listCachedMcpTools } from "../config/mcpToolCache.js";
+import { listMcpServerTools, McpToolSettingsError, saveMcpServerTools } from "../config/mcpToolSettings.js";
 import {
   completeMcpOAuth,
   forgetMcpSignIn,
@@ -285,11 +286,21 @@ async function handleRoutes(
   }
 
   const toolsMatch = pathname.match(/^\/api\/project-mcp\/([^/]+)\/tools$/);
-  if (toolsMatch && method === "GET") {
+  if (toolsMatch && (method === "GET" || method === "PUT")) {
     const name = nameParam(toolsMatch[1]);
     if (name === undefined) return true;
-    const cached = listCachedMcpTools(name, resolveHostAgentDir());
-    json(res, 200, cached ? { name, tools: cached.tools, cachedAt: cached.cachedAt } : { name, tools: null });
+    if (method === "GET") {
+      json(res, 200, await listMcpServerTools(projectRoot, name, listCachedMcpTools(name, resolveHostAgentDir())));
+      return true;
+    }
+    const body = await bodyObject();
+    if (!body) return true;
+    try {
+      json(res, 200, await saveMcpServerTools(projectRoot, name, body.tools));
+    } catch (err) {
+      if (!(err instanceof McpToolSettingsError)) throw err;
+      json(res, err.code === "not_found" ? 404 : 400, { error: err.message, code: err.code });
+    }
     return true;
   }
 

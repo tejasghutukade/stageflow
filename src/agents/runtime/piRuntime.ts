@@ -134,7 +134,7 @@ export type OpenSessionInput = {
   /** Pi tool names the session may expose. */
   toolNames: string[];
   /** Runs before each tool call; the session wires it to `pi.on("tool_call")`. */
-  gate: (call: { toolCallId: string; toolName: string; input: Record<string, unknown> }) => Promise<{ block: true; reason: string; terminate?: boolean } | undefined>;
+  gate: (call: { toolCallId: string; toolName: string; input: Record<string, unknown>; askFirst?: boolean }) => Promise<{ block: true; reason: string; terminate?: boolean } | undefined>;
   delegateTool?: (agentId: string, message: string, callId: string) => Promise<string>;
   /** Stageflow tools this agent is granted. save_artifact is never included. */
   stageflowTools?: ToolkitTool[];
@@ -155,6 +155,8 @@ export type OpenedSession = {
   session: Pick<AgentSession, "prompt" | "subscribe" | "dispose"> & { abort?: AgentSession["abort"]; getSessionStats?: AgentSession["getSessionStats"] };
   /** Tool names that exist on the session (builtins + MCP + delegation) for grant mapping. */
   toolNames: string[];
+  /** Starts the session's MCP call limit over. */
+  resetMcpCalls?: () => void;
   shutdown(): Promise<void>;
 };
 
@@ -258,6 +260,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       ...(input.memory ? { memoryHome: memoryHome() } : {}),
     });
     agentTools = tools;
+    let mcpAsks: (toolName: string) => boolean = () => false;
     const opened = await openSessionStep({
       owner,
       purpose: input.purpose,
@@ -272,11 +275,17 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       systemPrompt: input.systemPrompt,
       context: { workingState: input.workingState !== false },
       leadingExtensions: (wiring) => [
-        { name: "stageflow-agent-gate", factory: createAgentGateExtension(input.gate, wiring.isInternalTool) },
+        {
+          name: "stageflow-agent-gate",
+          factory: createAgentGateExtension(
+            (call) => input.gate(mcpAsks(call.toolName) ? { ...call, askFirst: true } : call),
+            wiring.isInternalTool,
+          ),
+        },
       ],
       extensionPaths,
       skillPaths,
-      mcp: { servers: resolvedMcp },
+      mcp: { servers: resolvedMcp, canAsk: true, onAttached: (asks) => { mcpAsks = asks; } },
       onModelRuntime: async (modelRuntime) => {
         if (!isCursorModelRef(modelId)) return;
         const key = await readCursorApiKey(cursorKeyEnv(owner), undefined, owner);
@@ -439,6 +448,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
     return {
       session: step.session,
       toolNames: step.toolNames,
+      resetMcpCalls: () => step.resetMcpCalls(),
       shutdown: async () => {
         await step.shutdown();
         cleanup();
@@ -655,7 +665,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           }
         }
         const release = state.stall?.hold();
-        const decision = await hooks.gate({ id: call.toolCallId, tool, input: call.input }).finally(() => release?.());
+        const decision = await hooks.gate({ id: call.toolCallId, tool, input: call.input, ...(call.askFirst ? { askFirst: true } : {}) }).finally(() => release?.());
         return decision.allow ? undefined : { block: true, reason: decision.reason, ...(decision.stopTurn ? { terminate: true } : {}) };
       },
     });
@@ -669,6 +679,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
       const { state, fresh } = await ensure(input);
       disarmIdle(state);
       state.budget.reset();
+      state.opened.resetMcpCalls?.();
       state.hooks = input.hooks;
       const user = input.messages.at(-1);
       if (!user || user.role !== "user") return { text: "", toolOutputs: [] };

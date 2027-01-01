@@ -62,6 +62,7 @@ import {
 import { callStageMcpTool, listStageMcpTools } from "../runtime/stageMcpWorker.js";
 import { StageMcpError } from "../config/resolveStageMcpServers.js";
 import { UNREQUESTED_MCP_ADAPTER_TOOLS } from "./piIsolatedMcp.js";
+import { isMcpToolRefusal } from "./mcpToolGate.js";
 import {
   createToolOutputBudgetExtension,
   STAGEFLOW_TOOL_OUTPUT_EXTENSION_NAME,
@@ -1625,7 +1626,7 @@ async function prepareStageSessionWiring(
       ],
       extensionPaths: additionalExtensionPaths,
       skillPaths: additionalSkillPaths,
-      mcp: { servers: mcpSnapshot },
+      mcp: { servers: mcpSnapshot, hostTools: hostLogin.length > 0 },
       onSessionCreated: () => {
         ensureStageSessionFlushed(sessionManager, runtimeStageId(input));
       },
@@ -1764,6 +1765,7 @@ async function prepareStageSessionWiring(
             tools.push(tool.name);
           }
         }
+        const hostMcpTools: string[] = [];
         if (hostLogin.length > 0) {
           const listed = await listStageMcpTools({
             runId: input.runId,
@@ -1791,7 +1793,8 @@ async function prepareStageSessionWiring(
                   tool: tool.name,
                   arguments: args,
                 });
-                const text = view.ok ? view.text : view.code;
+                // A refusal by the tool's setting says why.
+                const text = view.ok ? view.text : isMcpToolRefusal(view.code) ? view.message : view.code;
                 return {
                   content: [{ type: "text" as const, text }],
                   details: view.ok ? {} : { code: view.code },
@@ -1799,10 +1802,11 @@ async function prepareStageSessionWiring(
                 };
               },
             }));
+            hostMcpTools.push(name);
             tools.push(name);
           }
         }
-        return { names: tools, custom: customTools, builtins };
+        return { names: tools, custom: customTools, mcpTools: hostMcpTools, builtins };
       },
     });
     if (!opened.ok) {
