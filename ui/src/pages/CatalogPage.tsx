@@ -1,3 +1,4 @@
+import { capabilityAvailable, useHostInfo } from "../hostInfo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchPipelines, fetchSkills } from "../api";
 import { ExtensionsPage } from "./ExtensionsPage";
@@ -89,6 +90,7 @@ function CatalogPageMain({
     setStageDialog({ initial: initial ?? null });
   }, []);
   const closeNewStage = useCallback(() => setStageDialog(null), []);
+  const skillInstall = capabilityAvailable(useHostInfo(), "skill_install");
   const openInstallSkill = useCallback(() => setInstallOpen(true), []);
   const closeInstallSkill = useCallback(() => setInstallOpen(false), []);
 
@@ -115,7 +117,7 @@ function CatalogPageMain({
       {
         key: "i",
         scope: "catalog",
-        when: () => mayDrive && tab === "skills" && !installOpen && stageDialog === null,
+        when: () => mayDrive && skillInstall && tab === "skills" && !installOpen && stageDialog === null,
         handler: (e) => {
           e.preventDefault();
           openInstallSkill();

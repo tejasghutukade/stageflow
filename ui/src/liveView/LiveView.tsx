@@ -1,3 +1,4 @@
+import { disabledByHost, useHostInfo } from "../hostInfo";
 import { LuArrowLeft, LuArrowRight, LuRotateCw } from "react-icons/lu";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
@@ -29,7 +30,11 @@ function statusLine(state: LiveViewState, inputStopped: boolean): string | null 
   return null;
 }
 
-export function LiveView({
+export function LiveView(props: Parameters<typeof LiveViewer>[0]) {
+  return disabledByHost(useHostInfo(), "browser_sessions") ? null : <LiveViewer {...props} />;
+}
+
+function LiveViewer({
   handoffUrl,
   mode: requestedMode = "control",
   reopenKey,

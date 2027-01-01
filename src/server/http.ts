@@ -69,7 +69,7 @@ import { handleIdentitySetupRoutes } from "./identitySetupRoutes.js";
 import { handleA2aRoutes } from "./a2aRoutes.js";
 import { createArchiveSlot, type ArchiveSlot } from "./archiveRoutes.js";
 import { resolveHostInfo } from "./hostInfo.js";
-import { capabilityDisabledBody, isCapabilityDisabledByHost, isCapabilityEnabled } from "./hostCapabilities.js";
+import { capabilityDisabledBody, disabledRouteCapability, isCapabilityDisabledByHost, isCapabilityEnabled } from "./hostCapabilities.js";
 import { CONSOLE_PORTS_ENV, consoleOriginsFor, htmlCardsReachable, readConsolePorts } from "./sandboxPolicy.js";
 import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.js";
 import { handleChannelRoutes } from "./channelRoutes.js";
@@ -612,6 +612,13 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
 
       async function handleOperatorRequest(): Promise<boolean> {
       try {
+        const refusedRoute =
+          disabledRouteCapability(method, pathname) ??
+          (isLiveViewPath(pathname) && isCapabilityDisabledByHost("browser_sessions") ? "browser_sessions" : undefined);
+        if (refusedRoute !== undefined) {
+          json(res, 403, capabilityDisabledBody(refusedRoute));
+          return true;
+        }
         const runId = runIdInApiPath(pathname);
         if (runId !== undefined && (await runsGetCall(() => runHiddenFrom(store, runId, getRequestOwner())))) {
           json(res, 404, { error: runNotFoundMessage(runId) });

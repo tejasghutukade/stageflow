@@ -22,6 +22,7 @@ import {
   LuSettings,
 } from "react-icons/lu";
 import { useMay } from "../../access";
+import { useSlotsShown } from "../../hostInfo";
 
 export type AppRailProps = {
   activeId: string;
@@ -55,6 +56,7 @@ export function AppRail({
   onOpenPalette,
 }: AppRailProps) {
   const mayDrive = useMay("drive");
+  const slotsShown = useSlotsShown();
   const mayManage = useMay("manage");
   const pins = usePinnedPipelines();
   const providers = useProviderSummary();
@@ -251,33 +253,35 @@ export function AppRail({
       </div>
 
       <div className="flex w-full flex-col gap-2.5 border-t border-t-[#ffffff0f] pt-3">
-        <div className="flex flex-col gap-2 px-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-[var(--sf-text-2)]">Agent slots</span>
-            {health ? (
-              <span className="font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-1)]">
-                {health.activeCount} / {health.maxConcurrent}
-              </span>
-            ) : (
-              <span className="font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-3)]">
-                —
-              </span>
-            )}
-          </div>
-          {health ? (
-            <div className="flex gap-[3px]" aria-hidden="true">
-              {slotKinds.map((kind, i) => (
-                <span
-                  key={i}
-                  className={`block h-1 flex-1 rounded-full ${capacitySlotClass(kind)}`}
-                />
-              ))}
+        {slotsShown ? (
+          <div className="flex flex-col gap-2 px-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-[var(--sf-text-2)]">Agent slots</span>
+              {health ? (
+                <span className="font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-1)]">
+                  {health.activeCount} / {health.maxConcurrent}
+                </span>
+              ) : (
+                <span className="font-['Geist_Mono',monospace] text-xs text-[var(--sf-text-3)]">
+                  —
+                </span>
+              )}
             </div>
-          ) : null}
-          {hint ? (
-            <p className="text-xs leading-[1.35] text-[var(--sf-text-3)]">{hint}</p>
-          ) : null}
-        </div>
+            {health ? (
+              <div className="flex gap-[3px]" aria-hidden="true">
+                {slotKinds.map((kind, i) => (
+                  <span
+                    key={i}
+                    className={`block h-1 flex-1 rounded-full ${capacitySlotClass(kind)}`}
+                  />
+                ))}
+              </div>
+            ) : null}
+            {hint ? (
+              <p className="text-xs leading-[1.35] text-[var(--sf-text-3)]">{hint}</p>
+            ) : null}
+          </div>
+        ) : null}
 
         {mayManage ? (
           <UpdateRailItem

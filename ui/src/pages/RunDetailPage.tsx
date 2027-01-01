@@ -1,3 +1,4 @@
+import { disabledByHost, useHostInfo } from "../hostInfo";
 import { RETRY_STAGE_TITLE, START_FRESH_TITLE } from "../runActionCopy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CodeBlock } from "@astryxdesign/core/CodeBlock";
@@ -188,6 +189,7 @@ function RunDetailPageLegacy({
 }) {
   const [run, setRun] = useState<RunDetail | null>(null);
   const [watchStageId, setWatchStageId] = useState<string | null>(null);
+  const browserSessions = !disabledByHost(useHostInfo(), "browser_sessions");
   const [pipelines, setPipelines] = useState<PipelineListing[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [verification, setVerification] = useState<StageVerificationHistory | null>(null);
@@ -535,7 +537,7 @@ function RunDetailPageLegacy({
       workspace?.composer.kind === "reply" &&
       liveViewHandoffUrl(workspace.composer.prompt) !== null,
   );
-  const watchStage = stage && canWatchBrowser(stage.status) ? stage : null;
+  const watchStage = stage && browserSessions && canWatchBrowser(stage.status) ? stage : null;
   const watching = watchStage !== null && watchStageId === watchStage.stage_id;
   const gateLayout = liveViewGate && !layoutAdjusted;
   const effectiveWorkHeight = gateLayout

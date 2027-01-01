@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { LuBot, LuHand, LuRotateCcw, LuX } from "react-icons/lu";
 import { RunsMiniTrackBar } from "../runs/RunsMiniTrackBar";
 import { StatusPill } from "../StatusPill";
+import { useSlotsShown } from "../../hostInfo";
 import { capacitySlotClass, capacitySlotKinds, capacityHintLine } from "../shell/capacitySlots";
 import type { CapacityHealth } from "../../api";
 import {
@@ -202,7 +203,8 @@ export function HealthCard({
   rows: HealthRow[];
 }) {
   const attention = rows.filter((row) => row.tone === "needs" || row.tone === "fail").length;
-  const slotKinds = health ? capacitySlotKinds(health, heldCount) : [];
+  const slotsShown = useSlotsShown();
+  const slotKinds = health && slotsShown ? capacitySlotKinds(health, heldCount) : [];
   const hint = capacityHintLine(heldCount);
   return (
     <Card className="w-full shrink-0 xl:w-[340px]">
@@ -212,21 +214,23 @@ export function HealthCard({
           {attention > 0 ? `${attention} need${attention === 1 ? "s" : ""} a look` : "All reachable"}
         </span>
       </CardHeader>
-      <div className="flex flex-col gap-2.5 border-b border-b-[#ffffff12] px-4 py-3.5">
-        <div className="flex items-baseline justify-between">
-          <span className="text-xs text-[var(--sf-text-2)]">Agent slots</span>
-          <span className={`text-xl font-medium text-[var(--sf-text-1)] ${MONO}`}>
-            {health ? health.activeCount : "—"}
-            <span className="text-sm text-[var(--sf-text-3)]"> / {health ? health.maxConcurrent : "—"}</span>
-          </span>
+      {slotsShown ? (
+        <div className="flex flex-col gap-2.5 border-b border-b-[#ffffff12] px-4 py-3.5">
+          <div className="flex items-baseline justify-between">
+            <span className="text-xs text-[var(--sf-text-2)]">Agent slots</span>
+            <span className={`text-xl font-medium text-[var(--sf-text-1)] ${MONO}`}>
+              {health ? health.activeCount : "—"}
+              <span className="text-sm text-[var(--sf-text-3)]"> / {health ? health.maxConcurrent : "—"}</span>
+            </span>
+          </div>
+          <div className="flex gap-[3px]" aria-hidden="true">
+            {slotKinds.map((kind, index) => (
+              <span key={index} className={`block h-2 flex-1 rounded-sm ${capacitySlotClass(kind)}`} />
+            ))}
+          </div>
+          {hint ? <span className="text-xs text-[var(--sf-text-3)]">{hint}</span> : null}
         </div>
-        <div className="flex gap-[3px]" aria-hidden="true">
-          {slotKinds.map((kind, index) => (
-            <span key={index} className={`block h-2 flex-1 rounded-sm ${capacitySlotClass(kind)}`} />
-          ))}
-        </div>
-        {hint ? <span className="text-xs text-[var(--sf-text-3)]">{hint}</span> : null}
-      </div>
+      ) : null}
       {rows.map((row) => {
         const content = (
           <>

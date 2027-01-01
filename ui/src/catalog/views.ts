@@ -78,6 +78,8 @@ function capacityLine(
 ): string {
   const buckets = `${inFlight} in flight · ${broken} failed`;
   if (!health) return buckets;
+  // The Host leaves the slot figures out when it keeps them to itself.
+  if (typeof health.slotsAvailable !== "number") return buckets;
   if (health.slotsAvailable === 0) {
     return `${buckets} · no free session slots`;
   }

@@ -15,6 +15,10 @@ export const HOST_CAPABILITY_IDS = [
   "local_tool_servers",
   "stage_sandbox",
   "file_choice",
+  "host_settings",
+  "host_maintenance",
+  "usage_data",
+  "skill_install",
 ] as const;
 
 export type HostCapabilityId = (typeof HOST_CAPABILITY_IDS)[number];
@@ -27,6 +31,10 @@ export const SWITCHABLE_CAPABILITY_IDS: readonly HostCapabilityId[] = [
   "browser_sessions",
   "inbound_email",
   "local_tool_servers",
+  "host_settings",
+  "host_maintenance",
+  "usage_data",
+  "skill_install",
 ];
 
 export type HostCapabilityReason = "disabled_by_host" | "not_configured";
@@ -142,6 +150,34 @@ export function capabilityDisabledBody(capability: HostCapabilityId): Capability
     code: CAPABILITY_DISABLED_CODE,
     capability,
   };
+}
+
+/** Thrown below the HTTP and MCP layers, which answer it with `capabilityDisabledBody`. */
+export class CapabilityDisabledError extends Error {
+  constructor(readonly capability: HostCapabilityId) {
+    super(capabilityDisabledBody(capability).error);
+    this.name = "CapabilityDisabledError";
+  }
+}
+
+/** Routes that act on the whole Host, or run code on it, by the capability that switches them off. */
+const HOST_ROUTES: ReadonlyArray<{ capability: HostCapabilityId; method?: string; path: RegExp }> = [
+  { capability: "host_settings", method: "POST", path: /^\/api\/settings$/ },
+  { capability: "host_maintenance", path: /^\/api\/(update|backup|archive|restore)(\/|$)/ },
+  { capability: "usage_data", path: /^\/api\/telemetry(\/|$)/ },
+  { capability: "skill_install", method: "POST", path: /^\/api\/skills\/(install|[^/]+\/doctor)$/ },
+];
+
+/** The switched-off capability that refuses this API route, if any. */
+export function disabledRouteCapability(
+  method: string,
+  pathname: string,
+  env: NodeJS.ProcessEnv = process.env,
+): HostCapabilityId | undefined {
+  const disabled = parseDisabledCapabilities(env[DISABLED_CAPABILITIES_ENV]);
+  return HOST_ROUTES.find(
+    (route) => disabled.has(route.capability) && (route.method === undefined || route.method === method) && route.path.test(pathname),
+  )?.capability;
 }
 
 /** True when the Host operator switched `id` off (`STAGEFLOW_DISABLED_CAPABILITIES`), whatever the Host has wired. */

@@ -20,9 +20,11 @@ import {
   telemetrySubmitOutcome,
 } from "./telemetryPromptDecision";
 import { useMay } from "../../access";
+import { capabilityKnown, useHostInfo } from "../../hostInfo";
 
 export function TelemetryConsentPrompt() {
   const mayManage = useMay("manage");
+  const usageData = capabilityKnown(useHostInfo(), "usage_data");
   const [gateOpen, setGateOpen] = useState(wasControlTokenRequired);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState(false);
@@ -36,6 +38,7 @@ export function TelemetryConsentPrompt() {
   }, []);
 
   useEffect(() => {
+    if (usageData !== true) return;
     if (gateOpen) {
       setLoading(true);
       setFetchError(false);
@@ -63,9 +66,9 @@ export function TelemetryConsentPrompt() {
     return () => {
       cancelled = true;
     };
-  }, [gateOpen]);
+  }, [gateOpen, usageData]);
 
-  const visible = mayManage && !gateOpen &&
+  const visible = usageData === true && mayManage && !gateOpen &&
     shouldShowTelemetryPrompt({ loading, error: fetchError, state: consent, dismissed });
 
   const submit = useCallback(async (enabled: boolean) => {

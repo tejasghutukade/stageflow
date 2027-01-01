@@ -1,3 +1,4 @@
+import { useSlotsShown } from "../../hostInfo";
 import { useFileChoice } from "../../hostPlaces";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -99,8 +100,9 @@ export function StartRunDialog({
 
   const slotsInUse = form.health?.activeCount ?? 0;
   const slotsMax = form.health?.maxConcurrent ?? 0;
+  const slotsShown = useSlotsShown();
   const slotsLabel =
-    slotsMax > 0
+    slotsShown && slotsMax > 0
       ? `${slotsInUse} of ${slotsMax} agent slots in use${
           form.queueFull
             ? " — queue full"
