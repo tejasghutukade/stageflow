@@ -2,6 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MemoryDraftStore } from "../src/drafts/draftStore.js";
+import { createDraftsHost } from "../src/drafts/drafts.js";
 import { createGuideChat } from "../src/guide/chat.js";
 import {
   createGuideThread,
@@ -12,6 +14,7 @@ import {
 } from "../src/guide/threadStore.js";
 import { createWorkshopOperatorHost } from "../src/operatorAgent/fakeHost.js";
 import { createOperatorAgentHost, type OperatorAgentModel } from "../src/operatorAgent/host.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createStageflowGuideProfile, STAGEFLOW_GUIDE_PROFILE_ID, STAGEFLOW_GUIDE_TOOL_NAMES } from "../src/operatorAgent/profiles/stageflowGuide.js";
 
 describe("stageflow guide", () => {
@@ -262,6 +265,48 @@ describe("stageflow guide", () => {
     }
     expect((await readGuideThread(thread.id, storeRoot))?.model).toBe("openrouter/foo");
     expect(used).toEqual(["openrouter/foo", "openrouter/foo"]);
+  });
+
+  it("claims the thread before it reads it, and keeps a change made while it was reading", async () => {
+    // The first read after `hold` answers with what it saw, and only once released.
+    const memory = new MemoryDraftStore();
+    let release = () => {};
+    let gate: Promise<void> | undefined;
+    const drafts = createDraftsHost({
+      hostOwner: LOCAL_OWNER,
+      store: {
+        get: async (...args) => {
+          const held = gate;
+          gate = undefined;
+          const value = await memory.get(...args);
+          await held;
+          return value;
+        },
+        put: (...args) => memory.put(...args),
+        delete: (...args) => memory.delete(...args),
+        list: (...args) => memory.list(...args),
+      },
+    }).current();
+    const host = createWorkshopOperatorHost([{ type: "echo" }]);
+    const thread = await createGuideThread(drafts);
+    const drain = async (text: string) => {
+      for await (const _frame of guideChat.streamTurn({ host, threadId: thread.id, text, drafts })) {
+        // drain
+      }
+    };
+
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const first = drain("first");
+    await expect(drain("second")).rejects.toMatchObject({ code: "guide.busy" });
+    await setGuideThreadModel(thread.id, "picked/model", drafts);
+    release();
+    await first;
+
+    const stored = await readGuideThread(thread.id, drafts);
+    expect(stored?.model).toBe("picked/model");
+    expect(stored?.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
   });
 
   it("round-trips model through parseGuideThread and setGuideThreadModel", async () => {

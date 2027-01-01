@@ -22,7 +22,6 @@ import {
   changeGuideThread,
   guideTitleFrom,
   readGuideThread,
-  saveGuideThread,
   type GuideMessage,
   type GuidePart,
   type GuideThreadRecord,
@@ -144,10 +143,8 @@ export function createGuideChat(): GuideChat {
       if (!text && attachments.length === 0) throw new GuideError("guide.invalid", 400);
       if (text.length > GUIDE_MAX_MESSAGE_CHARS) throw new GuideError("guide.message_too_long", 413);
       const drafts = openDrafts(input.drafts ?? input.storeRoot ?? globalStageflowHome());
-      const record = await readGuideThread(input.threadId, drafts);
-      if (!record) throw new GuideError("guide.not_found", 404);
-      // Taken before any further await, so a second turn of this thread is refused.
-      const turnKey = ownerKeyed(record.id);
+      // Claimed before the thread is read, so a turn never works from what another turn is still changing.
+      const turnKey = ownerKeyed(input.threadId.trim());
       if (running.has(turnKey)) throw new GuideError("guide.busy", 409);
       if (input.signal?.aborted) return;
 
@@ -159,7 +156,12 @@ export function createGuideChat(): GuideChat {
       turnAborts.set(turnKey, turnAbort);
       running.add(turnKey);
       let live: ReturnType<typeof createFrameQueue> | undefined;
+      let record: GuideThreadRecord | null = null;
       try {
+        record = await readGuideThread(input.threadId, drafts);
+        if (!record) throw new GuideError("guide.not_found", 404);
+        if (turnAbort.signal.aborted) return;
+        const threadId = record.id;
         const now = new Date().toISOString();
         const attachmentMeta = attachments.map(({ name, size, mediaType }) => ({ name, size, mediaType }));
         const userMessage: GuideMessage = {
@@ -169,25 +171,31 @@ export function createGuideChat(): GuideChat {
           createdAt: now,
           ...(attachmentMeta.length > 0 ? { attachments: attachmentMeta } : {}),
         };
-        const titled = record.title.trim() ? record : { ...record, title: guideTitleFrom(text || attachments[0]?.name || "") };
         const incoming =
           typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
-        const sessionModel = incoming ?? record.model;
-        await saveGuideThread(
-          {
-            ...titled,
+        // Appended to the thread as it is now: its model may have been changed since it was read.
+        const saved = await changeGuideThread(
+          threadId,
+          (latest) => ({
+            ...latest,
+            title: latest.title.trim() ? latest.title : guideTitleFrom(text || attachments[0]?.name || ""),
             updatedAt: now,
-            messages: [...titled.messages, userMessage],
-            ...(sessionModel ? { model: sessionModel } : {}),
-          },
+            messages: [...latest.messages, userMessage],
+            ...(incoming ? { model: incoming } : {}),
+          }),
           drafts,
         );
+        if (!saved) throw new GuideError("guide.not_found", 404);
+        const sessionModel = saved.model;
 
         const queue = createFrameQueue();
         live = queue;
         let streamed = "";
         const parts = createPartsRecorder();
-        const session = await openGuideSession(input.host, titled);
+        const session = await openGuideSession(input.host, {
+          ...saved,
+          messages: saved.messages.filter((message) => message.id !== userMessage.id),
+        });
         const onAbort = () => {
           void session.abort();
         };
@@ -195,7 +203,7 @@ export function createGuideChat(): GuideChat {
         if (turnAbort.signal.aborted) onAbort();
         const prompt = buildWorkshopChatPrompt(text || "Please look at the attached files.", attachments, null);
         const modelId = resolveWorkshopModel({ sessionOverride: sessionModel });
-        session.setContext({ ...advanceGuideTurn(session.getContext()), threadId: record.id });
+        session.setContext({ ...advanceGuideTurn(session.getContext()), threadId });
         const finished = session
           .send(prompt, {
             modelId,
@@ -220,20 +228,20 @@ export function createGuideChat(): GuideChat {
         const result = await finished;
         turnAbort.signal.removeEventListener("abort", onAbort);
         if (turnAbort.signal.aborted) {
-          await persistAssistant(input.threadId, drafts, streamed, parts.finish());
+          await persistAssistant(threadId, drafts, streamed, parts.finish());
           return;
         }
         if (!result.ok) {
           if (result.err instanceof GuideError) throw result.err;
-          await persistAssistant(input.threadId, drafts, streamed, parts.finish());
-          log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
+          await persistAssistant(threadId, drafts, streamed, parts.finish());
+          log.warn("guide.turn.failed", "turn failed", { threadId });
           yield { type: "error", code: "guide.failed", message: "" };
           return;
         }
         const reply = assistantText(result.events) || streamed;
         const failed = result.events.some((event) => event.type === "error");
         if (failed && !reply) {
-          log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
+          log.warn("guide.turn.failed", "turn failed", { threadId });
           yield { type: "error", code: "guide.failed", message: "" };
           return;
         }
@@ -247,12 +255,13 @@ export function createGuideChat(): GuideChat {
           parts.replaceText(reply);
           yield { type: "delta", text: reply };
         }
-        const saved = await persistAssistant(input.threadId, drafts, reply, parts.finish());
-        if (saved) yield { type: "done", message: saved };
+        const answer = await persistAssistant(threadId, drafts, reply, parts.finish());
+        if (answer) yield { type: "done", message: answer };
         else yield { type: "error", code: "guide.failed", message: "" };
       } catch (err) {
         if (turnAbort.signal.aborted) return;
-        if (err instanceof GuideError) throw err;
+        // A thread that could not be read is the caller's error, as a missing one is.
+        if (!record || err instanceof GuideError) throw err;
         log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
         yield { type: "error", code: "guide.failed", message: "" };
       } finally {

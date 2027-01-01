@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
 import { MemoryDraftStore } from "../src/drafts/draftStore.js";
+import { createFileDraftStore } from "../src/drafts/fileDraftStore.js";
 import type { CreateHostOptions, StageflowHost } from "../src/host/index.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
@@ -146,5 +147,25 @@ describe("a local Host started on files written before drafts were kept per owne
     expect((await call("GET", "/api/workshop/builds")).body.builds).toMatchObject([{ id: "built" }]);
     expect((await call("GET", "/api/workshop/autosave")).body.autosave).toMatchObject({ key: "__untitled__" });
     expect((await call("GET", "/api/guide/threads")).body.threads).toMatchObject([{ id: "earlier", title: "Earlier" }]);
+  });
+});
+
+describe("a Host given createFileDraftStore(), whose Host owner is not the local one", () => {
+  it("still shows that owner the files already under the Stageflow home", async () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const write = async (file: string, value: unknown) => {
+      await mkdir(path.dirname(path.join(home, file)), { recursive: true });
+      await writeFile(path.join(home, file), JSON.stringify(value));
+    };
+    await write("workshop/sessions/old/session.json", { version: 1, id: "old", title: "Old chat", createdAt: at, updatedAt: at, transcript: [], piSessionId: null });
+    await write("workshop/builds/built.json", { version: 1, id: "built", createdAt: at, updatedAt: at, draft, projectRoot: null, relativePath: null });
+    await write("guide/threads/earlier/thread.json", { version: 1, id: "earlier", title: "Earlier", createdAt: at, updatedAt: at, messages: [] });
+
+    const host = await start({ stores: { drafts: createFileDraftStore() } });
+    const call = caller(host, HOST_OWNER);
+    expect((await call("GET", "/api/workshop/sessions")).body.sessions).toMatchObject([{ id: "old" }]);
+    expect((await call("GET", "/api/workshop/builds")).body.builds).toMatchObject([{ id: "built" }]);
+    expect((await call("GET", "/api/guide/threads")).body.threads).toMatchObject([{ id: "earlier" }]);
+    expect((await caller(host, ALICE)("GET", "/api/guide/threads")).body.threads).toEqual([]);
   });
 });

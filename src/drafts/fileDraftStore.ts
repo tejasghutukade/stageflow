@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
+import { servingHostOwnerId } from "../owner/context.js";
+import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { ownerSecretsDirName } from "../secrets/fileSecretSource.js";
 import type { DraftKind, DraftRecord, DraftStorePort } from "./draftStore.js";
@@ -39,13 +40,14 @@ function readRecord(file: string): DraftRecord | undefined {
 
 /**
  * Drafts and chats as files: the Host owner's under `$STAGEFLOW_HOME`, where they have always been, any other
- * owner's under `$STAGEFLOW_HOME/owners/<digest>/`.
+ * owner's under `$STAGEFLOW_HOME/owners/<digest>/`. Without `hostOwner` it is the Host owner of the Host making
+ * the call, and the local owner outside a Host.
  */
 export function createFileDraftStore(options: { home?: string; hostOwner?: OwnerScope } = {}): DraftStorePort {
-  const hostOwner = options.hostOwner ?? LOCAL_OWNER;
   const root = (owner: OwnerScope) => {
     const home = options.home ?? globalStageflowHome();
-    return sameOwner(owner, hostOwner) ? home : path.join(home, "owners", ownerSecretsDirName(owner));
+    const hostOwnerId = options.hostOwner?.id ?? servingHostOwnerId() ?? LOCAL_OWNER.id;
+    return owner.id === hostOwnerId ? home : path.join(home, "owners", ownerSecretsDirName(owner));
   };
   return {
     async get(owner, kind, id) {
