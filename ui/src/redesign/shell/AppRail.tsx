@@ -14,14 +14,14 @@ import { useUpdateStatus } from "../update/useUpdateStatus";
 import { showUpdateRailItem, updateRailLabel } from "../update/updatePanelModel";
 import { settingsPath } from "../settings/SettingsNav";
 import {
-  LuChevronsUpDown,
   LuDownload,
   LuPlug,
   LuPlus,
   LuSearch,
   LuSettings,
 } from "react-icons/lu";
-import { useMay } from "../../access";
+import { useHiddenBelow, useMay } from "../../access";
+import { HelpAccountMenu } from "./HelpAccountMenu";
 import { pageOff, useHostInfo, useSlotsShown } from "../../hostInfo";
 
 export type AppRailProps = {
@@ -59,6 +59,7 @@ export function AppRail({
   const slotsShown = useSlotsShown();
   const hostInfo = useHostInfo();
   const mayManage = useMay("manage");
+  const guideHidden = useHiddenBelow("drive");
   const pins = usePinnedPipelines();
   const providers = useProviderSummary();
   const update = useUpdateStatus();
@@ -79,7 +80,7 @@ export function AppRail({
       aria-label="App"
     >
       <div className="flex w-full flex-col gap-3 pb-3 pt-0">
-        <div className="flex h-9 items-center gap-2.5 rounded-lg px-1.5">
+        <div className="relative flex h-9 items-center gap-2.5 rounded-lg px-1.5">
           <div
             className="flex size-6 shrink-0 flex-col items-center justify-center gap-[3px] rounded-md border border-[#ffffff14] bg-[var(--sf-raised)]"
             aria-hidden="true"
@@ -100,10 +101,7 @@ export function AppRail({
               </span>
             ) : null}
           </div>
-          <LuChevronsUpDown
-            className="size-3.5 shrink-0 text-[var(--sf-text-3)]"
-            aria-hidden="true"
-          />
+          <HelpAccountMenu links={hostInfo.profile?.links} />
         </div>
 
         <button
@@ -146,7 +144,7 @@ export function AppRail({
             ) : groupIndex > 0 ? (
               <div className="h-2" />
             ) : null}
-            {group.items.filter((item) => (mayManage || item.id !== "connections") && !pageOff(hostInfo, item.id)).map((item) => {
+            {group.items.filter((item) => (mayManage || item.id !== "connections") && !(guideHidden && item.id === "guide") && !pageOff(hostInfo, item.id)).map((item) => {
               const active = activeId === item.id;
               const Icon = item.icon;
               return (

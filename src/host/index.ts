@@ -39,6 +39,7 @@ import { STAGE_EXECUTION_ENV } from "../runtime/stageConcurrency.js";
 import type { RunManager } from "../runtime/runManager.js";
 import type { AllowedHosts } from "../server/allowedHosts.js";
 import type { ControlTokens } from "../server/controlToken.js";
+import type { HostProfileResolver } from "../server/hostProfile.js";
 import { DEFAULT_PORT } from "../server/createHttpHost.js";
 import { claimStageWorkerUnavailable } from "../server/hostCapabilities.js";
 import { startUiServer, type UiServerHandle } from "../server/http.js";
@@ -48,6 +49,7 @@ import type { TimerStore } from "../timers/timerStore.js";
 
 export type { OwnerAnswer, OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
 export type { Actor, ControlScope } from "../owner/access.js";
+export type { HostProfile, HostProfileResolver } from "../server/hostProfile.js";
 export { createPiStagePort, type PiStagePortOptions } from "../agent/resolveStagePort.js";
 export type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 
@@ -185,6 +187,13 @@ export type CreateHostOptions = {
    * Default: every request belongs to the local owner.
    */
   resolveOwner?: OwnerResolver;
+  /**
+   * What the console shows about the request owner's workspace: its name, the address of its MCP client, and the help,
+   * sign-in, sign-out and account pages. Called with the owner on each `GET /api/host-info`. Addresses must be absolute
+   * `https` URLs; any other is left out with a warning. Given, the console also hides Guide and the MCP connect details
+   * below `drive` and leaves Notifications to every scope. Default: none, and the console is unchanged.
+   */
+  hostProfile?: HostProfileResolver;
   /**
    * The project roots whose agents run on schedules and answer public web chat, with the owner each belongs to.
    * Called at start, on agent schedule reconcile ticks and when the public chat slug index is rebuilt (at most once a
@@ -387,6 +396,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.blobs !== undefined ? { blobs: options.blobs } : {}),
       ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
       ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),
+      ...(options.hostProfile !== undefined ? { hostProfile: options.hostProfile } : {}),
       ...(options.agentRoots !== undefined ? { agentRoots: options.agentRoots } : {}),
       ...(options.defaultProjectRoot !== undefined ? { defaultProjectRoot: options.defaultProjectRoot } : {}),
       ...(options.fileChoice !== undefined ? { fileChoice: options.fileChoice } : {}),

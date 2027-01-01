@@ -238,6 +238,16 @@ export function SettingsPage({
     });
   }
 
+  const notifications = (
+    <section id={settingsSectionDomId("notifications")} className="scroll-mt-1">
+      <SettingsNotificationsPanel
+        notifyPreference={notifyPreference}
+        permission={permission}
+        onNotifySelect={(v) => void onNotifySelect(v)}
+      />
+    </section>
+  );
+
   return (
     <SettingsLayout
       section={section}
@@ -282,21 +292,22 @@ export function SettingsPage({
             </ScopeGate>
           </section>
         )}
-        <section id={settingsSectionDomId("mcp")} className="min-w-0 scroll-mt-1">
-          <SettingsMcpPanel />
-        </section>
+        {hidden.has("mcp") ? null : (
+          <section id={settingsSectionDomId("mcp")} className="min-w-0 scroll-mt-1">
+            <SettingsMcpPanel />
+          </section>
+        )}
       </div>
       <ScopeGate need="manage" quiet>
         <section id={settingsSectionDomId("project-mcp")} className="scroll-mt-1">
           <SettingsProjectMcpPanel />
         </section>
-        <section id={settingsSectionDomId("notifications")} className="scroll-mt-1">
-          <SettingsNotificationsPanel
-            notifyPreference={notifyPreference}
-            permission={permission}
-            onNotifySelect={(v) => void onNotifySelect(v)}
-          />
-        </section>
+      </ScopeGate>
+      {/* A preference of this browser: with a profile it is open to every scope. */}
+      {hostInfo.profile ? notifications : (
+        <ScopeGate need="manage" quiet>{notifications}</ScopeGate>
+      )}
+      <ScopeGate need="manage" quiet>
         {hidden.has("updates") ? null : (
           <section id={settingsSectionDomId("updates")} className="scroll-mt-1">
             <SettingsUpdatesPanel />

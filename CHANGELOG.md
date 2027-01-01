@@ -28,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The registration and refresh faults are in the MCP adapter; Stageflow guards them in its own code until the adapter changes.
 
+## [0.73.93] - 2027-01-01
+
+### Added
+- `createHost({ hostProfile })`: per owner, a workspace name, an MCP address and help, sign-in, sign-out, people, usage and API key links, reported as `profile` in `GET /api/host-info`. The console shows the name in the rail header and command palette, a **Help and account** menu of the links given, and the address in **Settings → MCP server**. Addresses must be absolute `https` URLs without credentials; others are left out with a warning. See [Host profile](docs/embedding-a-host.md#host-profile). ([#405](https://github.com/tejasghutukade/stageflow/issues/405))
+
+### Changed
+- Only with `hostProfile` set: below `drive` the console leaves Guide out and shows no MCP address or config (a Host that is not managed keeps the control token field there; a managed one drops the section), and Notifications can be changed by every scope.
+
+Without `hostProfile`, nothing changes.
+
 ## [0.73.92] - 2026-12-31
 
 ### Added

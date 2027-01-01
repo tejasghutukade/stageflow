@@ -72,7 +72,7 @@ import {
   type NotifyPreference,
 } from "./useWaitingNotifications";
 import { ScopeGate } from "./ScopeGate";
-import { useMay } from "./access";
+import { useHiddenBelow, useMay } from "./access";
 import { pageOff, useHostInfo } from "./hostInfo";
 
 function ConsoleRoot() {
@@ -120,6 +120,7 @@ function ConsoleRoot() {
   // Connecting a provider changes the Host, so a caller below manage is not sent to do it.
   const mayManage = useMay("manage");
   const hostInfo = useHostInfo();
+  const guideHidden = useHiddenBelow("drive");
   const needsConnect = authBoot === "needs_connect" && mayManage;
 
   const { approvals: agentApprovals, refresh: refreshAgentApprovals } = useAgentApprovals();
@@ -127,7 +128,8 @@ function ConsoleRoot() {
   const inFlightCount = bucketViews(snapshot).inFlight.length;
   const agentActiveCount = useActiveSessionCount();
   const health = snapshot.health;
-  const workspace = workspaceLabelFromSnapshot(snapshot);
+  const folderLabel = workspaceLabelFromSnapshot(snapshot);
+  const workspace = { ...folderLabel, name: hostInfo.profile?.workspaceName ?? folderLabel.name };
   const heldCount = heldWaitingCount(snapshot, health);
 
   const go = useCallback((path: string) => {
@@ -379,6 +381,8 @@ function ConsoleRoot() {
     content = <ScopeGate need="manage">{content}</ScopeGate>;
   } else if (route.name === "connect") {
     content = <ScopeGate need="manage">{content}</ScopeGate>;
+  } else if (route.name === "guide" && guideHidden) {
+    content = <ScopeGate need="drive" hide>{content}</ScopeGate>;
   } else if (route.name === "workshop" || route.name === "evalNew" || route.name === "evalEdit" || route.name === "agentCreate") {
     content = <ScopeGate need="drive" hide>{content}</ScopeGate>;
   } else if (

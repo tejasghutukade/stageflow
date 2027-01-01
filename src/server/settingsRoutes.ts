@@ -11,6 +11,7 @@ import type { RunManager } from "../runtime/runManager.js";
 import { INVALID_SLOT_COUNT_MESSAGE, INVALID_WORKSHOP_MODEL_MESSAGE, parseSlotCount, parseWorkshopModelSetting, readFactorySettings, writeFactorySettings } from "../runtime/settingsFile.js";
 import type { ModelCatalog } from "../models/catalog.js";
 import { resolveHostInfo } from "./hostInfo.js";
+import { resolveHostProfile, type HostProfileResolver } from "./hostProfile.js";
 import { capabilityDisabledBody, isCapabilityDisabledByHost, isCapabilityEnabled, resolveHostCapabilities, type HostCapabilityWiring } from "./hostCapabilities.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json } from "./routeSupport.js";
 import { requestAccess } from "../owner/access.js";
@@ -22,7 +23,7 @@ export async function handleSettingsRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; manager: RunManager; cwd: string; modelCatalog: ModelCatalog; capabilityWiring?: HostCapabilityWiring; drafts: () => Drafts },
+  deps: { store: RunStore; manager: RunManager; cwd: string; modelCatalog: ModelCatalog; capabilityWiring?: HostCapabilityWiring; hostProfile?: HostProfileResolver; drafts: () => Drafts },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -47,6 +48,7 @@ export async function handleSettingsRoutes(
     const { scope, actor } = requestAccess();
     json(res, 200, {
       ...resolveHostInfo(),
+      ...(deps.hostProfile ? { profile: await resolveHostProfile(deps.hostProfile) } : {}),
       capabilities: resolveHostCapabilities(process.env, wiring),
       access: { scope, ...(actor ? { actor: { id: actor.id, ...(actor.name !== undefined ? { name: actor.name } : {}) } } : {}) },
     });

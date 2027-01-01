@@ -30,8 +30,17 @@ export type HostCapability = {
 /** The caller's scope on this Host, and who they are when the Host knows. */
 export type HostAccess = { scope: "read" | "drive" | "manage"; actor?: { id: string; name?: string } };
 
+/** What an embedding Host says about this owner's workspace. The Host has checked every address. */
+export type HostProfile = {
+  workspaceName?: string;
+  mcpUrl?: string;
+  links?: Partial<Record<"help" | "signIn" | "signOut" | "people" | "usage" | "apiKeys", string>>;
+};
+
 export type HostInfo = {
   access?: HostAccess;
+  /** Present only on a Host given a profile, even an empty one. */
+  profile?: HostProfile;
   hosted: boolean;
   managed: boolean;
   publicUrl: string | null;
