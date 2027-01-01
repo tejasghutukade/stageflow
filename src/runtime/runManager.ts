@@ -5,6 +5,8 @@ import { isPathWithin, realpathOfNearest } from "../agents/projectRoot.js";
 import type { OwnerRoots } from "../agents/ownerRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
 import { catalogPolicy, checkoutPermit } from "../config/catalogPolicy.js";
+import { ownRunIds } from "../owner/ownRunIds.js";
+import { isCapabilityDisabledByHost } from "../server/hostCapabilities.js";
 import { getRequestOwner, runInHost, runWithOwner } from "../owner/context.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { randomUUID } from "node:crypto";
@@ -1998,7 +2000,32 @@ export class RunManager {
     submission?: RunSubmission,
   ): Promise<StartRunResult> {
     // Starting a run is the run owner's work wherever it comes from (request, trigger, A2A, email).
-    return this.asRunOwner(input.owner, () => this.startRunAsOwner(input, submission));
+    return this.asRunOwner(input.owner, async () => this.refusalFor(input.owner, await this.startRunAsOwner(input, submission)));
+  }
+
+  /**
+   * A busy refusal as `owner` may see it: never another owner's run id, and no Host slot figures with
+   * `host_maintenance` off. A caller quota's figures are the caller's own.
+   */
+  private async refusalFor(owner: OwnerScope, result: StartRunResult): Promise<StartRunResult> {
+    if (result.ok || result.activeRunIds === undefined) return result;
+    const { conflictingRunId, ...refusal } = result;
+    refusal.activeRunIds = await ownRunIds(this.options.store, owner, result.activeRunIds);
+    if (conflictingRunId !== undefined) {
+      if ((await ownRunIds(this.options.store, owner, [conflictingRunId])).length > 0) {
+        Object.assign(refusal, { conflictingRunId });
+      } else {
+        refusal.reason = "Checkout in use by another run";
+      }
+    }
+    if (result.scope !== "caller" && isCapabilityDisabledByHost("host_maintenance")) {
+      delete refusal.activeCount;
+      delete refusal.maxConcurrent;
+      if (result.code === "busy_capacity") {
+        refusal.reason = result.scope === "project" ? "Project capacity full" : "Capacity full";
+      }
+    }
+    return refusal;
   }
 
   /** Runs `fn` as work of the run's owner on the Host that serves the store, so another owner is held to its limits. */
@@ -2253,7 +2280,7 @@ export class RunManager {
       rerunCwd = rerunProjectRoot = placed.root;
     }
 
-    return this.reserveAndStartPipeline(
+    return this.refusalFor(options.owner, await this.reserveAndStartPipeline(
       taskYaml,
       pipeline,
       `run ${runId} task`,
@@ -2271,7 +2298,7 @@ export class RunManager {
         owner: options.owner,
         skills: rerunSkills,
       },
-    );
+    ));
   }
 
   async retryStage(

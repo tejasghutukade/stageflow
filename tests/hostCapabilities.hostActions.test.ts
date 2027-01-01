@@ -170,6 +170,45 @@ describe("Host-action capabilities", () => {
     }
   });
 
+  it("a refused start never names another owner's run, and gives no slot figures with host_maintenance off", async () => {
+    vi.stubEnv("STAGEFLOW_MAX_CONCURRENT_RUNS", "1");
+    vi.stubEnv("STAGEFLOW_MAX_QUEUED", "0");
+    const wait = { type: "wait_then_emit" as const, waitRequests: [{ id: "q", kind: "free_text", message: "Go?" }], envelope: okEnvelope("write") };
+    const { host, call } = await running({ agent: scriptedFakeAgent([wait]) });
+    const roots = new Map<string, string>();
+    for (const owner of [ALICE, BOB]) {
+      const root = await project(`sf-host-busy-${owner.id}-`);
+      await writeFile(path.join(root, "one.pipeline.yaml"), "id: one\nmodel: anthropic/claude-sonnet-4-5\nstages:\n  - id: write\n    system_prompt: Write.\n    io:\n      input: { schema: { type: object } }\n      output: { schema: { type: object } }\n");
+      await writeFile(path.join(root, "one.task.yaml"), "id: one\ngoal: One\n");
+      expect((await caller(host, owner)("POST", "/api/projects", { project_root: root })).status).toBe(200);
+      roots.set(owner.id, root);
+    }
+    const body = (owner: string) => ({ task: "one.task.yaml", pipeline: "one.pipeline.yaml", project_root: roots.get(owner) });
+    const held = await caller(host, ALICE)("POST", "/api/runs", body("alice"));
+    expect(held.status, JSON.stringify(held.body)).toBeLessThan(300);
+    await poll(async () => (await call("GET", "/api/health")).body.activeCount === 1, "run active");
+
+    for (const disabled of ["", "host_maintenance"]) {
+      vi.stubEnv(DISABLED, disabled);
+      const rest = await caller(host, BOB)("POST", "/api/runs", body("bob"));
+      const tool = await mcpAs(host, BOB, "start_run", { task_path: "one.task.yaml", pipeline: "one.pipeline.yaml", project_root: roots.get("bob") });
+      expect(rest).toMatchObject({ status: 409, body: { code: "busy_capacity", activeRunIds: [] } });
+      expect(tool).toMatchObject({ isError: true, payload: { code: "busy_capacity", activeRunIds: [] } });
+      for (const refusal of [rest.body, tool.payload]) {
+        expect(JSON.stringify(refusal)).not.toContain(held.body.runId);
+        if (disabled === "") {
+          expect(refusal).toMatchObject({ activeCount: 1, maxConcurrent: 1 });
+        } else {
+          expect(refusal).not.toHaveProperty("activeCount");
+          expect(refusal).not.toHaveProperty("maxConcurrent");
+          expect(refusal.error).toBe("Capacity full");
+        }
+      }
+      const own = await caller(host, ALICE)("POST", "/api/runs", body("alice"));
+      expect(own.body.activeRunIds).toEqual([held.body.runId]);
+    }
+  });
+
   it("browser_sessions refuses the live-view routes and turning an agent's browser on", async () => {
     const { host, root, call } = await running();
     const live = "/api/runs/none/stages/s/live-view";

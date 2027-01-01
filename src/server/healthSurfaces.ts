@@ -25,7 +25,7 @@ import {
 } from "../diagnostics/checks.js";
 import { buildEgressHealth } from "../net/proxy.js";
 import { getRequestOwner } from "../owner/context.js";
-import type { OwnerScope } from "../owner/ownerScope.js";
+import { ownRunIds } from "../owner/ownRunIds.js";
 import type { RunStore } from "../runstore/port.js";
 import { isCapabilityDisabledByHost } from "./hostCapabilities.js";
 import { toolchainHealthMap } from "../preflight/toolchain.js";
@@ -117,18 +117,6 @@ const HOST_FIGURES = [
   "activeStageProcesses",
   "maxActiveStageProcesses",
 ];
-
-async function ownRunIds(store: Pick<RunStore, "readRunMeta">, owner: OwnerScope, runIds: readonly string[]): Promise<string[]> {
-  const own = await Promise.all(
-    runIds.map((runId) =>
-      store.readRunMeta(owner, runId).then(
-        (meta) => meta.ownerScope === owner.id,
-        () => false,
-      ),
-    ),
-  );
-  return runIds.filter((_, index) => own[index]);
-}
 
 /**
  * What the request's owner may see of a health payload, on `/api/health` and the MCP health tool: never another

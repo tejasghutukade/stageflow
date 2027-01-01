@@ -67,6 +67,8 @@ There is no MCP tool for the routes of `host_settings`, `host_maintenance`, `usa
 
 `GET /api/health` and the MCP health tool list only the caller's own run ids in `activeRunIds`, whatever is switched off. With `host_maintenance` off they also leave out the disk and store figures, `stageflow_home`, `toolchain`, `egress`, `proxy`, `config`, `cache`, `container` and every slot figure, both at the top level and under `capacity`, which keeps only `global.activeRunIds`.
 
+A refused start (`busy_capacity`, `busy_checkout`) follows the same rule: `activeRunIds` and `conflictingRunId` name only the caller's own runs, whatever is switched off. With `host_maintenance` off it also leaves out `activeCount` and `maxConcurrent`, in the fields and in the message. The figures of the caller's own quota (`busy_caller_quota`) stay.
+
 ## MCP entries with `local_tool_servers` off
 
 The rules below apply to every owner, the Host owner included, and to every MCP entry: saved from the console or read from a project `.mcp.json`.

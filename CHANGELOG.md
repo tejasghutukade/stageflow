@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `/api/health` and the MCP health tool no longer list other owners' run ids, whatever the capabilities.
+- A refused start (`busy_capacity`, `busy_checkout`) no longer names other owners' runs, and with `host_maintenance` off gives no slot figures.
 - The console follows `provider_setup` and `browser_sessions` when the Host operator switches them off: no Providers entry in Settings, provider links or setup note in the model picker; no saved browser logins, agent Browser toggle or live view. The `live-view` routes are refused, and an agent cannot be given the browser.
 
 ## [0.73.87] - 2026-12-31
