@@ -187,6 +187,14 @@ describe("docs", () => {
     expect(missing).toEqual([]);
   });
 
+  it("documents the optional fields of the project-MCP list response", () => {
+    const row = read("docs/mcp-servers.md")
+      .split("\n")
+      .find((line) => line.startsWith("| `GET /api/project-mcp` |"));
+    expect(row).toContain("needsApproval?");
+    expect(row).toContain("signInReturnAddress");
+  });
+
   it("pins published image tags and the security support row to package.json", () => {
     const version = (JSON.parse(read("package.json")) as { version: string }).version;
     const parsed = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);

@@ -273,7 +273,7 @@ All routes take the same control token as the rest of `/api`. Names in paths are
 
 | Method and path | Purpose | Statuses |
 |-----------------|---------|----------|
-| `GET /api/project-mcp` | List servers: `{ status: ok \| missing_catalog \| invalid_config, servers: [{ name, transport: stdio \| http, origin: project \| console }] }`, plus `signInReturnAddress` when the Host has a return address set | 200 |
+| `GET /api/project-mcp` | List servers: `{ status: ok \| missing_catalog \| invalid_config, servers: [{ name, transport: stdio \| http, origin: project \| console, needsApproval? }] }`, plus `signInReturnAddress` when the Host has a return address set | 200 |
 | `POST /api/project-mcp/import` | Paste JSON: body `{ json }` (or the map itself). Returns `{ added, secretsStored, errors: [{ name, error }] }` | 200; 400 `invalid_body`, `invalid_server`, `reserved_name` |
 | `GET /api/project-mcp/:name` | Read one console server, secrets masked (`••••`) | 200; 404 `not_found` (project-defined servers cannot be read back) |
 | `PUT /api/project-mcp/:name` | Create or replace: body `{ config, tokenHeader? }`, where `tokenHeader` names a header whose value is a token and is stored as a secret. Returns `{ name, secretsStored }` | 200; 400 `invalid_body`, `invalid_server`, `reserved_name`, `invalid_secret` |
