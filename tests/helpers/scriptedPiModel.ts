@@ -7,8 +7,8 @@ export const SCRIPTED_MODEL = "faux-artifacts/tiny";
 export type SeenToolResult = { tool: string; isError: boolean; text: string };
 export type SeenTurn = { systemPrompt: string; tools: string[]; results: SeenToolResult[] };
 
-/** One scripted tool call per model turn, on a real Pi session. `seen` is what the model was given last. */
-export function scriptedPiModel(calls: Array<{ tool: string; args: Record<string, unknown> }>) {
+/** One scripted tool call per model turn, on a real Pi session. "done" ends the turn. `seen` is what the model was given last. */
+export function scriptedPiModel(calls: Array<{ tool: string; args: Record<string, unknown> } | "done">) {
   const faux = createFauxCore({ models: [{ id: "tiny", contextWindow: 100_000, maxTokens: 1000 }] });
   const seen: SeenTurn = { systemPrompt: "", tools: [], results: [] };
   const record = (context: { messages: unknown[] }) => {
@@ -25,9 +25,11 @@ export function scriptedPiModel(calls: Array<{ tool: string; args: Record<string
       }));
   };
   faux.setResponses([
-    ...calls.map(({ tool, args }) => (context: Parameters<typeof record>[0]) => {
+    ...calls.map((call) => (context: Parameters<typeof record>[0]) => {
       record(context);
-      return fauxAssistantMessage([fauxToolCall(tool, args as never)], { stopReason: "toolUse" });
+      return call === "done"
+        ? fauxAssistantMessage("done")
+        : fauxAssistantMessage([fauxToolCall(call.tool, call.args as never)], { stopReason: "toolUse" });
     }),
     (context: Parameters<typeof record>[0]) => {
       record(context);

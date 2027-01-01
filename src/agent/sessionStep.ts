@@ -124,7 +124,7 @@ export type SessionStepInput = {
     servers: ResolvedMcpServers | undefined;
     /** Whether an Ask tool can be put to a person. `asks` then says which calls the caller's gate has to ask about. */
     canAsk?: boolean;
-    onAttached?: (asks: (toolName: string) => boolean) => void;
+    onAttached?: (asks: (toolName: string) => Promise<boolean>) => void;
     /** The caller's own tools call MCP servers too (`mcpTools`), with or without servers here. */
     hostTools?: boolean;
   };

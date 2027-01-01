@@ -68,6 +68,14 @@ export type ResolvedMcpServerConfig = Record<string, unknown>;
 
 export type ResolvedMcpServers = Record<string, ResolvedMcpServerConfig>;
 
+/** The catalog entry each resolved server was filled from. */
+const authored = new WeakMap<ResolvedMcpServerConfig, Record<string, unknown>>();
+
+/** `server` as its catalog writes it, before `${VAR}` is filled. */
+export function authoredMcpEntry(server: ResolvedMcpServerConfig): Record<string, unknown> {
+  return authored.get(server) ?? server;
+}
+
 export const MCP_CATALOG_FILENAME = ".mcp.json";
 
 export const STAGEFLOW_STAGE_ARTIFACTS_DIR_ENV = "STAGEFLOW_STAGE_ARTIFACTS_DIR";
@@ -801,6 +809,7 @@ export async function resolveStageMcpServersDetailed(
         interpolateString(text, takesSecrets ? own.env : values.env, name, options.stageId, own.refused);
     };
     servers[name] = interpolateServer(passed, fillOf, name, options.projectRoot);
+    authored.set(servers[name]!, entry);
     if (localToolsOff && !remoteOnly) {
       // With local tools off the adapter gets no `${NAME}` to fill, so the scope's rules hold for these too.
       for (const field of ADAPTER_FILLED_FIELDS) {

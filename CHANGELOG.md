@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.73.96] - 2027-01-01
 
 ### Security
-- Each MCP tool is **Allow**, **Ask** or **Off**, and Stageflow keeps a digest of what was approved (name, description, input schema, annotations). A tool a server adds or changes afterwards is Off until it is set again. Settings → Project MCP → Tools, and `GET`/`PUT /api/project-mcp/:name/tools`. **Upgrade note:** a server already configured keeps its tools: what it lists the first time after upgrading is approved. Claude stages and `cursor/...` models are not covered. See [Tool permissions](docs/mcp-servers.md#tool-permissions). ([#400](https://github.com/tejasghutukade/stageflow/issues/400))
+- Each MCP tool is **Allow**, **Ask** or **Off**, and Stageflow keeps a digest of what was approved (name, description, input schema, annotations). A tool a server adds or changes afterwards is Off until it is set again. Settings → Project MCP → Tools, and `GET`/`PUT /api/project-mcp/:name/tools`. **Upgrade note:** a server already configured keeps its tools: what it lists the first time after upgrading is approved. Claude stages and `cursor/...` models are not covered: there an Ask or Off tool still runs, and one added later is callable. A setting changed, or a server change found on reconnect, applies to an open session from its next call. A project `.mcp.json` entry keeps its record when a `${VAR}` value, a recognised credential or a package or image version in it changes. See [Tool permissions](docs/mcp-servers.md#tool-permissions). ([#400](https://github.com/tejasghutukade/stageflow/issues/400))
 - MCP sampling is switched off explicitly: a server cannot ask the Host to call a model.
 
 ### Changed

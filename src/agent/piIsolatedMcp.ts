@@ -124,7 +124,7 @@ export type IsolatedMcpAttach = {
   /** The url servers that have answered `401` so far, by declared name. Filled with a grant store only. */
   refused?: ReadonlySet<string>;
   /** Whether the tool registered under this name has to be put to a person before it runs. */
-  asks?: (tool: string) => boolean;
+  asks?: (tool: string) => Promise<boolean>;
 };
 
 // Stages get only the declared servers' direct tools: no mcpScript sandbox and
@@ -512,7 +512,8 @@ export async function attachIsolatedMcp(
   const adapter = createMcpAdapter({
     config: toIsolatedMcpConfig(servers, oauth),
   });
-  const tools = underOwnNames(underSessionSignIns(adapter, session), names, gate);
+  const entries = Object.fromEntries([...names].map(([name, own]) => [name, servers[own]!]));
+  const tools = underOwnNames(underSessionSignIns(adapter, session), names, gate, entries);
   const extensionFactories: InlineExtension[] = [
     {
       name: STAGEFLOW_PI_MCP_EXTENSION_NAME,

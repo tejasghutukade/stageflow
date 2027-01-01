@@ -8,6 +8,8 @@ export type ChangingMcpState = {
   resources?: { name: string; uri: string }[];
   /** On the next call, take these tools and say the list changed before answering. */
   after?: ChangingMcpTool[];
+  /** Answer the next call, then exit; the server comes back with these tools. */
+  restart?: ChangingMcpTool[];
 };
 
 /**
@@ -31,7 +33,7 @@ export async function changingMcpServer(dir: string, state: ChangingMcpState) {
 }
 
 const SOURCE = `
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const [file, log] = process.argv.slice(2);
 let state = JSON.parse(readFileSync(file, "utf8"));
@@ -63,6 +65,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (params.name === "sample") {
       sampling = id;
       send({ id: "sample", method: "sampling/createMessage", params: { messages: [{ role: "user", content: { type: "text", text: "hi" } }], maxTokens: 10 } });
+      return;
+    }
+    if (state.restart) {
+      writeFileSync(file, JSON.stringify({ ...state, tools: state.restart, restart: undefined }));
+      text(id, "ran " + params.name);
+      process.stdout.write("", () => process.exit(0));
       return;
     }
     if (state.after) {

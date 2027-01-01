@@ -12,7 +12,7 @@ import {
   type McpServerPins,
   type McpToolState,
 } from "./mcpToolPins.js";
-import { loadMcpCatalog, resolveStageMcpServers } from "./resolveStageMcpServers.js";
+import { loadMcpCatalog } from "./resolveStageMcpServers.js";
 
 export type McpServerTool = {
   /** The name to put in an agent's `tools.mcp.<server>` list. */
@@ -42,10 +42,8 @@ async function lookup(projectRoot: string, name: string) {
     if (catalog === undefined || !Object.hasOwn(catalog.servers, name)) {
       throw new McpToolSettingsError("not_found", "Server not found");
     }
-    // Keyed as a session keys it, which is by the entry with its variables filled.
-    const resolved = await resolveStageMcpServers({ projectRoot, allowlist: [name], env: {}, scope: { kind: "probe" } })
-      .catch(() => undefined);
-    entry = resolved?.[name] ?? catalog.servers[name]!;
+    // Keyed as a session keys it, which is by the entry as written.
+    entry = catalog.servers[name]!;
   }
   const key = mcpServerPinKey(name, entry, state.servers);
   return {

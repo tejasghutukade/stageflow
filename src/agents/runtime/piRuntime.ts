@@ -260,7 +260,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       ...(input.memory ? { memoryHome: memoryHome() } : {}),
     });
     agentTools = tools;
-    let mcpAsks: (toolName: string) => boolean = () => false;
+    let mcpAsks: (toolName: string) => Promise<boolean> = async () => false;
     const opened = await openSessionStep({
       owner,
       purpose: input.purpose,
@@ -278,7 +278,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
         {
           name: "stageflow-agent-gate",
           factory: createAgentGateExtension(
-            (call) => input.gate(mcpAsks(call.toolName) ? { ...call, askFirst: true } : call),
+            async (call) => input.gate((await mcpAsks(call.toolName)) ? { ...call, askFirst: true } : call),
             wiring.isInternalTool,
           ),
         },

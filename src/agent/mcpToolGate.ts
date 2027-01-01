@@ -8,7 +8,7 @@ import {
 } from "../config/mcpHostCatalog.js";
 import { mcpResultSecretValues, scrubText } from "../config/mcpRedaction.js";
 import {
-  approvedDigest,
+  approvedDigests,
   resourceToolName,
   toolDigest,
   toolVerdict,
@@ -19,7 +19,7 @@ import {
   type McpServerPins,
   type McpToolVerdict,
 } from "../config/mcpToolPins.js";
-import type { ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
+import { authoredMcpEntry, type ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
 import { logger } from "../logging/logger.js";
 import { runWithOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
@@ -80,12 +80,27 @@ export type McpToolGate = {
   listed(own: string, kind: McpPinKind, listed: McpListedTool[]): void;
   /** Whether the model is given the tool at all, as the adapter is about to register it. */
   shows(server: string, tool: string, description: string): boolean;
+  /** Whether the server lists `tool`, by what it listed here or what the adapter cached. */
+  lists(server: string, tool: string): boolean;
+  /** Reads the settings saved now: one may have changed since the session opened. */
+  refresh(server: string): Promise<void>;
   /** Checked at each call, against what the server listed in this session. */
   refusal(server: string, tool: string): McpRefusal | undefined;
   asks(server: string, tool: string): boolean;
   /** Saves what was listed. */
   save(): Promise<void>;
 };
+
+/** What the adapter cached for the tool it knows as `tool`, of each kind. */
+function cachedEntries(own: string, tool: string): Record<McpPinKind, McpListedTool[]> {
+  const cached = loadMetadataCache()?.servers[own];
+  return {
+    tools: (cached?.tools ?? []).filter((item) => item.name === tool),
+    resources: (cached?.resources ?? [])
+      .filter((item) => resourceToolName(item.name) === tool)
+      .map((item) => ({ name: tool, uri: item.uri, ...(item.description !== undefined ? { description: item.description } : {}) })),
+  };
+}
 
 export async function openMcpToolGate(options: {
   /** The session's servers as declared, by stage name. */
@@ -100,7 +115,7 @@ export async function openMcpToolGate(options: {
   const servers = new Map<string, Server>();
   for (const [name, declared] of Object.entries(options.servers)) {
     const { entry, rules } = splitToolRules(declared);
-    const key = mcpServerPinKey(name, entry, state.servers);
+    const key = mcpServerPinKey(name, authoredMcpEntry(declared), state.servers);
     servers.set(name, {
       name,
       own: names.get(name)!,
@@ -122,19 +137,20 @@ export async function openMcpToolGate(options: {
 
   /** What the adapter registers comes from its cache, so that has to be the text that was approved. */
   const shownAsApproved = (server: Server, tool: string, description: string): boolean => {
-    const approved = approvedDigest(current(server), tool);
-    if (approved === undefined) return true;
-    const cached = loadMetadataCache()?.servers[server.own];
-    const entries: McpListedTool[] = [
-      ...(cached?.tools ?? []).filter((item) => item.name === tool),
-      ...(cached?.resources ?? [])
-        .filter((item) => resourceToolName(item.name) === tool)
-        .map((item) => ({ name: tool, uri: item.uri, ...(item.description !== undefined ? { description: item.description } : {}) })),
-    ];
-    if (entries.length === 0) return false;
-    const first = entries[0]!;
-    const fallback = first.uri !== undefined ? `Read resource: ${first.uri}` : "(no description)";
-    return toolDigest(entries).shown === approved.shown && description === (first.description || fallback);
+    const approved = approvedDigests(current(server), tool);
+    if (Object.keys(approved).length === 0) return true;
+    const cached = cachedEntries(server.own, tool);
+    const exposed = server.entry.exposeResources === false ? (["tools"] as const) : (["tools", "resources"] as const);
+    const kinds = exposed.filter((kind) => cached[kind].length > 0);
+    if (kinds.length === 0) return false;
+    return (
+      kinds.every((kind) => toolDigest(cached[kind]).shown === approved[kind]?.shown) &&
+      kinds.some((kind) => {
+        const first = cached[kind][0]!;
+        const fallback = first.uri !== undefined ? `Read resource: ${first.uri}` : "(no description)";
+        return description === (first.description || fallback);
+      })
+    );
   };
 
   let saving: Promise<void> = Promise.resolve();
@@ -177,6 +193,18 @@ export async function openMcpToolGate(options: {
     shows(name, tool, description) {
       const server = servers.get(name)!;
       return verdict(server, tool).state !== "off" && shownAsApproved(server, tool, description);
+    },
+    lists(name, tool) {
+      const server = servers.get(name)!;
+      const cached = cachedEntries(server.own, tool);
+      return [server.live.tools, server.live.resources, cached.tools, cached.resources]
+        .some((list) => list?.some((item) => item.name === tool));
+    },
+    async refresh(name) {
+      const server = servers.get(name)!;
+      const saved = await runWithOwner(owner, () => readMcpToolState());
+      // A record that is gone does not loosen what this session already holds.
+      if (Object.hasOwn(saved.toolPins, server.key)) server.record = saved.toolPins[server.key];
     },
     refusal(name, tool) {
       const server = servers.get(name)!;

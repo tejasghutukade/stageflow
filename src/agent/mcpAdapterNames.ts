@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { formatToolName } from "pi-mcp-adapter/types";
-import type { McpToolGate } from "./mcpToolGate.js";
+import { formatToolName, resolveToolPrefix, type ServerEntry } from "pi-mcp-adapter/types";
+import type { McpRefusal, McpToolGate } from "./mcpToolGate.js";
 import { runListingMcpTools, type McpListingSink } from "./mcpToolListing.js";
 
 type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
@@ -13,8 +13,8 @@ const STATUS_EVENT = "pi-mcp-adapter/status/v1";
 
 export type McpSessionTools = {
   factory: ExtensionFactory;
-  /** Whether the tool registered under this session name has to be put to a person. */
-  asks(tool: string): boolean;
+  /** Whether the tool registered under this session name has to be put to a person, by the settings saved now. */
+  asks(tool: string): Promise<boolean>;
   /** The names registered from MCP servers. */
   has(tool: string): boolean;
 };
@@ -28,6 +28,8 @@ export function underOwnNames(
   adapter: ExtensionFactory,
   names: ReadonlyMap<string, string>,
   gate: McpToolGate,
+  /** The adapter's entry of each stage name, whose `toolPrefix` decides how its tools are named. */
+  entries: Readonly<Record<string, Record<string, unknown>>> = {},
 ): McpSessionTools {
   const renamed = [...names].filter(([name, own]) => name !== own);
   const stageNames = new Map(renamed.map(([name, own]) => [own, name]));
@@ -52,8 +54,11 @@ export function underOwnNames(
   };
 
   const serverOf = (tool: string, original: string): string | undefined => {
-    const named = [...names].find(([, own]) => formatToolName(original, own, "server") === tool);
-    if (named) return named[0];
+    const named = [...names].filter(([name, own]) =>
+      formatToolName(original, own, resolveToolPrefix(entries[name] as Pick<ServerEntry, "toolPrefix"> | undefined)) === tool);
+    // Without a prefix, or with a shortened one, two servers can make one name: the one that lists the tool has it.
+    const has = named.length > 1 ? named.find(([name]) => gate.lists(name, original)) : named[0];
+    if (has) return has[0];
     return [...names]
       .filter(([, own]) => tool.startsWith(`${prefixOf(own)}_`))
       .sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
@@ -71,14 +76,26 @@ export function underOwnNames(
       ...tool,
       name: session,
       execute: async (...args: Parameters<Tool["execute"]>) => {
-        const refused = gate.refusal(name, original);
-        if (refused) {
-          return {
-            content: [{ type: "text" as const, text: refused.message }],
-            details: { error: refused.error, server: name },
-          };
+        const answer = (refused: McpRefusal) => ({
+          content: [{ type: "text" as const, text: refused.message }],
+          details: { error: refused.error, server: name },
+        });
+        try {
+          await gate.refresh(name);
+        } catch {
+          return answer({
+            error: "mcp_tool_not_approved",
+            message: `MCP tool "${original}" on server "${name}" could not be checked against what was approved.`,
+          });
         }
-        return runListingMcpTools(listed, () => tool.execute(...args));
+        const refused = gate.refusal(name, original);
+        if (refused) return answer(refused);
+        let late: McpRefusal | undefined;
+        const result = await runListingMcpTools(listed, () => tool.execute(...args), {
+          server: names.get(name)!,
+          refuse: () => (late = gate.refusal(name, original))?.message,
+        });
+        return late ? answer(late) : result;
       },
     };
   };
@@ -126,9 +143,12 @@ export function underOwnNames(
   };
   return {
     factory,
-    asks: (tool) => {
+    asks: async (tool) => {
       const known = behind.get(tool);
-      return known !== undefined && gate.asks(known.server, known.tool);
+      if (known === undefined) return false;
+      // An unreadable store is refused at the call.
+      await gate.refresh(known.server).catch(() => undefined);
+      return gate.asks(known.server, known.tool);
     },
     has: (tool) => behind.has(tool),
   };

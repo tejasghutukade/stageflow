@@ -371,6 +371,7 @@ export class AgentConversation {
         tool: call.tool,
         payload: call.input,
         turnId: turn.id,
+        ...(call.askFirst ? { askFirst: true } : {}),
       });
       if (approval.status === "approved") return checkConsumer();
       // Parked unless the decision already landed between the request and now.

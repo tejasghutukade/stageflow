@@ -3,6 +3,7 @@
  * annotations are text the server wrote: one that is new, or differs from what was approved, is Off until a person
  * sets it again. Pure; `mcpHostCatalog` keeps the records, beside the console's server list.
  */
+import { redact } from "../logging/redact.js";
 import { canonicalJson, sha256Hex } from "../util/canonicalJson.js";
 
 export type McpToolState = "allow" | "ask" | "off";
@@ -103,9 +104,11 @@ export function withListing(record: McpServerPins | undefined, listing: McpListi
   return listSection(tools, "resources", listing.resources ?? []);
 }
 
-function sectionOf(record: McpServerPins, name: string): McpPinSection | undefined {
-  const resources = record.resources;
-  return own(resources?.seen, name) ?? own(resources?.approved, name) ? resources : record.tools;
+/** Every kind that holds `name`. A tool and a resource can both be `read_<name>`, and each is approved by itself. */
+function kindsOf(record: McpServerPins, name: string): McpPinKind[] {
+  return (["tools", "resources"] as const).filter(
+    (kind) => own(record[kind]?.seen, name) !== undefined || own(record[kind]?.approved, name) !== undefined,
+  );
 }
 
 /** `withListing` for a listing that holds no resources and says nothing about them. */
@@ -113,19 +116,33 @@ export function withTools(record: McpServerPins | undefined, tools: readonly Mcp
   return listSection(record ?? {}, "tools", tools);
 }
 
-/** The digest approved for `name`. Undefined for a server that has not listed anything yet. */
-export function approvedDigest(record: McpServerPins | undefined, name: string): McpToolDigest | undefined {
-  return record === undefined ? undefined : own(sectionOf(record, name)?.approved, name);
+/** The digests approved for `name`. Empty for a server that has not listed it. */
+export function approvedDigests(
+  record: McpServerPins | undefined,
+  name: string,
+): Partial<Record<McpPinKind, McpToolDigest>> {
+  if (record === undefined) return {};
+  return Object.fromEntries(
+    kindsOf(record, name).flatMap((kind) => {
+      const approved = own(record[kind]?.approved, name);
+      return approved === undefined ? [] : [[kind, approved]];
+    }),
+  );
 }
 
 /** What `record` says about `name`, before the entry's own rules, which can only restrict it further. */
 export function toolVerdict(record: McpServerPins | undefined, name: string): McpToolVerdict {
-  const section = record === undefined ? undefined : sectionOf(record, name);
-  if (record === undefined || section === undefined) return { state: record?.initial === "ask" ? "ask" : "allow" };
-  const approved = own(section.approved, name);
-  if (approved === undefined) return { state: "off", pending: "new" };
-  const seen = own(section.seen, name);
-  if (seen !== undefined && seen.full !== approved.full) return { state: "off", pending: "changed" };
+  const kinds = record === undefined ? [] : kindsOf(record, name);
+  if (record === undefined || (kinds.length === 0 && record.tools === undefined)) {
+    return { state: record?.initial === "ask" ? "ask" : "allow" };
+  }
+  if (kinds.length === 0) return { state: "off", pending: "new" };
+  for (const kind of kinds) {
+    const approved = own(record[kind]?.approved, name);
+    if (approved === undefined) return { state: "off", pending: "new" };
+    const seen = own(record[kind]?.seen, name);
+    if (seen !== undefined && seen.full !== approved.full) return { state: "off", pending: "changed" };
+  }
   if (record.excludeTools?.includes(name)) return { state: "off" };
   return { state: record.approveTools?.includes(name) ? "ask" : "allow" };
 }
@@ -136,14 +153,18 @@ export function withToolStates(record: McpServerPins, states: Readonly<Record<st
   const ask = new Set(record.approveTools);
   const off = new Set(record.excludeTools);
   for (const [name, state] of Object.entries(states)) {
-    const kind: McpPinKind = own(next.resources?.seen, name) !== undefined ? "resources" : "tools";
-    const section = next[kind];
-    const seen = own(section?.seen, name);
-    if (section === undefined || seen === undefined) throw new UnlistedMcpTool(name);
-    next = {
-      ...next,
-      [kind]: { seen: section.seen, approved: { ...section.approved, [name]: { full: seen.full, shown: seen.shown } } },
-    };
+    let listed = false;
+    for (const kind of ["tools", "resources"] as const) {
+      const section = next[kind];
+      const seen = own(section?.seen, name);
+      if (section === undefined || seen === undefined) continue;
+      listed = true;
+      next = {
+        ...next,
+        [kind]: { seen: section.seen, approved: { ...section.approved, [name]: { full: seen.full, shown: seen.shown } } },
+      };
+    }
+    if (!listed) throw new UnlistedMcpTool(name);
     ask.delete(name);
     off.delete(name);
     if (state === "ask") ask.add(name);
@@ -164,20 +185,69 @@ export class UnlistedMcpTool extends Error {
   }
 }
 
-/** An argument as it tells one server from another: a directory or placeholder differs from run to run. */
-function stableArg(arg: unknown): unknown {
-  if (typeof arg !== "string" || !/(^|=)(\/|[A-Za-z]:\\|\$\{)/.test(arg)) return arg;
+/** The name of an argument, header or query parameter whose value is a credential. */
+const SECRET_NAME = /key|token|secret|passw|auth|credential|bearer|cookie|signature|^sig$|^pat$/i;
+/** A flag whose value is the next argument. Narrower, so that `--no-auth <url>` keeps its url. */
+const SECRET_FLAG = /^--?[\w.-]*(key|token|secret|password|passwd|credentials?)$/i;
+
+/** A url without its userinfo and without the values of its credential parameters. */
+function stableUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    url.username = "";
+    url.password = "";
+    for (const name of [...url.searchParams.keys()]) {
+      if (SECRET_NAME.test(name)) url.searchParams.set(name, "");
+    }
+    return url.href;
+  } catch {
+    // Written as a variable.
+    return value;
+  }
+}
+
+/** An argument without the credential or the version in it. */
+function unversioned(arg: string): string {
+  const named = /^([\w.-]+)(=|:\s)/.exec(arg);
+  if (named && SECRET_NAME.test(named[1]!)) return `${named[1]}${named[2]!.trim()}`;
+  if (/^https?:\/\//i.test(arg)) return stableUrl(arg);
+  const packaged =
+    /^(@?[^@\s=]+)@(?:[~^]?v?\d[\w.+-]*|latest|next|beta)$/.exec(arg) ??
+    /^([\w.[\]-]+)==\d[\w.+-]*$/.exec(arg) ??
+    // A container image with a registry or a namespace.
+    /^((?:[\w.-]+(?::\d+)?\/)+[\w.-]+):[\w.-]+$/.exec(arg);
+  return packaged ? packaged[1]! : arg;
+}
+
+/** An argument as it tells one server from another: a directory differs from checkout to checkout. */
+function stableArg(arg: string): string | null {
+  if (!/(^|=)(\/|[A-Za-z]:\\)/.test(arg)) return unversioned(arg);
   const file = /[^/\\=]+\.[A-Za-z0-9]+$/.exec(arg);
   return file ? file[0] : null;
 }
 
+function stableArgs(args: readonly unknown[]): unknown[] {
+  const strings = args.map((arg) => String(arg));
+  // Recognised token shapes first, wherever they are.
+  const masked = redact({ args: strings }).args as string[];
+  return masked.flatMap((arg, index) => {
+    const before = masked[index - 1];
+    if (before !== undefined && SECRET_FLAG.test(before) && !arg.startsWith("-")) return [];
+    const stable = stableArg(arg);
+    return stable === null ? [] : [stable];
+  });
+}
+
 /**
  * The key a server's record is kept under. A console server keeps it through edits. A project `.mcp.json` entry is
- * told apart by where it connects or what it runs, since projects share a Host and names.
+ * told apart by where it connects or what it runs, since projects share a Host and names. `entry` is as it is written,
+ * with its variables unfilled: a rotated credential or a newer version is the same server, whose changed tools are off.
  */
 export function mcpToolPinKey(name: string, entry: Record<string, unknown> | undefined, console: boolean): string {
   if (console || entry === undefined) return name;
-  const args = Array.isArray(entry.args) ? entry.args.map(stableArg).filter((arg) => arg !== null) : [];
-  const endpoint = typeof entry.url === "string" ? [entry.url] : [entry.command, ...args];
+  const endpoint =
+    typeof entry.url === "string"
+      ? [stableUrl(entry.url)]
+      : [entry.command, ...(Array.isArray(entry.args) ? stableArgs(entry.args) : [])];
   return `${name}@${sha256Hex(canonicalJson(endpoint)).slice(0, 16)}`;
 }
