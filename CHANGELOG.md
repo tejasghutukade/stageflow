@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.90] - 2026-12-31
+
+### Added
+- `createHost({ stores: { drafts } })` keeps Workshop chat sessions, builds and autosaves, Guide threads, other owners' Workshop model and, when `stores.authorSessions` is left out, Agent Author sessions, so they survive a replaced disk. New kernel interface `DraftStorePort` (`MemoryDraftStore`, `createFileDraftStore`) with `defineDraftStoreConformance` in `stageflow/conformance`. The Host-wide `settings.json` still has no store. ([#408](https://github.com/tejasghutukade/stageflow/issues/408))
+
+### Fixed
+- On a Host serving several owners, Workshop chat sessions and Guide threads belong to the owner who started them: no other owner can list, read, continue or stop them. Sessions and threads written before this release are the Host owner's. ([#408](https://github.com/tejasghutukade/stageflow/issues/408))
+- `POST /api/settings` `workshopModel` from an owner other than the Host owner changes only that owner's model, not the Host's.
+
+A Host with one owner keeps its files where they were and sees no change.
+
 ## [0.73.87] - 2026-12-31
 
 ### Changed

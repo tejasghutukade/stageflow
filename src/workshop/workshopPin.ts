@@ -1,5 +1,7 @@
 import path from "node:path";
 import type { DraftPackage } from "../config/draftPackage.js";
+import type { DraftsSource } from "../drafts/drafts.js";
+import { ownerKeyed } from "../owner/context.js";
 import { isWorkshopDraftContext } from "../operatorAgent/draftContext.js";
 import type {
   OperatorAgentToolResult,
@@ -55,14 +57,14 @@ export class WorkshopPinCoordinator {
   private readonly sessionWriteTails = new Map<string, Promise<void>>();
   private readonly liveBySession = new Map<
     string,
-    { storeRoot: string; registry: WorkshopPinRegistry }
+    { storeRoot: string; drafts?: DraftsSource; registry: WorkshopPinRegistry }
   >();
 
-  enqueueSessionWrite<T>(sessionId: string, fn: () => T): Promise<T> {
-    const prev = this.sessionWriteTails.get(sessionId) ?? Promise.resolve();
+  enqueueSessionWrite<T>(sessionId: string, fn: () => T | Promise<T>): Promise<T> {
+    const prev = this.sessionWriteTails.get(ownerKeyed(sessionId)) ?? Promise.resolve();
     const run = prev.then(fn, fn);
     this.sessionWriteTails.set(
-      sessionId,
+      ownerKeyed(sessionId),
       run.then(
         () => undefined,
         () => undefined,
@@ -73,27 +75,29 @@ export class WorkshopPinCoordinator {
 
   registerLiveWorkshopSession(
     sessionId: string,
-    live: { storeRoot: string; registry: WorkshopPinRegistry },
+    live: { storeRoot: string; drafts?: DraftsSource; registry: WorkshopPinRegistry },
   ): void {
-    this.liveBySession.set(sessionId, live);
+    this.liveBySession.set(ownerKeyed(sessionId), live);
   }
 
   unregisterLiveWorkshopSession(sessionId: string): void {
-    this.liveBySession.delete(sessionId);
+    this.liveBySession.delete(ownerKeyed(sessionId));
   }
 
   resolveLiveWorkshopBinding(context: unknown): {
     sessionId: string;
     registry: WorkshopPinRegistry;
     storeRoot: string;
+    drafts: DraftsSource;
   } | null {
     if (!isWorkshopDraftContext(context) || !context.chatSessionId) return null;
-    const live = this.liveBySession.get(context.chatSessionId);
+    const live = this.liveBySession.get(ownerKeyed(context.chatSessionId));
     if (!live) return null;
     return {
       sessionId: context.chatSessionId,
       registry: live.registry,
       storeRoot: live.storeRoot,
+      drafts: live.drafts ?? live.storeRoot,
     };
   }
 
@@ -111,10 +115,10 @@ export class WorkshopPinCoordinator {
     };
   }
 
-  resolvePinnedSaveDestination(
+  async resolvePinnedSaveDestination(
     context: unknown,
     writeProjectRoot?: string | null,
-  ): { directory: string; pipelineFilename: string } | null {
+  ): Promise<{ directory: string; pipelineFilename: string } | null> {
     if (
       !isWorkshopDraftContext(context) ||
       !context.buildId ||
@@ -122,9 +126,9 @@ export class WorkshopPinCoordinator {
     ) {
       return null;
     }
-    const live = this.liveBySession.get(context.chatSessionId);
+    const live = this.liveBySession.get(ownerKeyed(context.chatSessionId));
     if (!live) return null;
-    const build = readWorkshopBuild(live.storeRoot, context.buildId);
+    const build = await readWorkshopBuild(live.drafts ?? live.storeRoot, context.buildId);
     if (!build?.projectRoot || !build.relativePath) return null;
     if (writeProjectRoot?.trim()) {
       const tieRoot = path.resolve(build.projectRoot);
@@ -134,7 +138,7 @@ export class WorkshopPinCoordinator {
     return destinationFromRelativePath(build.relativePath);
   }
 
-  recordPinnedWorkshopSave(
+  async recordPinnedWorkshopSave(
     context: unknown,
     saved: {
       directory: string;
@@ -143,7 +147,7 @@ export class WorkshopPinCoordinator {
       draft: DraftPackage;
       relativePath?: string;
     },
-  ): void {
+  ): Promise<void> {
     if (
       !isWorkshopDraftContext(context) ||
       !context.buildId ||
@@ -151,9 +155,9 @@ export class WorkshopPinCoordinator {
     ) {
       return;
     }
-    const live = this.liveBySession.get(context.chatSessionId);
+    const live = this.liveBySession.get(ownerKeyed(context.chatSessionId));
     if (!live) return;
-    const build = readWorkshopBuild(live.storeRoot, context.buildId);
+    const build = await readWorkshopBuild(live.drafts ?? live.storeRoot, context.buildId);
     if (!build) return;
     const pipelineFilename =
       saved.pipelineFilename?.trim() ||
@@ -161,7 +165,7 @@ export class WorkshopPinCoordinator {
     const relativePath = saved.relativePath?.trim()
       ? normalizeSavedRelativePath(saved.relativePath)
       : relativePathFromDestination(saved.directory, pipelineFilename);
-    const updated = updateWorkshopBuild(live.storeRoot, build.id, {
+    const updated = await updateWorkshopBuild(live.drafts ?? live.storeRoot, build.id, {
       draft: saved.draft,
       projectRoot: path.resolve(saved.projectRoot),
       relativePath,
@@ -175,55 +179,52 @@ export class WorkshopPinCoordinator {
     emitPointerChange(live.registry, context.chatSessionId, updated);
   }
 
-  pinWorkshopBuildOnCreate(input: {
+  async pinWorkshopBuildOnCreate(input: {
     sessionId: string;
     draft: DraftPackage;
     registry: WorkshopPinRegistry;
     storeRoot: string;
-  }): WorkshopBuildRecord {
+    drafts?: DraftsSource;
+  }): Promise<WorkshopBuildRecord> {
+    const drafts = input.drafts ?? input.storeRoot;
     this.registerLiveWorkshopSession(input.sessionId, {
       storeRoot: input.storeRoot,
+      drafts,
       registry: input.registry,
     });
     const existingId = input.registry.getPinnedBuildId(input.sessionId);
     if (existingId) {
-      const existing = readWorkshopBuild(input.storeRoot, existingId);
+      const existing = await readWorkshopBuild(drafts, existingId);
       if (existing) return existing;
     }
-    const build = createWorkshopBuild(input.storeRoot, { draft: input.draft });
-    movePinOntoBuild(this, input.registry, input.sessionId, build, input.storeRoot);
+    const build = await createWorkshopBuild(drafts, { draft: input.draft });
+    await movePinOntoBuild(this, input.registry, input.sessionId, build, drafts);
     return build;
   }
 
-  focusWorkshopBuildPointer(input: {
+  async focusWorkshopBuildPointer(input: {
     sessionId: string;
     buildId: string;
     registry: WorkshopPinRegistry;
     storeRoot: string;
-  }): { pinMoved: boolean; activeBuildId: string } {
-    const build = getWorkshopBuild(input.storeRoot, input.buildId);
+    drafts?: DraftsSource;
+  }): Promise<{ pinMoved: boolean; activeBuildId: string }> {
+    const drafts = input.drafts ?? input.storeRoot;
+    const build = await getWorkshopBuild(drafts, input.buildId);
     this.registerLiveWorkshopSession(input.sessionId, {
       storeRoot: input.storeRoot,
+      drafts,
       registry: input.registry,
     });
     const turnLive = input.registry.getLiveTurn(input.sessionId);
     if (turnLive) {
-      movePinOntoBuild(
-        this,
-        input.registry,
-        input.sessionId,
-        build,
-        input.storeRoot,
-      );
+      await movePinOntoBuild(this, input.registry, input.sessionId, build, drafts);
       return { pinMoved: true, activeBuildId: build.id };
     }
-    this.enqueueSessionWrite(input.sessionId, () => {
-      updateWorkshopSessionActiveBuildId(
-        input.storeRoot,
-        input.sessionId,
-        build.id,
-      );
-    });
+    // A session that is gone keeps no pointer; the focus itself stands.
+    await this.enqueueSessionWrite(input.sessionId, async () => {
+      await updateWorkshopSessionActiveBuildId(drafts, input.sessionId, build.id);
+    }).catch(() => undefined);
     return { pinMoved: false, activeBuildId: build.id };
   }
 }
@@ -290,13 +291,13 @@ function emitPointerChange(
   });
 }
 
-function movePinOntoBuild(
+async function movePinOntoBuild(
   pin: WorkshopPinCoordinator,
   registry: WorkshopPinRegistry,
   sessionId: string,
   build: WorkshopBuildRecord,
-  storeRoot: string,
-): void {
+  drafts: DraftsSource,
+): Promise<void> {
   const session = registry.get(sessionId);
   if (session) {
     session.setContext(
@@ -304,10 +305,11 @@ function movePinOntoBuild(
     );
   }
   registry.setPinnedBuildId(sessionId, build.id);
-  pin.enqueueSessionWrite(sessionId, () => {
-    updateWorkshopSessionActiveBuildId(storeRoot, sessionId, build.id);
+  const written = pin.enqueueSessionWrite(sessionId, async () => {
+    await updateWorkshopSessionActiveBuildId(drafts, sessionId, build.id);
   });
   emitPointerChange(registry, sessionId, build);
+  await written.catch(() => undefined);
 }
 
 function normalizeSavedRelativePath(value: string): string {

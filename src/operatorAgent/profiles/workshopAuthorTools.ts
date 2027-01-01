@@ -750,11 +750,11 @@ export function createWorkshopBuildTools(options: WorkshopAuthorToolOptions = {}
       }
       try {
         const catalog = await listPickerCatalog(live.storeRoot, options.hostStore);
-        const rows = listWorkshopPickerRows(
-          live.storeRoot,
+        const rows = (await listWorkshopPickerRows(
+          live.drafts,
           catalog.pipelines,
           catalog.roots,
-        ).map((row) => {
+        )).map((row) => {
           if (!row.projectRoot || !row.relativePath) {
             return { ...row, catalogListed: false };
           }
@@ -827,18 +827,19 @@ export function createWorkshopBuildTools(options: WorkshopAuthorToolOptions = {}
         } finally {
           await close();
         }
-        const focused = await focusUnboundWorkshopBuild(live.storeRoot, {
+        const focused = await focusUnboundWorkshopBuild(live.drafts, {
           projectRoot: resolvedRoot,
           relativePath,
         });
         if (!focused.ok) {
           return { ok: false, content: null, error: focused.error };
         }
-        ctx.workshopPin!.focusWorkshopBuildPointer({
+        await ctx.workshopPin!.focusWorkshopBuildPointer({
           sessionId: live.sessionId,
           buildId: focused.build.id,
           registry: live.registry,
           storeRoot: live.storeRoot,
+          drafts: live.drafts,
         });
         return { ok: true, content: { build: focused.build } };
       }
@@ -852,15 +853,16 @@ export function createWorkshopBuildTools(options: WorkshopAuthorToolOptions = {}
       }
 
       try {
-        const pointed = ctx.workshopPin!.focusWorkshopBuildPointer({
+        const pointed = await ctx.workshopPin!.focusWorkshopBuildPointer({
           sessionId: live.sessionId,
           buildId,
           registry: live.registry,
           storeRoot: live.storeRoot,
+          drafts: live.drafts,
         });
         return {
           ok: true,
-          content: { build: getWorkshopBuild(live.storeRoot, pointed.activeBuildId) },
+          content: { build: await getWorkshopBuild(live.drafts, pointed.activeBuildId) },
         };
       } catch (err) {
         return {
@@ -882,11 +884,12 @@ export function createWorkshopBuildTools(options: WorkshopAuthorToolOptions = {}
       if (!live) {
         return { ok: false, content: null, error: WORKSHOP_TURN_REQUIRED };
       }
-      const build = ctx.workshopPin!.pinWorkshopBuildOnCreate({
+      const build = await ctx.workshopPin!.pinWorkshopBuildOnCreate({
         sessionId: live.sessionId,
         draft: emptyDraftPackage(),
         registry: live.registry,
         storeRoot: live.storeRoot,
+        drafts: live.drafts,
       });
       return { ok: true, content: { build } };
     },
@@ -1111,7 +1114,7 @@ export function createSaveTool(
       }
       const { fsRoot, catalogRootKind, wireProjectRoot } = writeTarget.target;
 
-      const pinnedDestination = ctx.workshopPin?.resolvePinnedSaveDestination(
+      const pinnedDestination = await ctx.workshopPin?.resolvePinnedSaveDestination(
         ctx.getContext(),
         fsRoot,
       );
@@ -1174,7 +1177,7 @@ export function createSaveTool(
           projectRoot: fsRoot,
           ...(result.fileHashes ? { fileHashes: result.fileHashes } : {}),
         });
-        ctx.workshopPin?.recordPinnedWorkshopSave(ctx.getContext(), {
+        await ctx.workshopPin?.recordPinnedWorkshopSave(ctx.getContext(), {
           directory: destination.directory,
           ...(destination.pipelineFilename
             ? { pipelineFilename: destination.pipelineFilename }

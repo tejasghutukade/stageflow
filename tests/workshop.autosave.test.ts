@@ -56,7 +56,7 @@ describe("workshop autosave", () => {
         });
         expect(storeRoot).toBe(resolveWorkshopAutosaveStoreRoot());
 
-        const written = writeWorkshopAutosave(
+        const written = await writeWorkshopAutosave(
           storeRoot,
           sampleRecord({
             key: "pipelines/demo.pipeline.yaml",
@@ -70,7 +70,7 @@ describe("workshop autosave", () => {
         );
         expect(written.key).toBe("pipelines/demo.pipeline.yaml");
 
-        const loaded = readWorkshopAutosave(
+        const loaded = await readWorkshopAutosave(
           storeRoot,
           "pipelines/demo.pipeline.yaml",
         );
@@ -94,8 +94,8 @@ describe("workshop autosave", () => {
       });
       expect(globalStore).toBe(path.join(home, ".stageflow"));
 
-      writeWorkshopAutosave(globalStore, sampleRecord());
-      writeWorkshopAutosave(
+      await writeWorkshopAutosave(globalStore, sampleRecord());
+      await writeWorkshopAutosave(
         globalStore,
         sampleRecord({
           key: "pipelines/other.pipeline.yaml",
@@ -103,23 +103,23 @@ describe("workshop autosave", () => {
         }),
       );
 
-      expect(clearWorkshopAutosave(globalStore, WORKSHOP_UNTITLED_AUTOSAVE_KEY)).toBe(
+      expect(await clearWorkshopAutosave(globalStore, WORKSHOP_UNTITLED_AUTOSAVE_KEY)).toBe(
         true,
       );
-      expect(readWorkshopAutosave(globalStore, WORKSHOP_UNTITLED_AUTOSAVE_KEY)).toBeNull();
+      expect(await readWorkshopAutosave(globalStore, WORKSHOP_UNTITLED_AUTOSAVE_KEY)).toBeNull();
       expect(
-        readWorkshopAutosave(globalStore, "pipelines/other.pipeline.yaml")
+        (await readWorkshopAutosave(globalStore, "pipelines/other.pipeline.yaml"))
           ?.draft.pipeline.id,
       ).toBe("other");
 
       expect(
-        clearWorkshopAutosave(globalStore, "pipelines/other.pipeline.yaml"),
+        await clearWorkshopAutosave(globalStore, "pipelines/other.pipeline.yaml"),
       ).toBe(true);
       expect(
-        readWorkshopAutosave(globalStore, "pipelines/other.pipeline.yaml"),
+        await readWorkshopAutosave(globalStore, "pipelines/other.pipeline.yaml"),
       ).toBeNull();
       expect(
-        clearWorkshopAutosave(globalStore, "pipelines/other.pipeline.yaml"),
+        await clearWorkshopAutosave(globalStore, "pipelines/other.pipeline.yaml"),
       ).toBe(false);
     });
   });

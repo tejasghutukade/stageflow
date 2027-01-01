@@ -6,6 +6,7 @@ import { createWorkshopBuild, focusUnboundWorkshopBuild, getWorkshopBuild, listW
 import { listPipelinesMultiProject } from "../config/multiProjectCatalog.js";
 import { CatalogPathError, resolveCatalogStartInput } from "../config/catalogRelativePath.js";
 import type { RunStore } from "../runstore/port.js";
+import type { Drafts } from "../drafts/drafts.js";
 import { runsGetCall, readJsonBody, isPlainObject, HttpBodyError, type Json, decodePathSegment } from "./routeSupport.js";
 
 function readBuildTieField(
@@ -29,11 +30,11 @@ export async function handleWorkshopBuildRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; cwd: string; workshopBuildStoreRoot: () => string },
+  deps: { store: RunStore; cwd: string; drafts: () => Drafts },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
-  const { store, cwd, workshopBuildStoreRoot } = deps;
+  const { store, cwd, drafts } = deps;
   if (method === "GET" && pathname === "/api/workshop/picker") {
     const filter = url.searchParams.get("project_root") ?? undefined;
     const result = await runsGetCall(() => listPipelinesMultiProject({
@@ -53,8 +54,8 @@ export async function handleWorkshopBuildRoutes(
       return true;
     }
     json(res, 200, {
-      rows: listWorkshopPickerRows(
-        workshopBuildStoreRoot(),
+      rows: await listWorkshopPickerRows(
+        drafts(),
         resolvePickerCatalogPipelines(result.items, result.roots),
         result.roots,
       ),
@@ -103,7 +104,7 @@ export async function handleWorkshopBuildRoutes(
       throw err;
     }
     const focused = await runsGetCall(() =>
-      focusUnboundWorkshopBuild(workshopBuildStoreRoot(), {
+      focusUnboundWorkshopBuild(drafts(), {
         projectRoot,
         relativePath,
       }),
@@ -121,7 +122,7 @@ export async function handleWorkshopBuildRoutes(
     pathname === "/api/workshop/builds"
   ) {
     json(res, 200, {
-      builds: listWorkshopBuilds(workshopBuildStoreRoot()),
+      builds: await listWorkshopBuilds(drafts()),
     });
     return true;
   }
@@ -159,7 +160,7 @@ export async function handleWorkshopBuildRoutes(
     }
     let build;
     try {
-      build = createWorkshopBuild(workshopBuildStoreRoot(), {
+      build = await createWorkshopBuild(drafts(), {
         draft: draftParsed,
         ...(typeof body.id === "string" ? { id: body.id } : {}),
         ...(projectRoot.present ? { projectRoot: projectRoot.value } : {}),
@@ -182,7 +183,7 @@ export async function handleWorkshopBuildRoutes(
   if (method === "GET" && workshopBuildMatch) {
     const buildId = decodePathSegment(workshopBuildMatch[1] ?? "");
     try {
-      const build = getWorkshopBuild(workshopBuildStoreRoot(), buildId);
+      const build = await getWorkshopBuild(drafts(), buildId);
       json(res, 200, { build });
     } catch (err) {
       if (
@@ -235,7 +236,7 @@ export async function handleWorkshopBuildRoutes(
       return true;
     }
     try {
-      const build = updateWorkshopBuild(workshopBuildStoreRoot(), buildId, {
+      const build = await updateWorkshopBuild(drafts(), buildId, {
         ...(draft ? { draft } : {}),
         ...(projectRoot.present
           ? { projectRoot: projectRoot.value }

@@ -15,6 +15,8 @@ import {
   type WorkshopToolActivityUpdate,
 } from "../operatorAgent/index.js";
 import { resolveWorkshopModel } from "./modelSettings.js";
+import { ownerKeyed } from "../owner/context.js";
+import type { DraftsSource } from "../drafts/drafts.js";
 import { workshopAwait } from "./workshopEffect.js";
 import { getWorkshopBuild, updateWorkshopBuild } from "./buildStore.js";
 import {
@@ -41,6 +43,7 @@ export type { WorkshopPointerChange };
 
 type LiveTurnBinding = {
   storeRoot: string;
+  drafts?: DraftsSource;
   onPointerChange?: (frame: WorkshopPointerChange) => void;
 };
 
@@ -120,6 +123,8 @@ export type WorkshopChatTurnInput = {
   registry: WorkshopChatSessionRegistry;
   /** Session store root; defaults to `$STAGEFLOW_HOME`. */
   storeRoot?: string;
+  /** Where sessions and builds are kept. Default: the files under `storeRoot`. */
+  drafts?: DraftsSource;
   /**
    * Mid-turn assistant text callback. Invoked as model deltas arrive (before
    * the turn promise resolves). HTTP uses this to flush NDJSON `delta` frames.
@@ -190,10 +195,10 @@ export class WorkshopChatSessionRegistry {
   ) {}
 
   runExclusive<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.turnChains.get(sessionId) ?? Promise.resolve();
+    const prev = this.turnChains.get(ownerKeyed(sessionId)) ?? Promise.resolve();
     const run = prev.then(fn, fn);
     this.turnChains.set(
-      sessionId,
+      ownerKeyed(sessionId),
       run.then(
         () => undefined,
         () => undefined,
@@ -207,37 +212,38 @@ export class WorkshopChatSessionRegistry {
     binding: LiveTurnBinding,
     pinnedBuildId: string | null,
   ): void {
-    this.liveTurns.set(sessionId, binding);
-    this.pins.set(sessionId, pinnedBuildId);
+    this.liveTurns.set(ownerKeyed(sessionId), binding);
+    this.pins.set(ownerKeyed(sessionId), pinnedBuildId);
     this.pin.registerLiveWorkshopSession(sessionId, {
       storeRoot: binding.storeRoot,
+      ...(binding.drafts !== undefined ? { drafts: binding.drafts } : {}),
       registry: this,
     });
   }
 
   getLiveTurn(sessionId: string): LiveTurnBinding | undefined {
-    return this.liveTurns.get(sessionId);
+    return this.liveTurns.get(ownerKeyed(sessionId));
   }
 
   getPinnedBuildId(sessionId: string): string | null {
-    return this.pins.get(sessionId) ?? null;
+    return this.pins.get(ownerKeyed(sessionId)) ?? null;
   }
 
   setPinnedBuildId(sessionId: string, buildId: string | null): void {
-    this.pins.set(sessionId, buildId);
+    this.pins.set(ownerKeyed(sessionId), buildId);
   }
 
   clearLive(sessionId: string): void {
-    this.liveTurns.delete(sessionId);
+    this.liveTurns.delete(ownerKeyed(sessionId));
     this.pin.unregisterLiveWorkshopSession(sessionId);
   }
 
   has(sessionId: string): boolean {
-    return this.sessions.has(sessionId);
+    return this.sessions.has(ownerKeyed(sessionId));
   }
 
   get(sessionId: string): OperatorAgentSession | undefined {
-    return this.sessions.get(sessionId)?.agentSession;
+    return this.sessions.get(ownerKeyed(sessionId))?.agentSession;
   }
 
   /** Workshop Author turns running now; the Host reports it so a hosted VM is not put to sleep mid-turn. */
@@ -246,15 +252,15 @@ export class WorkshopChatSessionRegistry {
   }
 
   isTurnInFlight(sessionId: string): boolean {
-    return this.turnsInFlight.has(sessionId);
+    return this.turnsInFlight.has(ownerKeyed(sessionId));
   }
 
   beginTurn(sessionId: string): void {
-    this.turnsInFlight.add(sessionId);
+    this.turnsInFlight.add(ownerKeyed(sessionId));
   }
 
   endTurn(sessionId: string): void {
-    this.turnsInFlight.delete(sessionId);
+    this.turnsInFlight.delete(ownerKeyed(sessionId));
   }
 
   /**
@@ -266,8 +272,8 @@ export class WorkshopChatSessionRegistry {
   }
 
   private async abortTurnWork(sessionId: string): Promise<boolean> {
-    if (!this.turnsInFlight.has(sessionId)) return false;
-    const session = this.sessions.get(sessionId)?.agentSession;
+    if (!this.turnsInFlight.has(ownerKeyed(sessionId))) return false;
+    const session = this.sessions.get(ownerKeyed(sessionId))?.agentSession;
     if (!session) return false;
     await session.abort();
     return true;
@@ -282,7 +288,7 @@ export class WorkshopChatSessionRegistry {
     sessionId: string,
     draft: DraftPackage,
   ): { session: OperatorAgentSession; created: boolean } {
-    const existing = this.sessions.get(sessionId);
+    const existing = this.sessions.get(ownerKeyed(sessionId));
     if (existing) {
       existing.agentSession.setContext(
         withDraft(existing.agentSession.getContext(), draft),
@@ -293,16 +299,16 @@ export class WorkshopChatSessionRegistry {
       profileId: WORKSHOP_AUTHOR_PROFILE_ID,
       context: createWorkshopDraftContext(draft),
     });
-    this.sessions.set(sessionId, { sessionId, agentSession });
+    this.sessions.set(ownerKeyed(sessionId), { sessionId, agentSession });
     return { session: agentSession, created: true };
   }
 
   close(sessionId: string): void {
-    const handle = this.sessions.get(sessionId);
+    const handle = this.sessions.get(ownerKeyed(sessionId));
     if (!handle) return;
     handle.agentSession.close();
-    this.sessions.delete(sessionId);
-    this.turnsInFlight.delete(sessionId);
+    this.sessions.delete(ownerKeyed(sessionId));
+    this.turnsInFlight.delete(ownerKeyed(sessionId));
   }
 
   clear(): void {
@@ -435,6 +441,7 @@ async function runWorkshopChatTurnWork(
   }
 
   const storeRoot = input.storeRoot ?? resolveWorkshopSessionStoreRoot();
+  const drafts = input.drafts ?? storeRoot;
   const model = resolveWorkshopModel({
     sessionOverride: input.model,
     settingsDefault: input.settingsDefault,
@@ -453,9 +460,9 @@ async function runWorkshopChatTurnWork(
 
   return registry.runExclusive(sessionId, async () => {
     // Fail closed: chat never creates missing sessions (prefer New → create).
-    const storeRecord = getWorkshopSession(storeRoot, sessionId);
+    const storeRecord = await getWorkshopSession(drafts, sessionId);
     const pinnedBuild = storeRecord.activeBuildId
-      ? getWorkshopBuild(storeRoot, storeRecord.activeBuildId)
+      ? await getWorkshopBuild(drafts, storeRecord.activeBuildId)
       : null;
     const draftForOpen = pinnedBuild?.draft ?? input.draft;
     const { session: agentSession, created } = registry.getOrOpen(
@@ -490,6 +497,7 @@ async function runWorkshopChatTurnWork(
       sessionId,
       {
         storeRoot,
+        drafts,
         onPointerChange: input.onPointerChange,
       },
       pinnedBuild?.id ?? null,
@@ -522,7 +530,7 @@ async function runWorkshopChatTurnWork(
       try {
         resultBuildId = registry.getPinnedBuildId(sessionId);
         if (resultBuildId) {
-          updateWorkshopBuild(storeRoot, resultBuildId, {
+          await updateWorkshopBuild(drafts, resultBuildId, {
             draft: readDraftFromContext(agentSession.getContext()),
           });
         }
@@ -537,9 +545,9 @@ async function runWorkshopChatTurnWork(
       toWorkshopChatWireEvent(event, draft),
     );
 
-    await registry.pin.enqueueSessionWrite(sessionId, () => {
-      appendWorkshopSessionMessages(
-        storeRoot,
+    await registry.pin.enqueueSessionWrite(sessionId, async () => {
+      await appendWorkshopSessionMessages(
+        drafts,
         sessionId,
         transcriptMessagesForTurn(message, attachments, events, {
           autoApply: input.autoApply === true,
@@ -651,6 +659,7 @@ export type WorkshopSessionUndoInput = {
   host: OperatorAgentHost;
   registry: WorkshopChatSessionRegistry;
   storeRoot?: string;
+  drafts?: DraftsSource;
 };
 
 export type WorkshopSessionUndoResult =
@@ -676,6 +685,7 @@ export type WorkshopSessionAcceptInput = {
   host: OperatorAgentHost;
   registry: WorkshopChatSessionRegistry;
   storeRoot?: string;
+  drafts?: DraftsSource;
 };
 
 export type WorkshopSessionAcceptResult =
@@ -736,8 +746,7 @@ async function undoWorkshopSessionMutationWork(
     throw new Error("sessionId is required");
   }
 
-  const storeRoot = input.storeRoot ?? resolveWorkshopSessionStoreRoot();
-  getWorkshopSession(storeRoot, sessionId);
+  await getWorkshopSession(input.drafts ?? input.storeRoot ?? resolveWorkshopSessionStoreRoot(), sessionId);
 
   const registry = input.registry;
   if (registry.host !== input.host) {
@@ -793,8 +802,7 @@ async function acceptWorkshopSessionMutationWork(
     throw new Error("sessionId is required");
   }
 
-  const storeRoot = input.storeRoot ?? resolveWorkshopSessionStoreRoot();
-  getWorkshopSession(storeRoot, sessionId);
+  await getWorkshopSession(input.drafts ?? input.storeRoot ?? resolveWorkshopSessionStoreRoot(), sessionId);
 
   const registry = input.registry;
   if (registry.host !== input.host) {

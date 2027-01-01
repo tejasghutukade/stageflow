@@ -93,7 +93,7 @@ describe("Guide present_ui", () => {
       { type: "call_tool", name: PRESENT_UI_TOOL_NAME, args: { program, manifest, title: "Runs" }, message: "Here are the runs." },
     ]);
     host.registerProfile(createStageflowGuideProfile({ cwd: process.cwd(), manager: {} as never, store: {} as never, projectRoot: process.cwd() }));
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     const frames = [];
     for await (const frame of guideChat.streamTurn({ host, threadId: thread.id, text: "Chart my runs", storeRoot })) {
       frames.push(frame);
@@ -105,7 +105,7 @@ describe("Guide present_ui", () => {
       status: "complete",
       result: { type: "ui", ui: { kind: UI_PART_KIND_CARD, format: "live.declarative" } },
     });
-    const stored = readGuideThread(thread.id, storeRoot);
+    const stored = await readGuideThread(thread.id, storeRoot);
     const toolPart = stored?.messages[1]?.parts?.find((part) => part.type === "tool" && part.name === PRESENT_UI_TOOL_NAME);
     expect(toolPart?.result).toMatchObject({ type: "ui", ui: { program } });
   });

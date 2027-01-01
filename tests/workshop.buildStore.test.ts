@@ -41,14 +41,14 @@ describe("workshop build store", () => {
       expect(workshopBuildFilePath(storeRoot, "build-1")).toBe(
         path.join(storeRoot, "workshop", "builds", "build-1.json"),
       );
-      expect(listWorkshopBuilds(storeRoot)).toEqual([]);
+      expect(await listWorkshopBuilds(storeRoot)).toEqual([]);
     });
   });
 
   it("creating a build stores its draft under a new id and a second session can store the same id", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopBuildStoreRoot();
-      const created = createWorkshopBuild(storeRoot, {
+      const created = await createWorkshopBuild(storeRoot, {
         id: "build-shared",
         now: new Date("2026-10-01T12:00:00.000Z"),
         draft,
@@ -60,36 +60,36 @@ describe("workshop build store", () => {
       expect(created.projectRoot).toBeNull();
       expect(created.relativePath).toBeNull();
 
-      const loaded = getWorkshopBuild(storeRoot, "build-shared");
+      const loaded = await getWorkshopBuild(storeRoot, "build-shared");
       expect(loaded).toEqual(created);
-      expect(listWorkshopBuilds(storeRoot).map((build) => build.id)).toEqual([
+      expect((await listWorkshopBuilds(storeRoot)).map((build) => build.id)).toEqual([
         "build-shared",
       ]);
 
-      createWorkshopSession(storeRoot, { id: "chat-a" });
-      createWorkshopSession(storeRoot, { id: "chat-b" });
-      updateWorkshopSessionActiveBuildId(storeRoot, "chat-a", created.id);
-      updateWorkshopSessionActiveBuildId(storeRoot, "chat-b", created.id);
+      await createWorkshopSession(storeRoot, { id: "chat-a" });
+      await createWorkshopSession(storeRoot, { id: "chat-b" });
+      await updateWorkshopSessionActiveBuildId(storeRoot, "chat-a", created.id);
+      await updateWorkshopSessionActiveBuildId(storeRoot, "chat-b", created.id);
 
-      expect(getWorkshopSession(storeRoot, "chat-a").activeBuildId).toBe(
+      expect((await getWorkshopSession(storeRoot, "chat-a")).activeBuildId).toBe(
         "build-shared",
       );
-      expect(getWorkshopSession(storeRoot, "chat-b").activeBuildId).toBe(
+      expect((await getWorkshopSession(storeRoot, "chat-b")).activeBuildId).toBe(
         "build-shared",
       );
-      expect(listWorkshopBuilds(storeRoot)).toHaveLength(1);
+      expect(await listWorkshopBuilds(storeRoot)).toHaveLength(1);
     });
   });
 
   it("recording a project root and relative path on a build keeps the id and returns those fields on read", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopBuildStoreRoot();
-      const created = createWorkshopBuild(storeRoot, {
+      const created = await createWorkshopBuild(storeRoot, {
         id: "build-tied",
         draft,
       });
 
-      const updated = updateWorkshopBuild(
+      const updated = await updateWorkshopBuild(
         storeRoot,
         created.id,
         {
@@ -105,7 +105,7 @@ describe("workshop build store", () => {
       expect(updated.relativePath).toBe("pipelines/release.pipeline.yaml");
       expect(updated.draft).toEqual(draft);
 
-      const loaded = getWorkshopBuild(storeRoot, created.id);
+      const loaded = await getWorkshopBuild(storeRoot, created.id);
       expect(loaded.id).toBe("build-tied");
       expect(loaded.projectRoot).toBe("/work/repo");
       expect(loaded.relativePath).toBe("pipelines/release.pipeline.yaml");
@@ -122,7 +122,7 @@ describe("workshop build store", () => {
 
       let sessionError: WorkshopSessionStoreError | undefined;
       try {
-        getWorkshopSession(storeRoot, "missing-chat");
+        await getWorkshopSession(storeRoot, "missing-chat");
       } catch (err) {
         expect(err).toBeInstanceOf(WorkshopSessionStoreError);
         sessionError = err as WorkshopSessionStoreError;
@@ -130,7 +130,7 @@ describe("workshop build store", () => {
 
       let buildError: WorkshopBuildStoreError | undefined;
       try {
-        getWorkshopBuild(storeRoot, "missing-build");
+        await getWorkshopBuild(storeRoot, "missing-build");
         expect.unreachable("expected throw");
       } catch (err) {
         expect(err).toBeInstanceOf(WorkshopBuildStoreError);
@@ -150,12 +150,11 @@ describe("workshop build store", () => {
         "workshop_build_not_found: missing-build",
       );
 
-      expect(() =>
-        updateWorkshopBuild(storeRoot, "missing-build", {
+      await expect(updateWorkshopBuild(storeRoot, "missing-build", {
           projectRoot: "/work/repo",
           relativePath: "pipelines/release.pipeline.yaml",
         }),
-      ).toThrow(WorkshopBuildStoreError);
+      ).rejects.toThrow(WorkshopBuildStoreError);
     });
   });
 });
@@ -228,7 +227,7 @@ describe("workshop picker", () => {
         expect(unboundPipeline).toBeDefined();
 
         const storeRoot = resolveWorkshopBuildStoreRoot();
-        const untitled = createWorkshopBuild(storeRoot, {
+        const untitled = await createWorkshopBuild(storeRoot, {
           id: "build-untitled",
           draft: {
             pipeline: {
@@ -237,7 +236,7 @@ describe("workshop picker", () => {
             },
           },
         });
-        const tied = createWorkshopBuild(storeRoot, {
+        const tied = await createWorkshopBuild(storeRoot, {
           id: "build-tied-file",
           draft: {
             pipeline: {
@@ -249,7 +248,7 @@ describe("workshop picker", () => {
           relativePath: tiedPipeline!.path,
         });
 
-        const rows = listWorkshopPickerRows(
+        const rows = await listWorkshopPickerRows(
           storeRoot,
           pipelines.map((pipeline) => ({
             project_root: fixture.root,
@@ -308,7 +307,7 @@ describe("workshop picker", () => {
         expect(unbound).toBeDefined();
         const storeRoot = resolveWorkshopBuildStoreRoot();
 
-        const other = createWorkshopBuild(storeRoot, {
+        const other = await createWorkshopBuild(storeRoot, {
           id: "build-other-project",
           draft: {
             pipeline: {
@@ -319,7 +318,7 @@ describe("workshop picker", () => {
           projectRoot: "/other/project",
           relativePath: "pipelines/elsewhere.pipeline.yaml",
         });
-        const listed = listWorkshopPickerRows(storeRoot, [
+        const listed = await listWorkshopPickerRows(storeRoot, [
           {
             project_root: fixture.root,
             path: unbound!.path,
@@ -361,7 +360,7 @@ describe("workshop picker", () => {
             stages: [{ id: "edited-in-workshop" }],
           },
         };
-        updateWorkshopBuild(storeRoot, first.build.id, { draft: mutated });
+        await updateWorkshopBuild(storeRoot, first.build.id, { draft: mutated });
         await writeFile(
           path.join(fixture.root, unbound!.path),
           SHARED_PIPELINE.replace("id: step", "id: on-disk"),
@@ -378,7 +377,7 @@ describe("workshop picker", () => {
         expect(second.build.id).toBe(first.build.id);
         expect(second.build.draft).toEqual(mutated);
         expect(
-          listWorkshopBuilds(storeRoot).filter(
+          (await listWorkshopBuilds(storeRoot)).filter(
             (build) => build.relativePath === unbound!.path,
           ),
         ).toHaveLength(1);
@@ -393,7 +392,7 @@ describe("workshop picker", () => {
       const fixture = await writePickerFixture();
       try {
         const storeRoot = resolveWorkshopBuildStoreRoot();
-        const before = listWorkshopBuilds(storeRoot);
+        const before = await listWorkshopBuilds(storeRoot);
         const failed = await focusUnboundWorkshopBuild(storeRoot, {
           projectRoot: fixture.root,
           relativePath: "pipelines/missing.pipeline.yaml",
@@ -401,7 +400,7 @@ describe("workshop picker", () => {
         expect(failed.ok).toBe(false);
         if (failed.ok) return;
         expect(failed.status).toBe(404);
-        expect(listWorkshopBuilds(storeRoot)).toEqual(before);
+        expect(await listWorkshopBuilds(storeRoot)).toEqual(before);
       } finally {
         await fixture.cleanup();
       }
@@ -423,12 +422,12 @@ describe("workshop picker", () => {
       );
       expect(pipelines[0]?.project_root).toBe(examples);
       const storeRoot = resolveWorkshopBuildStoreRoot();
-      const tied = createWorkshopBuild(storeRoot, {
+      const tied = await createWorkshopBuild(storeRoot, {
         draft,
         projectRoot: "examples",
         relativePath: "ci-validate/ci-demo.pipeline.yaml",
       });
-      const rows = listWorkshopPickerRows(storeRoot, pipelines, [
+      const rows = await listWorkshopPickerRows(storeRoot, pipelines, [
         { project_root: "examples", path: examples },
       ]);
       const matches = rows.filter(

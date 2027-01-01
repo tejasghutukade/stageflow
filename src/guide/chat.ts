@@ -11,12 +11,15 @@ import {
 import { redactString } from "../logging/redact.js";
 import { buildWorkshopChatPrompt, parseWorkshopChatAttachments } from "../workshop/chatAttachments.js";
 import { resolveWorkshopModel } from "../workshop/modelSettings.js";
+import { ownerKeyed } from "../owner/context.js";
+import { openDrafts, type DraftsSource } from "../drafts/drafts.js";
 import { advanceGuideTurn, guideContextOf } from "../operatorAgent/profiles/guideConfirm.js";
 import { toolPartsReplayText } from "../genui/replay.js";
 import { GUIDE_PRESENT_UI_TOOL_NAMES } from "./presentUi.js";
 import { GUIDE_SAVE_CARD_TOOL_NAMES } from "./saveCard.js";
 import { GUIDE_UI_TOOL_NAMES } from "./showUi.js";
 import {
+  changeGuideThread,
   guideTitleFrom,
   readGuideThread,
   saveGuideThread,
@@ -24,6 +27,7 @@ import {
   type GuidePart,
   type GuideThreadRecord,
 } from "./threadStore.js";
+import { globalStageflowHome } from "../project/globalHome.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 
 const log = rootLogger.child({ component: "guide" });
@@ -80,6 +84,8 @@ export type GuideChat = {
     attachments?: unknown;
     model?: string | null;
     storeRoot?: string;
+    /** Where the thread is kept. Default: the files under `storeRoot`. */
+    drafts?: DraftsSource;
     signal?: AbortSignal;
   }): AsyncGenerator<GuideFrame>;
 };
@@ -93,7 +99,7 @@ export function createGuideChat(): GuideChat {
     host: OperatorAgentHost,
     record: GuideThreadRecord,
   ): Promise<OperatorAgentSession> {
-    const existing = sessions.get(record.id);
+    const existing = sessions.get(ownerKeyed(record.id));
     if (existing) return existing;
     const profile = host.getProfile(STAGEFLOW_GUIDE_PROFILE_ID);
     if (!profile) throw new GuideError("guide.unavailable", 503);
@@ -101,7 +107,7 @@ export function createGuideChat(): GuideChat {
       profileId: STAGEFLOW_GUIDE_PROFILE_ID,
       context: { kind: "stageflow_guide" },
     });
-    sessions.set(record.id, session);
+    sessions.set(ownerKeyed(record.id), session);
     session.setContext({ ...guideContextOf(session.getContext()), threadId: record.id });
     if (record.messages.length > 0) {
       await session.prepareRestart?.(
@@ -120,11 +126,11 @@ export function createGuideChat(): GuideChat {
     },
 
     isThreadRunning(threadId: string) {
-      return running.has(threadId);
+      return running.has(ownerKeyed(threadId));
     },
 
     abortTurn(threadId: string) {
-      const controller = turnAborts.get(threadId);
+      const controller = turnAborts.get(ownerKeyed(threadId));
       if (!controller) return false;
       controller.abort();
       return true;
@@ -137,9 +143,12 @@ export function createGuideChat(): GuideChat {
       const attachments = parsedAttachments.attachments;
       if (!text && attachments.length === 0) throw new GuideError("guide.invalid", 400);
       if (text.length > GUIDE_MAX_MESSAGE_CHARS) throw new GuideError("guide.message_too_long", 413);
-      const record = readGuideThread(input.threadId, input.storeRoot);
+      const drafts = openDrafts(input.drafts ?? input.storeRoot ?? globalStageflowHome());
+      const record = await readGuideThread(input.threadId, drafts);
       if (!record) throw new GuideError("guide.not_found", 404);
-      if (running.has(record.id)) throw new GuideError("guide.busy", 409);
+      // Taken before any further await, so a second turn of this thread is refused.
+      const turnKey = ownerKeyed(record.id);
+      if (running.has(turnKey)) throw new GuideError("guide.busy", 409);
       if (input.signal?.aborted) return;
 
       const turnAbort = new AbortController();
@@ -147,8 +156,8 @@ export function createGuideChat(): GuideChat {
       if (input.signal) {
         input.signal.addEventListener("abort", onExternalAbort);
       }
-      turnAborts.set(record.id, turnAbort);
-      running.add(record.id);
+      turnAborts.set(turnKey, turnAbort);
+      running.add(turnKey);
       let live: ReturnType<typeof createFrameQueue> | undefined;
       try {
         const now = new Date().toISOString();
@@ -164,14 +173,14 @@ export function createGuideChat(): GuideChat {
         const incoming =
           typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
         const sessionModel = incoming ?? record.model;
-        saveGuideThread(
+        await saveGuideThread(
           {
             ...titled,
             updatedAt: now,
             messages: [...titled.messages, userMessage],
             ...(sessionModel ? { model: sessionModel } : {}),
           },
-          input.storeRoot,
+          drafts,
         );
 
         const queue = createFrameQueue();
@@ -211,12 +220,12 @@ export function createGuideChat(): GuideChat {
         const result = await finished;
         turnAbort.signal.removeEventListener("abort", onAbort);
         if (turnAbort.signal.aborted) {
-          persistAssistant(input.threadId, input.storeRoot, streamed, parts.finish());
+          await persistAssistant(input.threadId, drafts, streamed, parts.finish());
           return;
         }
         if (!result.ok) {
           if (result.err instanceof GuideError) throw result.err;
-          persistAssistant(input.threadId, input.storeRoot, streamed, parts.finish());
+          await persistAssistant(input.threadId, drafts, streamed, parts.finish());
           log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
           yield { type: "error", code: "guide.failed", message: "" };
           return;
@@ -238,7 +247,7 @@ export function createGuideChat(): GuideChat {
           parts.replaceText(reply);
           yield { type: "delta", text: reply };
         }
-        const saved = persistAssistant(input.threadId, input.storeRoot, reply, parts.finish());
+        const saved = await persistAssistant(input.threadId, drafts, reply, parts.finish());
         if (saved) yield { type: "done", message: saved };
         else yield { type: "error", code: "guide.failed", message: "" };
       } catch (err) {
@@ -249,8 +258,8 @@ export function createGuideChat(): GuideChat {
       } finally {
         input.signal?.removeEventListener("abort", onExternalAbort);
         live?.close();
-        turnAborts.delete(record.id);
-        running.delete(record.id);
+        turnAborts.delete(turnKey);
+        running.delete(turnKey);
       }
     },
   };
@@ -432,16 +441,14 @@ function createPartsRecorder(): {
   };
 }
 
-function persistAssistant(
+async function persistAssistant(
   threadId: string,
-  storeRoot: string | undefined,
+  drafts: DraftsSource,
   text: string,
   parts: GuidePart[] = [],
-): GuideMessage | null {
+): Promise<GuideMessage | null> {
   const reply = text.trim();
   if (!reply && !parts.some((part) => part.type === "tool")) return null;
-  const latest = readGuideThread(threadId, storeRoot);
-  if (!latest) return null;
   const message: GuideMessage = {
     id: randomUUID(),
     role: "assistant",
@@ -449,10 +456,10 @@ function persistAssistant(
     createdAt: new Date().toISOString(),
     ...(parts.length > 0 ? { parts } : {}),
   };
-  saveGuideThread({
+  const saved = await changeGuideThread(threadId, (latest) => ({
     ...latest,
     updatedAt: message.createdAt,
     messages: [...latest.messages, message],
-  }, storeRoot);
-  return message;
+  }), drafts);
+  return saved ? message : null;
 }

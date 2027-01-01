@@ -3,7 +3,9 @@ import { OVERVIEW_RANGES, buildOverview, isOverviewRange, overviewWindowMs } fro
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getCredentialSourceSettings, setCredentialSource } from "../agent/providerAuth.js";
 import { mapProviderAuthError } from "../agent/providerInspect.js";
-import { readWorkshopOpenModel } from "../workshop/modelSettings.js";
+import { isConfinedOwner } from "../owner/context.js";
+import type { Drafts } from "../drafts/drafts.js";
+import { readOwnerWorkshopModel, readOwnerWorkshopPreference, writeOwnerWorkshopPreference } from "../workshop/ownerPreference.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import { INVALID_SLOT_COUNT_MESSAGE, INVALID_WORKSHOP_MODEL_MESSAGE, parseSlotCount, parseWorkshopModelSetting, readFactorySettings, writeFactorySettings } from "../runtime/settingsFile.js";
@@ -20,7 +22,7 @@ export async function handleSettingsRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; manager: RunManager; cwd: string; modelCatalog: ModelCatalog; capabilityWiring?: HostCapabilityWiring },
+  deps: { store: RunStore; manager: RunManager; cwd: string; modelCatalog: ModelCatalog; capabilityWiring?: HostCapabilityWiring; drafts: () => Drafts },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -59,14 +61,13 @@ export async function handleSettingsRoutes(
   if (method === "GET" && pathname === "/api/settings") {
     const health = manager.getHealth();
     const credential = getCredentialSourceSettings(cwd);
-    const factory = readFactorySettings(cwd);
-    const defaultModel = await runsGetCall(() => readWorkshopOpenModel(modelCatalog));
+    const workshopModel =
+      (await runsGetCall(() => readOwnerWorkshopPreference(deps.drafts()))) ?? readFactorySettings(cwd).workshopModel;
+    const defaultModel = await runsGetCall(() => readOwnerWorkshopModel(modelCatalog, deps.drafts()));
     json(res, 200, {
       maxConcurrent: health.maxConcurrent,
       ...credential,
-      ...(factory.workshopModel !== undefined
-        ? { workshopModel: factory.workshopModel }
-        : {}),
+      ...(workshopModel !== undefined ? { workshopModel } : {}),
       defaultModel,
     });
     return true;
@@ -135,14 +136,16 @@ export async function handleSettingsRoutes(
       }
     }
 
-    let workshopModel = readFactorySettings(cwd).workshopModel;
+    let workshopModel =
+      (await runsGetCall(() => readOwnerWorkshopPreference(deps.drafts()))) ?? readFactorySettings(cwd).workshopModel;
     if (hasWorkshopModel) {
       const parsed = parseWorkshopModelSetting(record.workshopModel);
       if (parsed === undefined) {
         json(res, 400, { error: INVALID_WORKSHOP_MODEL_MESSAGE });
         return true;
       }
-      writeFactorySettings(cwd, { workshopModel: parsed });
+      if (isConfinedOwner()) await runsGetCall(() => writeOwnerWorkshopPreference(deps.drafts(), parsed));
+      else writeFactorySettings(cwd, { workshopModel: parsed });
       workshopModel = parsed;
     }
 
@@ -150,9 +153,7 @@ export async function handleSettingsRoutes(
       ...health,
       ...credential,
       ...(workshopModel !== undefined ? { workshopModel } : {}),
-      defaultModel: await runsGetCall(() =>
-        readWorkshopOpenModel(modelCatalog),
-      ),
+      defaultModel: await runsGetCall(() => readOwnerWorkshopModel(modelCatalog, deps.drafts())),
     });
     return true;
   }

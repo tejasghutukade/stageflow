@@ -474,7 +474,7 @@ describe("generative UI conformance: save_card", () => {
       await rm(dir, { recursive: true, force: true });
     });
     await catalogRootsForArtifacts(store, LOCAL_OWNER);
-    const thread = createGuideThread();
+    const thread = await createGuideThread();
     const now = new Date().toISOString();
     const cardPart = (id: string, title: string, program: string) => ({
       type: "tool" as const,
@@ -497,7 +497,7 @@ describe("generative UI conformance: save_card", () => {
         { id: "m2", role: "assistant", text: "Second.", createdAt: now, parts: [cardPart("card-latest", "Latest notes", "# Latest")] },
       ],
     };
-    saveGuideThread(record);
+    await saveGuideThread(record);
     const tool = createGuideSaveCardTool({ cwd: project, manager: {} as never, store, projectRoot: project });
     const ctx = {
       getContext: () => guideContextOf({ kind: "stageflow_guide", turn: 3, confirmations: [], threadId: thread.id }),

@@ -32,7 +32,7 @@ describe("workshop session store", () => {
   it("creates a session with empty title and no draft field on disk", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      const created = createWorkshopSession(storeRoot, {
+      const created = await createWorkshopSession(storeRoot, {
         id: "sess-a",
         now: new Date("2026-09-29T12:00:00.000Z"),
       });
@@ -65,16 +65,16 @@ describe("workshop session store", () => {
   it("appends messages, sets title from first user message, and lists by updatedAt", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, {
+      await createWorkshopSession(storeRoot, {
         id: "older",
         now: new Date("2026-09-29T10:00:00.000Z"),
       });
-      createWorkshopSession(storeRoot, {
+      await createWorkshopSession(storeRoot, {
         id: "newer",
         now: new Date("2026-09-29T11:00:00.000Z"),
       });
 
-      const afterAssistant = appendWorkshopSessionMessages(
+      const afterAssistant = await appendWorkshopSessionMessages(
         storeRoot,
         "newer",
         [{ id: "m0", role: "assistant", text: "What are we building?" }],
@@ -83,7 +83,7 @@ describe("workshop session store", () => {
       expect(afterAssistant.title).toBe("");
       expect(afterAssistant.transcript).toHaveLength(1);
 
-      const afterUser = appendWorkshopSessionMessages(
+      const afterUser = await appendWorkshopSessionMessages(
         storeRoot,
         "newer",
         [
@@ -99,19 +99,19 @@ describe("workshop session store", () => {
       expect(afterUser.title).toBe("Build a release checklist pipeline");
       expect(afterUser.transcript.map((m) => m.id)).toEqual(["m0", "m1", "m2"]);
 
-      appendWorkshopSessionMessages(
+      await appendWorkshopSessionMessages(
         storeRoot,
         "older",
         [{ role: "user", text: "later bump" }],
         { now: new Date("2026-09-29T12:00:00.000Z") },
       );
 
-      const listed = listWorkshopSessions(storeRoot);
+      const listed = await listWorkshopSessions(storeRoot);
       expect(listed.map((s) => s.id)).toEqual(["older", "newer"]);
       expect(listed[0]?.title).toBe("later bump");
       expect(listed[1]?.title).toBe("Build a release checklist pipeline");
 
-      const loaded = getWorkshopSession(storeRoot, "newer");
+      const loaded = await getWorkshopSession(storeRoot, "newer");
       expect(loaded.transcript).toHaveLength(3);
       expect(loaded).not.toHaveProperty("draft");
     });
@@ -120,26 +120,26 @@ describe("workshop session store", () => {
   it("truncates title from the first user message and leaves title empty until then", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "t1" });
+      await createWorkshopSession(storeRoot, { id: "t1" });
 
       const long = "x".repeat(WORKSHOP_SESSION_TITLE_MAX_LENGTH + 40);
       expect(truncateWorkshopSessionTitle(long).length).toBe(
         WORKSHOP_SESSION_TITLE_MAX_LENGTH,
       );
 
-      appendWorkshopSessionMessages(storeRoot, "t1", [
+      await appendWorkshopSessionMessages(storeRoot, "t1", [
         { role: "assistant", text: "hello" },
       ]);
-      expect(getWorkshopSession(storeRoot, "t1").title).toBe("");
+      expect((await getWorkshopSession(storeRoot, "t1")).title).toBe("");
 
-      const withTitle = appendWorkshopSessionMessages(storeRoot, "t1", [
+      const withTitle = await appendWorkshopSessionMessages(storeRoot, "t1", [
         { role: "user", text: long },
       ]);
       expect(withTitle.title).toBe(
         "x".repeat(WORKSHOP_SESSION_TITLE_MAX_LENGTH),
       );
 
-      const secondUser = appendWorkshopSessionMessages(storeRoot, "t1", [
+      const secondUser = await appendWorkshopSessionMessages(storeRoot, "t1", [
         { role: "user", text: "should not replace title" },
       ]);
       expect(secondUser.title).toBe(withTitle.title);
@@ -149,11 +149,11 @@ describe("workshop session store", () => {
   it("returns structured not-found for missing session ids", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      expect(() => getWorkshopSession(storeRoot, "missing")).toThrow(
+      await expect(getWorkshopSession(storeRoot, "missing")).rejects.toThrow(
         WorkshopSessionStoreError,
       );
       try {
-        getWorkshopSession(storeRoot, "missing");
+        await getWorkshopSession(storeRoot, "missing");
         expect.unreachable("expected throw");
       } catch (err) {
         expect(err).toBeInstanceOf(WorkshopSessionStoreError);
@@ -162,21 +162,20 @@ describe("workshop session store", () => {
         expect(typed.sessionId).toBe("missing");
       }
 
-      expect(() =>
-        appendWorkshopSessionMessages(storeRoot, "missing", [
+      await expect(appendWorkshopSessionMessages(storeRoot, "missing", [
           { role: "user", text: "hi" },
         ]),
-      ).toThrow(WorkshopSessionStoreError);
+      ).rejects.toThrow(WorkshopSessionStoreError);
 
-      expect(listWorkshopSessions(storeRoot)).toEqual([]);
+      expect(await listWorkshopSessions(storeRoot)).toEqual([]);
     });
   });
 
   it("updates piSessionId without storing a draft", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "pi-1" });
-      const updated = updateWorkshopSessionPiSessionId(
+      await createWorkshopSession(storeRoot, { id: "pi-1" });
+      const updated = await updateWorkshopSessionPiSessionId(
         storeRoot,
         "pi-1",
         "pi-abc",
@@ -210,12 +209,12 @@ describe("workshop session store", () => {
         "utf8",
       );
 
-      const loaded = getWorkshopSession(storeRoot, "legacy-unlinked");
+      const loaded = await getWorkshopSession(storeRoot, "legacy-unlinked");
       expect(loaded.version).toBe(1);
       expect(loaded.activeBuildId).toBeUndefined();
       expect(loaded.title).toBe("older chat");
 
-      const listed = listWorkshopSessions(storeRoot);
+      const listed = await listWorkshopSessions(storeRoot);
       expect(listed.map((session) => session.id)).toContain("legacy-unlinked");
     });
   });
@@ -264,7 +263,7 @@ describe("workshop session store", () => {
         "utf8",
       );
 
-      const appended = appendWorkshopSessionMessages(
+      const appended = await appendWorkshopSessionMessages(
         storeRoot,
         "sess-linked",
         [{ id: "m1", role: "user", text: "keep the pipeline" }],
@@ -280,7 +279,7 @@ describe("workshop session store", () => {
       ) as Record<string, unknown>;
       expect(raw.version).toBe(1);
       expect(raw.activeBuildId).toBe("build-keep");
-      expect(getWorkshopSession(storeRoot, "sess-linked").activeBuildId).toBe(
+      expect((await getWorkshopSession(storeRoot, "sess-linked")).activeBuildId).toBe(
         "build-keep",
       );
     });

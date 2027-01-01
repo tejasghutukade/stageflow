@@ -54,6 +54,11 @@ export function getRequestOwner(): OwnerScope {
   return owner;
 }
 
+/** `id` under the current owner: a key for in-memory state, so two owners' equal ids stay apart. */
+export function ownerKeyed(id: string): string {
+  return `${storage.getStore()?.owner?.id ?? ""}\n${id}`;
+}
+
 /** The request's owner, or `fallback` for work no request started (boot recovery, timers, listeners). */
 export function requestOwnerOr(fallback: OwnerScope): OwnerScope {
   return storage.getStore()?.owner ?? fallback;

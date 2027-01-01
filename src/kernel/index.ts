@@ -191,6 +191,9 @@ export {
   type AuthorSessionRecord,
   type AuthorSessionMessage,
 } from "../agents/authorSessionStore.js";
+
+export { MemoryDraftStore, type DraftKind, type DraftRecord, type DraftStorePort } from "../drafts/draftStore.js";
+export { createFileDraftStore } from "../drafts/fileDraftStore.js";
 export {
   InMemoryMemoryStore,
   createFileMemoryStore,

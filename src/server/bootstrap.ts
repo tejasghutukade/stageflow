@@ -31,6 +31,7 @@ import {
   type RunStoreKind,
 } from "../runstore/createStore.js";
 import { MemoryArtifactStore } from "../artifacts/memoryStore.js";
+import { authorSessionStoreFromDrafts } from "../drafts/authorDrafts.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { RunTerminalHook } from "../runstore/port.js";
 import { noteRunTerminal } from "../telemetry/productEvents.js";
@@ -258,6 +259,8 @@ export type StageflowHostOptions = {
   };
   /** Agent Author sessions and drafts (`createHost({ stores: { authorSessions } })`). Default: files under `$STAGEFLOW_HOME`. */
   authorSessions?: import("../agents/authorSessionStore.js").AuthorSessionStorePort;
+  /** Workshop chat, builds and autosaves, Guide threads and owners' preferences (`stores.drafts`). Default: files. */
+  drafts?: import("../drafts/draftStore.js").DraftStorePort;
   /** Memories (`createHost({ stores: { memories } })`). Default: folders under `$STAGEFLOW_HOME/memories`. */
   memoryStore?: MemoryStorePort;
   /** Where function definitions live: `files` (default) or `store` (`createHost({ functionDefinitions })`). */
@@ -421,6 +424,7 @@ export type StageflowHostBootstrap = {
   modelCatalog: ModelCatalog;
   agentAuthorChat: AgentAuthorChat;
   guideChat: GuideChat;
+  drafts?: import("../drafts/draftStore.js").DraftStorePort;
   workshopPin: WorkshopPinCoordinator;
   artifacts: ArtifactHostServices;
   sessionArtifacts: SessionArtifactScope;
@@ -552,7 +556,11 @@ async function bootstrapAsHost(
   const agentAuthorChat =
     options.agentAuthorChat ??
     createAgentAuthorChat({
-      ...(options.authorSessions ? { store: options.authorSessions } : {}),
+      ...(options.authorSessions
+        ? { store: options.authorSessions }
+        : options.drafts
+          ? { store: authorSessionStoreFromDrafts(options.drafts) }
+          : {}),
       owner: () => requestOwnerOr(hostOwner),
     });
   const guideChat = options.guideChat ?? createGuideChat();
@@ -717,6 +725,7 @@ async function bootstrapAsHost(
       agentAuthorChat,
       guideChat,
       workshopPin,
+      ...(options.drafts ? { drafts: options.drafts } : {}),
       artifacts: createArtifactHostServices(),
       sessionArtifacts,
       consoleLogin,
@@ -1475,6 +1484,7 @@ async function bootstrapAsHost(
     agentAuthorChat,
     guideChat,
     workshopPin,
+    ...(options.drafts ? { drafts: options.drafts } : {}),
     artifacts,
     sessionArtifacts,
     consoleLogin,

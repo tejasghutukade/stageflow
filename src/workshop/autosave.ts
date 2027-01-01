@@ -1,14 +1,9 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { globalStageflowHome } from "../project/globalHome.js";
 import type { DraftPackage } from "../config/draftPackage.js";
+import { openDrafts, type DraftsSource } from "../drafts/drafts.js";
+import { draftFilePath, draftKindDir } from "../drafts/fileDraftStore.js";
 
 export const WORKSHOP_UNTITLED_AUTOSAVE_KEY = "__untitled__";
 
@@ -54,17 +49,14 @@ export function resolveWorkshopAutosaveStoreRoot(_options?: {
 }
 
 export function workshopAutosaveDir(storeRoot: string): string {
-  return path.join(storeRoot, "workshop", "autosave");
+  return draftKindDir(storeRoot, "workshop_autosave");
 }
 
 export function workshopAutosaveFilePath(
   storeRoot: string,
   key: string,
 ): string {
-  const safe = Buffer.from(workshopAutosaveSlotKey(key), "utf8").toString(
-    "base64url",
-  );
-  return path.join(workshopAutosaveDir(storeRoot), `${safe}.json`);
+  return draftFilePath(storeRoot, "workshop_autosave", workshopAutosaveSlotKey(key))!;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -162,27 +154,21 @@ export function parseWorkshopAutosaveRecord(
   return record;
 }
 
-export function readWorkshopAutosave(
-  storeRoot: string,
+export async function readWorkshopAutosave(
+  source: DraftsSource,
   key: string,
-): WorkshopAutosaveRecord | null {
-  const filePath = workshopAutosaveFilePath(storeRoot, key);
-  if (!existsSync(filePath)) return null;
-  try {
-    const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-    const parsed = parseWorkshopAutosaveRecord(raw);
-    if (!parsed) return null;
-    if (parsed.key !== workshopAutosaveSlotKey(key)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+): Promise<WorkshopAutosaveRecord | null> {
+  const drafts = openDrafts(source);
+  const slot = workshopAutosaveSlotKey(key);
+  const parsed = parseWorkshopAutosaveRecord(await drafts.store.get(drafts.hostOwner, "workshop_autosave", slot));
+  return parsed && parsed.key === slot ? parsed : null;
 }
 
-export function writeWorkshopAutosave(
-  storeRoot: string,
+export async function writeWorkshopAutosave(
+  source: DraftsSource,
   record: WorkshopAutosaveRecord,
-): WorkshopAutosaveRecord {
+): Promise<WorkshopAutosaveRecord> {
+  const drafts = openDrafts(source);
   const key = workshopAutosaveSlotKey(record.key);
   const next: WorkshopAutosaveRecord = {
     ...record,
@@ -190,21 +176,13 @@ export function writeWorkshopAutosave(
     key,
     updatedAt: record.updatedAt || new Date().toISOString(),
   };
-  const dir = workshopAutosaveDir(storeRoot);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    workshopAutosaveFilePath(storeRoot, key),
-    `${JSON.stringify(next, null, 2)}\n`,
-    "utf8",
-  );
+  await drafts.store.put(drafts.hostOwner, "workshop_autosave", key, next);
   return next;
 }
 
-export function clearWorkshopAutosave(storeRoot: string, key: string): boolean {
-  const filePath = workshopAutosaveFilePath(storeRoot, key);
-  if (!existsSync(filePath)) return false;
-  unlinkSync(filePath);
-  return true;
+export async function clearWorkshopAutosave(source: DraftsSource, key: string): Promise<boolean> {
+  const drafts = openDrafts(source);
+  return drafts.store.delete(drafts.hostOwner, "workshop_autosave", workshopAutosaveSlotKey(key));
 }
 
 export function fingerprintPath(filePath: string): string | null {
