@@ -4,6 +4,7 @@ import { agentInboundPath } from "../agents/communications/inboundPath.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { AgentError, isAgentError } from "../agents/errors.js";
+import { CapabilityDisabledError, capabilityDisabledBody } from "./hostCapabilities.js";
 import { runEffect } from "../effect/runEffect.js";
 import { HostNotAcceptingError } from "../runtime/hostWorkGate.js";
 import type { AgentHostContext } from "../agents/hostContext.js";
@@ -436,6 +437,8 @@ export async function handleAgentRoutes(
         json(res, error.status, { code: error.code, error: error.message });
       } else if (isAgentError(error) && error.code === "agent.insufficient_scope") {
         json(res, 403, insufficientScopeBody("manage"));
+      } else if (error instanceof CapabilityDisabledError) {
+        json(res, 403, capabilityDisabledBody(error.capability));
       } else if (isAgentError(error)) {
         json(res, error.httpStatus, {
           code: error.code,

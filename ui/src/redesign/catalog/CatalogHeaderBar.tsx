@@ -1,3 +1,4 @@
+import { capabilityAvailable, useHostInfo } from "../../hostInfo";
 import type { RefObject } from "react";
 import { LuDownload, LuPlus, LuSearch } from "react-icons/lu";
 import { catalogPath, navigate } from "../../routes";
@@ -70,6 +71,7 @@ export function CatalogHeaderBar({
   onInstallSkill,
 }: CatalogHeaderBarProps) {
   const mayDrive = useMay("drive");
+  const skillInstall = capabilityAvailable(useHostInfo(), "skill_install");
   const visibleTab: "stages" | "skills" =
     active === "skills" ? "skills" : "stages";
 
@@ -114,7 +116,7 @@ export function CatalogHeaderBar({
               <span className={PRIMARY_KEYCAP}>N</span>
             </button>
           ) : null}
-          {active === "skills" && mayDrive ? (
+          {active === "skills" && mayDrive && skillInstall ? (
             <button
               type="button"
               onClick={onInstallSkill}

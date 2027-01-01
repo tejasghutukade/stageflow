@@ -79,7 +79,7 @@ Values live in `$STAGEFLOW_HOME/secrets/mcp-secrets.json` (mode `0600`). The cat
 
 What may fill a placeholder when an agent or a probe starts:
 
-- A secret stored by the console or by `PUT /api/mcp-secrets/<name>`.
+- A secret stored by the console or by `PUT /api/mcp-secrets/<name>`, only into the console server it belongs to: one whose `url` has the origin (scheme, host, port) it was saved for, or the same `command` server. A project `.mcp.json` entry never gets it. After a server moves to another origin, the secret must be stored again.
 - A Host environment variable whose name is listed in `STAGEFLOW_MCP_ENV_ALLOW` (comma-separated) and is set.
 
 Arbitrary Host environment is not consulted. Provider and cloud credential names are refused unless they are on that allow-list. Control-token names are never provided to a server.

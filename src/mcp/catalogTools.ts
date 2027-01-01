@@ -1,3 +1,4 @@
+import { ownerHealthView } from "../server/healthSurfaces.js";
 import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
 import { Effect } from "effect";
@@ -236,7 +237,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
               /* keep empty */
             }
           }
-          return textResult({
+          const health = {
             ...(await catalogDep(() => manager.getHealthWithDisk())),
             version: PACKAGE_VERSION,
             build_sha: BUILD_SHA,
@@ -245,7 +246,8 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
             boot_providers,
             providers_live,
             providers: boot_providers,
-          });
+          };
+          return textResult(await catalogDep(() => ownerHealthView(health, store)));
         }
         default:
           return textResult({ error: `Unknown kind: ${kind}`, status: 400 }, true);

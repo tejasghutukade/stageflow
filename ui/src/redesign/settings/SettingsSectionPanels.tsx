@@ -35,6 +35,7 @@ export function SettingsGeneralPanel({
   workshopModelError,
   onWorkshopModelChange,
   health,
+  showDisk = true,
   formatDiskBytes,
 }: {
   workshopModel: string;
@@ -42,6 +43,8 @@ export function SettingsGeneralPanel({
   workshopModelError: string | null;
   onWorkshopModelChange: (value: string) => void;
   health?: CapacityHealth | null;
+  /** False when the Host reports no disk figures. */
+  showDisk?: boolean;
   formatDiskBytes: (n: number) => string;
 }) {
   const diskRef = useRef(health?.disk);
@@ -65,7 +68,7 @@ export function SettingsGeneralPanel({
             />
           </div>
         </SettingsRow>
-        {disk ? (
+        {!showDisk ? null : disk ? (
           <>
             <SettingsRow label="Runs on disk" mono={formatDiskBytes(disk.runs_bytes)} />
             <SettingsRow

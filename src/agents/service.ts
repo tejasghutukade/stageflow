@@ -40,6 +40,7 @@ import { deliveryLedger, scheduleLedger, type DeliveryLedger, type ScheduleLedge
 import { TurnLifecycle, type FinishInput } from "./turnLifecycle.js";
 import type { UiPart } from "../artifacts/uiPart.js";
 import { AgentError } from "./errors.js";
+import { CapabilityDisabledError, isCapabilityDisabledByHost } from "../server/hostCapabilities.js";
 import { applyEvalOverrides, EVAL_SESSION_SOURCE, isEvalSession, type EvalSessionOverrides } from "./evalSession.js";
 import { consumerChannelIssues, publicChatVisitorNote, publicToolsIdentityIssues } from "./consumerSafety.js";
 import { agentMemoryIssues } from "../memory/agentIssues.js";
@@ -195,6 +196,13 @@ export type SessionFunctionPins = {
 
 /** Where an agent's definition lives: its YAML file, or the store's current revision. */
 export type AgentDefinitionSource = "files" | "store";
+
+/** With `browser_sessions` off an agent cannot be given the browser; one that already has it can still be edited. */
+function refuseBrowserGrant(next: AgentDefinition, previous?: AgentDefinition): void {
+  if (next.tools.browser && !previous?.tools.browser && isCapabilityDisabledByHost("browser_sessions")) {
+    throw new CapabilityDisabledError("browser_sessions");
+  }
+}
 
 export class AgentService {
   private readonly store: AgentStorePort;
@@ -1154,6 +1162,7 @@ export class AgentService {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       await this.requireMayAuthor(projectRoot, definition);
+      refuseBrowserGrant(definition);
       const conflicts = await this.channelConflicts(projectRoot, definition);
       const missing = await this.memoryIssues(definition.memories);
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
@@ -1203,6 +1212,7 @@ export class AgentService {
       const { row, revision } = await this.currentRevision(projectRoot, agentId);
       if (row.currentRevision !== input.baseRevision) throw new AgentError("agent.conflict");
       await this.requireMayAuthor(projectRoot, definition);
+      refuseBrowserGrant(definition, revision.definition);
       const conflicts = await this.channelConflicts(projectRoot, definition);
       const missing = await this.memoryIssues(definition.memories);
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
@@ -1313,6 +1323,7 @@ export class AgentService {
       if (!restored.ok) throw new AgentError("agent.invalid", "That revision is invalid", restored.issues);
       const definition = { ...restored.value, enabled: current.definition.enabled };
       await this.requireMayAuthor(projectRoot, definition);
+      refuseBrowserGrant(definition, current.definition);
       if (sameDefinition(definition, current.definition)) return;
       await this.writeRevision(
         projectRoot,
