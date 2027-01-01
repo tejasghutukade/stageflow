@@ -243,9 +243,9 @@ export function attachProviderProbe(session: AgentSession): ProviderProbe {
   };
 
   const agent = session.agent;
-  const streamFunction = agent.streamFunction;
+  const streamFunction = agent?.streamFunction;
   // A scripted session in a test has no stream function: there is no transport to watch.
-  if (typeof streamFunction === "function") agent.streamFunction = async (model, context, options) => {
+  if (agent && typeof streamFunction === "function") agent.streamFunction = async (model, context, options) => {
     transport = {};
     secrets = mergeSecrets(await configuredSecrets(session, model, options?.apiKey), []);
     if (!APIS_WITH_FETCH.has(model.api)) return streamFunction(model, context, options);
