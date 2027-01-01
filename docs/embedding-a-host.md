@@ -67,6 +67,7 @@ await host.close();
 | `evalDefinitions` | `"files"` or `"store"`: where evals and their datasets live ([Where catalog definitions live](#where-catalog-definitions-live)). With `"store"`, `*.eval.yaml` and `*.dataset.jsonl`, `.json` and `.csv` files live in `stores.catalog` (since 0.73.68) | `"files"`: in its project root |
 | `webChat` | `{ generatedSlugsOnly?: boolean }`. With `generatedSlugsOnly`, the Host mints every public web chat link: a `web_chat.slug` an author or an agent file chooses that is not the agent's current link is refused (`web_chat.slug_not_generated`), and `slug: ""` still rotates it. `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1` does the same | Authors may choose a link, as long as no other agent holds it |
 | `fileChoice` | Whether users choose where what they create is saved. With `false` the console asks for no folder or file name and shows no file paths, and the Host picks them from the item's id without writing over anything: a pipeline saved in the Workshop gets its own folder, tasks go in `tasks/`, triggers in `triggers/` (or the first folder the manifest names for them), stages and pipelines made over the API together at the project root (or the first folder the manifest names for pipelines). A run saved as a pipeline and task follows the manifest's folders too. The API and MCP tools then accept a create with no `directory`, `pipeline_directory`, `filename` or `pipelineFilename`; one that is given is still used. Reported as the `file_choice` capability (since 0.73.83) | `true`: the user picks, as on a local Host, where people edit the files |
+| `hostProfile` | What the console shows about an owner's workspace: its name, its MCP address and its help and account links ([Host profile](#host-profile), since 0.73.93) | None: the console is as on a local Host |
 | `env` | Environment the Host reads its configuration from. `SF_ENGINE` is always read from `process.env` | `process.env` |
 
 The interfaces, their in-memory implementations and their conformance suites come from `stageflow/kernel` and `stageflow/conformance` ([Kernel interfaces](kernel-interfaces.md)). Test your own store against its suite before you pass it here.
@@ -388,6 +389,43 @@ const resolveOwner: OwnerResolver = async ({ surface, request }) => {
 - The person's `id` is `actor_id` in the audit record. Operator chat (the Guide) and project agents call Stageflow tools with the person's scope. Live view input needs `drive`; answer the actor on those requests too, which carry the view's cookie and no bearer token.
 - Triggers, schedules, channel messages and resumed runs have no actor and are not limited by one. So writing or approving an agent that holds `manage` tools needs `manage` ([MCP: Scopes](mcp.md#scopes)). An actor answered on the `trigger`, `schedule` or `system` surface is ignored. On the `a2a` surface a `read` actor may read tasks and not send.
 - Scopes come on top of what already holds each owner to its own runs, files, secrets and Host-owner-only routes. They widen nothing.
+
+### Host profile
+
+Since 0.73.93, `hostProfile` tells the console what an owner's workspace is called and where its pages are. It is called with the request's owner on each `GET /api/host-info`, which reports the answer as `profile`.
+
+```ts
+const host = await createHost({
+  stores,
+  resolveOwner,
+  hostProfile: (owner) => ({
+    workspaceName: "Acme research",
+    mcpUrl: `https://stageflow.example.com/w/${owner.id}/mcp`,
+    links: {
+      help: "https://example.com/help",
+      signOut: "https://example.com/sign-out",
+    },
+  }),
+});
+```
+
+Every field is optional, and there are no others: no other console text can be changed.
+
+| Field | In the console |
+|---|---|
+| `workspaceName` | The name at the top of the left rail and in the command palette |
+| `mcpUrl` | The MCP address in **Settings → MCP server**, where a user connects their tools; chosen toolsets are added as `?toolsets=`. It replaces `STAGEFLOW_PUBLIC_URL` there |
+| `links.help`, `people`, `usage`, `apiKeys`, `signIn`, `signOut` | One item each in the **Help and account** menu, labelled Help, People, Usage, API keys, Sign in and Sign out. A link left out has no item, and with none there is no menu. Help opens in a new tab |
+
+`mcpUrl` and every link must be an absolute `https` URL with no user name or password in it. The Host checks them: any other value is left out and a warning naming the field is logged. A `hostProfile` that throws gives an empty profile, and the rest of `host-info` is still served. `mcpUrl` does not change where the Host listens or `host.mcpUrl`, and the Host does not route it: serve it yourself.
+
+With `hostProfile` set, even when it returns nothing, the console also follows the caller's [scope](#who-is-asking) on these screens:
+
+- Below `drive`, Guide is left out of the rail and the command palette, and its page says the scope it needs.
+- Below `drive`, the MCP server section shows no address or config. On a Host that is not managed (`STAGEFLOW_PLATFORM_URL` unset) it keeps the control token field, so a token can still be replaced; on a managed Host the section is gone.
+- Notifications, a setting of the browser, can be changed by every scope.
+
+As with every scope rule in the console, this only hides: the Host checks each request itself.
 
 ### Secrets of several owners
 

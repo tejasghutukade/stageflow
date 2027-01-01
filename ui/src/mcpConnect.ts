@@ -34,8 +34,16 @@ export function mcpToolsetsQuery(selected: readonly string[]): string {
 
 export function mcpEndpointUrl(
   location: LocationLike,
-  options: { viteDev?: boolean; toolsets?: readonly string[]; publicOrigin?: string | null } = {},
+  options: { viteDev?: boolean; toolsets?: readonly string[]; publicOrigin?: string | null; mcpUrl?: string } = {},
 ): string {
+  if (options.mcpUrl) {
+    // The Host's own address, used as given; only the toolset choice is put on it.
+    const query = options.toolsets ? mcpToolsetsQuery(options.toolsets) : "";
+    if (!query) return options.mcpUrl;
+    const url = options.mcpUrl.replace(/([?&])toolsets=[^&]*&?/, "$1").replace(/[?&]$/, "");
+    const [base, hash] = url.split("#", 2);
+    return `${base}${base!.includes("?") ? `&${query.slice(1)}` : query}${hash === undefined ? "" : `#${hash}`}`;
+  }
   if (options.viteDev) {
     const base = DEFAULT_MCP_URL;
     const query = options.toolsets ? mcpToolsetsQuery(options.toolsets) : "";

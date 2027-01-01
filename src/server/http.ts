@@ -70,6 +70,7 @@ import { handleIdentitySetupRoutes } from "./identitySetupRoutes.js";
 import { handleA2aRoutes } from "./a2aRoutes.js";
 import { createArchiveSlot, type ArchiveSlot } from "./archiveRoutes.js";
 import { resolveHostInfo } from "./hostInfo.js";
+import type { HostProfileResolver } from "./hostProfile.js";
 import { CapabilityDisabledError, capabilityDisabledBody, disabledRouteCapability, isCapabilityDisabledByHost, isCapabilityEnabled } from "./hostCapabilities.js";
 import { CONSOLE_PORTS_ENV, consoleOriginsFor, htmlCardsReachable, readConsolePorts } from "./sandboxPolicy.js";
 import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.js";
@@ -153,6 +154,7 @@ export type UiServerOptions = {
   agentRoots?: StageflowHostOptions["agentRoots"];
   defaultProjectRoot?: StageflowHostOptions["defaultProjectRoot"];
   fileChoice?: boolean;
+  hostProfile?: HostProfileResolver;
   webChat?: StageflowHostOptions["webChat"];
   agentDefinitions?: StageflowHostOptions["agentDefinitions"];
   functionDefinitions?: StageflowHostOptions["functionDefinitions"];
@@ -260,6 +262,8 @@ export type OperatorRouteDeps = {
   ownerRoots?: OwnerRoots;
   /** False when the Host picks folders and file names itself. */
   fileChoice?: boolean;
+  /** `createHost({ hostProfile })`. */
+  hostProfile?: HostProfileResolver;
   manager: RunManager;
   store: RunStore;
   cwd: string;
@@ -942,7 +946,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
           return true;
         }
 
-        if (await handleSettingsRoutes(req, method, pathname, url, { store, manager, cwd, modelCatalog: boot.modelCatalog, capabilityWiring: { browserHost: boot.browserProfiles !== undefined, fileChoice: deps.fileChoice !== false }, drafts: draftsHost.current }, res, json)) return true;
+        if (await handleSettingsRoutes(req, method, pathname, url, { store, manager, cwd, modelCatalog: boot.modelCatalog, capabilityWiring: { browserHost: boot.browserProfiles !== undefined, fileChoice: deps.fileChoice !== false }, ...(deps.hostProfile ? { hostProfile: deps.hostProfile } : {}), drafts: draftsHost.current }, res, json)) return true;
         // An API path no route answered is a 404, never the console page.
         if (pathname === "/api" || pathname.startsWith("/api/")) {
           json(res, 404, { error: "Not found", code: "not_found" });
@@ -1065,6 +1069,7 @@ async function launchUiServer(
           ...(boot.agentRoots ? { agentRoots: boot.agentRoots } : {}),
           ...(boot.ownerRoots ? { ownerRoots: boot.ownerRoots } : {}),
           ...(options.fileChoice !== undefined ? { fileChoice: options.fileChoice } : {}),
+          ...(options.hostProfile !== undefined ? { hostProfile: options.hostProfile } : {}),
           modelAccess: boot.modelAccess,
           ...(boot.hostConfig !== undefined ? { openRouterMaxTokens: boot.hostConfig.openRouterMaxTokens } : {}),
           modelCatalog: boot.modelCatalog,
