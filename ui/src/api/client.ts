@@ -2100,6 +2100,7 @@ export async function sendWorkshopChatTurn(
         stream: false,
       }),
     });
+    if (res.status === 401) notifyControlTokenRequired();
     const body = (await res.json().catch(() => ({}))) as WorkshopChatTurnPayload & {
       error?: string;
     };
@@ -2191,6 +2192,7 @@ export async function sendWorkshopChatTurnStreaming(
       }),
       ...(handlers.signal ? { signal: handlers.signal } : {}),
     });
+    if (res.status === 401) notifyControlTokenRequired();
 
     const contentType = res.headers.get("content-type") ?? "";
     if (!res.ok) {

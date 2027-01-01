@@ -6,6 +6,8 @@ import {
   verifyControlToken,
   wasControlTokenRequired,
 } from "../api/controlToken";
+import { useHostInfo } from "../hostInfo";
+import { rememberedSignIn, signInAddress, signInLink } from "./signIn";
 
 /** `GET /api/auth-hint`. `source` says the token is not in a file: `env` is STAGEFLOW_CONTROL_TOKEN, `operator` is one the embedder gave the Host. */
 export type AuthHint = { tokenFile: string | null; source?: "env" | "operator" };
@@ -42,6 +44,33 @@ export function ControlTokenInstructions({ hint }: { hint: AuthHint | null }) {
   );
 }
 
+const overlayClass = "fixed inset-0 z-[80] flex items-center justify-center bg-[#0c0d0fcc] p-6";
+const panelClass = "flex w-full max-w-md flex-col gap-3 rounded-xl border border-[#ffffff12] bg-[var(--sf-panel)] p-4";
+const titleClass = "font-sans text-[15px] font-semibold text-[var(--sf-text-1)]";
+const actionClass =
+  "h-8 self-start rounded-lg bg-[#ecedee] px-3 font-sans text-[13px] font-medium text-[#0c0d0f] disabled:opacity-60";
+
+function SignedOut({ link }: { link: string }) {
+  return (
+    <div className={overlayClass}>
+      <div className={panelClass} role="alertdialog" aria-modal="true" aria-labelledby="sf-signed-out">
+        <h2 id="sf-signed-out" className={titleClass}>
+          You're signed out
+        </h2>
+        <p className={textClass}>Sign in again to come back to this page.</p>
+        <button
+          type="button"
+          autoFocus
+          className={actionClass}
+          onClick={() => window.location.assign(signInAddress(link, window.location))}
+        >
+          Sign in
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function ControlTokenGate() {
   const [open, setOpen] = useState(wasControlTokenRequired);
   const [token, setToken] = useState("");
@@ -49,6 +78,10 @@ export function ControlTokenGate() {
   const [storedRejected, setStoredRejected] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const info = useHostInfo();
+  // Wait for the Host's answer, so the token prompt never flashes at someone who has no token.
+  const ready = open && info.loaded === true;
+  const signIn = ready ? (signInLink(info) ?? rememberedSignIn()) : null;
 
   // Every 401 from any request lands here, and several arrive after the gate is already open. Opening is
   // idempotent: it never touches the draft or the message on screen. Only the first 401 sees the stored
@@ -64,7 +97,7 @@ export function ControlTokenGate() {
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!ready || signIn) return;
     let cancelled = false;
     void fetch("/api/auth-hint")
       .then((res) => (res.ok ? res.json() : null))
@@ -87,14 +120,15 @@ export function ControlTokenGate() {
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [ready, signIn]);
 
-  if (!open) return null;
+  if (!ready) return null;
+  if (signIn) return <SignedOut link={signIn} />;
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0c0d0fcc] p-6">
+    <div className={overlayClass}>
       <form
-        className="flex w-full max-w-md flex-col gap-3 rounded-xl border border-[#ffffff12] bg-[var(--sf-panel)] p-4"
+        className={panelClass}
         onSubmit={(event) => {
           event.preventDefault();
           if (submitting) return;
@@ -122,7 +156,7 @@ export function ControlTokenGate() {
           });
         }}
       >
-        <h2 className="font-sans text-[15px] font-semibold text-[var(--sf-text-1)]">
+        <h2 className={titleClass}>
           Control token
         </h2>
         <ControlTokenInstructions hint={hint} />
@@ -151,7 +185,7 @@ export function ControlTokenGate() {
         <button
           type="submit"
           disabled={submitting}
-          className="h-8 self-start rounded-lg bg-[#ecedee] px-3 font-sans text-[13px] font-medium text-[#0c0d0f] disabled:opacity-60"
+          className={actionClass}
         >
           {submitting ? "Checking…" : "Save and reload"}
         </button>

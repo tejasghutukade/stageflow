@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.98] - 2027-01-01
+
+### Changed
+- On a managed Host whose `hostProfile` gives `links.signIn`, a request refused with `401` shows **You're signed out** with one **Sign in** button in place of the control-token prompt. The button opens that address with `return_to` set to the page the person was on. Live view and Workshop chat refused with `401` now lead there too (or to the token prompt on other Hosts). See [Signed out](docs/embedding-a-host.md#signed-out). ([#404](https://github.com/tejasghutukade/stageflow/issues/404))
+
 ## [0.73.97] - 2027-01-01
 
 ### Added

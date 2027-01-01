@@ -39,6 +39,8 @@ describe("ControlTokenGate keeps what the operator typed", () => {
   async function openGate() {
     const { ControlTokenGate } = await import("./ControlTokenGate");
     const api = await import("../api/controlToken");
+    const { setHostInfoForTests } = await import("../hostInfo");
+    setHostInfoForTests({ hosted: false, managed: false, publicUrl: null, publicChatUrl: null, capabilities: [] });
     act(() => root.render(createElement(ControlTokenGate)));
     return api;
   }

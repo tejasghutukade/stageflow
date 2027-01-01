@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "./api/client";
+import { rememberSignIn } from "./redesign/signIn";
 
 export type HostCapabilityId =
   | "provider_setup"
@@ -159,9 +160,10 @@ function publish(next: HostInfo): void {
 function load(): void {
   if (loading) return;
   loading = api<HostInfo>("/api/host-info")
-    .then((info) =>
-      publish({ ...EMPTY, ...info, capabilities: Array.isArray(info.capabilities) ? info.capabilities : [], loaded: true }),
-    )
+    .then((info) => {
+      rememberSignIn({ ...EMPTY, ...info });
+      publish({ ...EMPTY, ...info, capabilities: Array.isArray(info.capabilities) ? info.capabilities : [], loaded: true });
+    })
     .catch(() => {
       loading = null;
       publish({ ...current, loaded: true });

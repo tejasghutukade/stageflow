@@ -1,4 +1,4 @@
-import { authorizationHeaders } from "../api/controlToken";
+import { authorizationHeaders, notifyControlTokenRequired } from "../api/controlToken";
 import type { DialogAnswerBody } from "./dialogState";
 import type { LiveViewInput, LiveViewMode, LiveViewNavigateAction } from "./types";
 import type { TicketResult } from "./connection";
@@ -11,6 +11,7 @@ export async function requestLiveViewTicket(baseUrl: string, mode: LiveViewMode)
     headers: { "Content-Type": "application/json", ...authorizationHeaders() },
     body: JSON.stringify({ mode }),
   });
+  if (res.status === 401) notifyControlTokenRequired();
   if (!res.ok) return { status: res.status };
   const body = (await res.json().catch(() => ({}))) as { ticket?: unknown };
   return typeof body.ticket === "string" ? { ticket: body.ticket } : { status: 502 };
