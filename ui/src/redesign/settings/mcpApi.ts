@@ -27,7 +27,7 @@ import {
 export type ProjectMcpApi = {
   list: () => Promise<ProjectMcpCatalogList>;
   getServer: (name: string) => Promise<{ name: string; origin: "console"; config: ProjectMcpServerConfig }>;
-  save: (name: string, config: ProjectMcpServerConfig) => Promise<ProjectMcpSaveResult>;
+  save: (name: string, config: ProjectMcpServerConfig, tokenHeader?: string) => Promise<ProjectMcpSaveResult>;
   remove: (name: string) => Promise<{ name: string; message?: string }>;
   importJson: (json: unknown) => Promise<ProjectMcpImportResult>;
   probe: (name: string, init?: { signal?: AbortSignal }) => Promise<ProjectMcpProbeResult>;

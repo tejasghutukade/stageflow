@@ -41,3 +41,4 @@ injected-secret-source: none
 request-scopes: none
 host-profile: none
 provider-errors: none
+mcp-sign-in-client-and-token-header: none

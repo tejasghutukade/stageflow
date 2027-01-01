@@ -27,7 +27,7 @@ import {
 import type { FrozenHostLoginServer } from "./hostLoginMcp.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { listCachedMcpTools } from "./mcpToolCache.js";
-import { mcpStoredGrantStatus, ownerHasStoredSignIns } from "./mcpOAuth.js";
+import { mcpSignInsInStore, mcpStoredGrantStatus, ownerHasStoredSignIns } from "./mcpOAuth.js";
 import { mcpServerAsksForSignIn } from "./mcpHttp.js";
 import { assertSafeMcpUrl, McpUrlPolicyError, mcpUrlServerCarriesCredential } from "./mcpRedaction.js";
 import { defineErrorTag } from "../effect/errorTag.js";
@@ -596,6 +596,27 @@ function secretsForEntry(
   return { env, refused, ...(used && own !== undefined ? { origin: own } : {}) };
 }
 
+/**
+ * A console entry's `oauth` with the console secrets it names filled, by the origin rule alone: the Host itself sends
+ * them, so a stage need not list them. Any other `${NAME}` is left as it is.
+ */
+function fillSignInSecrets(
+  oauth: Record<string, unknown>,
+  server: string,
+  entry: Record<string, unknown>,
+  values: ScopeValues,
+  records: McpSecretOrigins,
+  stageId: string | undefined,
+): unknown {
+  const own = mcpEntryOrigin(server, entry, values.secrets, values.env);
+  return interpolateDeep(oauth, (text) => text.replace(INTERPOLATION_TOKEN, (match, inner: string) => {
+    const name = inner.split(":-")[0]!;
+    if (!Object.hasOwn(values.secrets, name)) return match;
+    const allowed = own !== undefined && records[name] === own;
+    return interpolateString(match, allowed ? { [name]: values.secrets[name] } : {}, server, stageId, new Set([name]));
+  }));
+}
+
 export type ResolveStageMcpOptions = {
   /** Setup an earlier attempt of the run recorded, by server name. */
   pinnedSetups?: Readonly<Record<string, McpSetup>>;
@@ -783,7 +804,9 @@ export async function resolveStageMcpServersDetailed(
       }
       assertNoLocalTools(name, entry, false);
     }
-    const passed = remoteOnly ? remoteOnlyFields(entry) : localToolsOff ? withoutCommandAndEnvFields(entry) : entry;
+    const passed = remoteOnly
+      ? remoteOnlyFields(entry, mcpSignInsInStore())
+      : localToolsOff ? withoutCommandAndEnvFields(entry) : entry;
     const own = scope
       ? secretsForEntry(name, passed, origins[name]!, values, bindings, scope)
       : { env: values.env, refused: new Set<string>() };
@@ -795,6 +818,9 @@ export async function resolveStageMcpServersDetailed(
         interpolateString(text, takesSecrets ? own.env : values.env, name, options.stageId, own.refused);
     };
     servers[name] = interpolateServer(passed, fillOf, name, options.projectRoot);
+    if (scope && scope.kind !== "validate" && isUrl && origins[name] === "console" && isPlainObject(passed.oauth)) {
+      servers[name]!.oauth = fillSignInSecrets(passed.oauth, name, passed, values, bindings.records, options.stageId);
+    }
     if (localToolsOff && !remoteOnly) {
       // With local tools off the adapter gets no `${NAME}` to fill, so the scope's rules hold for these too.
       for (const field of ADAPTER_FILLED_FIELDS) {
@@ -875,6 +901,14 @@ export type HostLoginPartition = {
   claudeRefused: readonly string[];
 };
 
+/** The worker signs in to nothing, so a client secret the console keeps does not go to it. */
+async function withoutClientSecret(entry: ResolvedMcpServerConfig): Promise<ResolvedMcpServerConfig> {
+  if (!isPlainObject(entry.oauth) || typeof entry.oauth.clientSecret !== "string") return entry;
+  if (!Object.values(await hostSecretsOrThrow()).includes(entry.oauth.clientSecret)) return entry;
+  const { clientSecret: _secret, ...oauth } = entry.oauth;
+  return { ...entry, oauth };
+}
+
 /**
  * Which servers the Host calls for a stage (those to sign in to) and which the stage worker connects to itself. A
  * stage, the parent that forked it and preflight all ask here, so they agree.
@@ -908,7 +942,7 @@ export async function partitionHostLogin(
         ...(isPlainObject(entry.oauth) ? { oauth: entry.oauth } : {}),
       }));
     } else {
-      worker[name] = entry;
+      worker[name] = resolution.origins[name] === "console" ? await withoutClientSecret(entry) : entry;
       if (hostLoginServer && mcpUrlServerCarriesCredential(entry, Object.values(await hostSecretsOrThrow()))) {
         claudeRefused.push(name);
       }

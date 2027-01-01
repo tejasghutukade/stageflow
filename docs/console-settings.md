@@ -44,7 +44,7 @@ The address a client points at to use this console process as an MCP server (`<c
 
 The tool servers agents and stages can use. The panel has two parts. Full reference (formats, secret rules, OAuth, security): [MCP servers](mcp-servers.md).
 
-- **Project MCP**: the server list. Servers from the project `.mcp.json` are read-only here; servers saved from the console (stored on the Host, not in the project) can be added (**Add server**, or paste a snippet from the server's docs), edited and removed. **Check** connects and lists the server's tools; **Sign in** runs the OAuth flow for servers that need it (agents and Check use it, pipeline stages do not); **Sign out** drops it.
+- **Project MCP**: the server list. Servers from the project `.mcp.json` are read-only here; servers saved from the console (stored on the Host, not in the project) can be added (**Add server**, or paste a snippet from the server's docs), edited and removed. **Check** connects and lists the server's tools; **Sign in** runs the OAuth flow for servers that need it, asking for a client id and secret when the provider does not register clients by itself (agents and Check use it, pipeline stages do not); **Sign out** drops it.
 - **MCP secrets**: values for the `${NAME}` placeholders in server configs. Stored on the Host and never shown again. Enter a value to set or replace it; remove to delete.
 
 ## Updates

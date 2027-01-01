@@ -86,6 +86,10 @@
     "cachedBundle": "module-import",
     "grantTails": "path-lock"
   },
+  "src/config/mcpSignInSettings.ts": {
+    "current": "host-constant",
+    "holders": "host-constant"
+  },
   "src/diagnostics/checks.ts": {
     "homeIds": "host-constant",
     "readyzCache": "host-constant"

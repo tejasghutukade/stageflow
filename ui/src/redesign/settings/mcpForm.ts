@@ -22,9 +22,19 @@ export type McpFormState = {
   authMode: McpAuthMode;
   /** A token typed in the form; saved as a secret, never kept in the file. */
   bearerToken: string;
-  /** Name of the secret an existing `Bearer ${NAME}` header points at. */
+  /** Name of the secret an existing `[scheme] ${NAME}` token header points at. */
   bearerRef: string | null;
+  /** The header a token is sent in, and the word before it. */
+  tokenHeader: string;
+  tokenScheme: string;
   headers: McpKv[];
+  /** A client registered with the provider, for one that needs it. */
+  clientId: string;
+  clientSecret: string;
+  /** Name of the secret an existing client secret points at. */
+  clientSecretRef: string | null;
+  /** What the form does not show, saved back as it was. */
+  kept: Pick<ProjectMcpServerConfig, "oauth" | "includeTools" | "excludeTools" | "approveTools">;
 };
 
 export function emptyMcpForm(): McpFormState {
@@ -38,7 +48,13 @@ export function emptyMcpForm(): McpFormState {
     authMode: "none",
     bearerToken: "",
     bearerRef: null,
+    tokenHeader: "Authorization",
+    tokenScheme: "Bearer",
     headers: [],
+    clientId: "",
+    clientSecret: "",
+    clientSecretRef: null,
+    kept: {},
   };
 }
 
@@ -122,11 +138,39 @@ export function joinCommandLine(command: string, args: readonly string[]): strin
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const BEARER_REF = /^Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+const TOKEN_REF = /^(?:([A-Za-z][A-Za-z0-9_-]*) )?\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+const SECRET_REF = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+const MASK = "••••";
+
+/** What a save does beside writing the config. */
+export type McpSaveExtras = {
+  tokenHeader?: string;
+  /** Stored secrets to write a new value into, after the save. */
+  replace?: Array<{ name: string; value: string }>;
+};
 
 export type McpFormResult =
-  | { ok: true; name: string; config: ProjectMcpServerConfig }
+  | ({ ok: true; name: string; config: ProjectMcpServerConfig } & McpSaveExtras)
   | { ok: false; error: string };
+
+/** The `oauth` block to save for a url server, with the client the form holds. */
+function clientConfig(form: McpFormState): { oauth?: ProjectMcpServerConfig["oauth"]; replace?: McpSaveExtras["replace"] } | string {
+  const clientId = form.clientId.trim();
+  const { clientId: _id, clientSecret: before, ...rest } = form.kept.oauth || {};
+  if (!clientId) {
+    if (form.clientSecret) return "Enter the client id that goes with the secret.";
+    if (form.kept.oauth === false) return { oauth: false };
+    return Object.keys(rest).length > 0 ? { oauth: rest } : {};
+  }
+  const typed = form.clientSecret;
+  if (!typed && before === MASK) return "Enter the client secret again.";
+  const secret = form.clientSecretRef ? `\${${form.clientSecretRef}}` : typed || before;
+  return {
+    oauth: { ...rest, clientId, ...(secret ? { clientSecret: secret } : {}) },
+    ...(form.clientSecretRef && typed ? { replace: [{ name: form.clientSecretRef, value: typed }] } : {}),
+  };
+}
 
 export function formToConfig(form: McpFormState): McpFormResult {
   const name = form.name.trim();
@@ -140,34 +184,66 @@ export function formToConfig(form: McpFormState): McpFormResult {
     return {
       ok: true,
       name,
-      config: { command, ...(args.length > 0 ? { args } : {}), ...(env ? { env } : {}) },
+      config: { command, ...(args.length > 0 ? { args } : {}), ...(env ? { env } : {}), ...toolRules(form.kept) },
     };
   }
   const url = form.url.trim();
   if (!/^https?:\/\//i.test(url)) {
     return { ok: false, error: "URL must start with http:// or https://." };
   }
+  const client = clientConfig(form);
+  if (typeof client === "string") return { ok: false, error: client };
   const base: ProjectMcpServerConfig = {
     url,
     ...(form.httpTransport === "sse" ? { httpTransport: "sse" as const } : {}),
+    ...(client.oauth !== undefined ? { oauth: client.oauth } : {}),
+    ...toolRules(form.kept),
   };
+  const replace = [...(client.replace ?? [])];
+  const done = (config: ProjectMcpServerConfig, tokenHeader?: string): McpFormResult => ({
+    ok: true,
+    name,
+    config,
+    ...(tokenHeader !== undefined ? { tokenHeader } : {}),
+    ...(replace.length > 0 ? { replace } : {}),
+  });
   if (form.authMode === "bearer") {
-    const token = form.bearerToken.trim().replace(/^(?:authorization\s*:\s*)?Bearer\s+/i, "");
-    if (token) return { ok: true, name, config: { ...base, headers: { Authorization: `Bearer ${token}` } } };
+    const header = form.tokenHeader.trim() || "Authorization";
+    if (!HEADER_NAME.test(header)) return { ok: false, error: "The header name has a character a header cannot have." };
+    const scheme = form.tokenScheme.trim();
+    let token = form.bearerToken.trim();
+    if (token.toLowerCase().startsWith(`${header.toLowerCase()}:`)) token = token.slice(header.length + 1).trim();
+    if (scheme && token.toLowerCase().startsWith(`${scheme.toLowerCase()} `)) token = token.slice(scheme.length).trim();
+    const withScheme = (value: string) => ({ ...base, headers: { [header]: scheme ? `${scheme} ${value}` : value } });
     if (form.bearerRef) {
-      return { ok: true, name, config: { ...base, headers: { Authorization: `Bearer \${${form.bearerRef}}` } } };
+      if (token) replace.push({ name: form.bearerRef, value: token });
+      return done(withScheme(`\${${form.bearerRef}}`));
     }
-    return { ok: false, error: "Paste the token this server expects." };
+    if (!token) return { ok: false, error: "Paste the token this server expects." };
+    // An Authorization value is always kept as a secret; under another name the Host has to be told.
+    return done(withScheme(token), header.toLowerCase() === "authorization" ? undefined : header);
   }
   const headers = form.authMode === "headers" ? kvToRecord(form.headers, true) : undefined;
-  return { ok: true, name, config: { ...base, ...(headers ? { headers } : {}) } };
+  return done({ ...base, ...(headers ? { headers } : {}) });
+}
+
+function toolRules({ includeTools, excludeTools, approveTools }: McpFormState["kept"]): McpFormState["kept"] {
+  return {
+    ...(includeTools !== undefined ? { includeTools } : {}),
+    ...(excludeTools !== undefined ? { excludeTools } : {}),
+    ...(approveTools !== undefined ? { approveTools } : {}),
+  };
 }
 
 export function configToForm(name: string, config: ProjectMcpServerConfig): McpFormState {
   const headers = config.headers ?? {};
   const keys = Object.keys(headers);
-  const auth = keys.length === 1 && keys[0]!.toLowerCase() === "authorization" ? headers[keys[0]!] : undefined;
-  const ref = auth !== undefined ? BEARER_REF.exec(auth)?.[1] : undefined;
+  const only = keys.length === 1 ? keys[0]! : undefined;
+  const match = only !== undefined ? TOKEN_REF.exec(headers[only]!) : null;
+  // A lone setting header such as `X-Project: ${NAME}` stays a custom header.
+  const token = match && only !== undefined && (match[1] !== undefined || looksSecretKey(only)) ? match : null;
+  const oauth = config.oauth || undefined;
+  const secretRef = oauth?.clientSecret !== undefined ? SECRET_REF.exec(oauth.clientSecret)?.[1] : undefined;
   return {
     name,
     transport: config.url !== undefined ? "http" : "stdio",
@@ -175,10 +251,19 @@ export function configToForm(name: string, config: ProjectMcpServerConfig): McpF
     env: recordToKv(config.env),
     url: config.url ?? "",
     httpTransport: config.httpTransport === "sse" ? "sse" : "auto",
-    authMode: ref ? "bearer" : keys.length > 0 ? "headers" : "none",
+    authMode: token ? "bearer" : keys.length > 0 ? "headers" : "none",
     bearerToken: "",
-    bearerRef: ref ?? null,
+    bearerRef: token?.[2] ?? null,
+    tokenHeader: token ? only! : "Authorization",
+    tokenScheme: token ? (token[1] ?? "") : "Bearer",
     headers: recordToKv(config.headers),
+    clientId: typeof oauth?.clientId === "string" ? oauth.clientId : "",
+    clientSecret: "",
+    clientSecretRef: secretRef ?? null,
+    kept: {
+      ...(config.oauth !== undefined ? { oauth: config.oauth } : {}),
+      ...toolRules(config),
+    },
   };
 }
 

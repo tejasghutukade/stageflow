@@ -84,6 +84,31 @@ describe("createHost with stores.mcpGrants", () => {
       .rejects.toThrow(/mcpGrants needs secrets/);
   });
 
+  it("lets another owner than the Host's sign in with a client it registered, and nothing more", async () => {
+    const server = await remote();
+    server.auth.registration = "none";
+    server.auth.authMethods = ["client_secret_post"];
+    const { start } = await shared();
+    const host = await start();
+    await add(host, ALICE, server.url);
+    expect((await oauth(host, ALICE, "/start")).body.code).toBe("client_required");
+
+    const put = (config: Record<string, unknown>) => caller(host, ALICE)("PUT", "/api/project-mcp/remote", { config });
+    for (const refused of [
+      { clientId: "own-client", clientSecret: "!cat /etc/passwd" },
+      { clientId: "$env:HOME" },
+      { clientId: "own-client", redirectUri: "https://elsewhere.example/return" },
+    ]) {
+      expect((await put({ url: server.url, oauth: refused })).status).toBeGreaterThanOrEqual(400);
+    }
+
+    expect((await put({ url: server.url, oauth: { clientId: "own-client", clientSecret: "own-secret-value" } })).status).toBe(200);
+    const { redirect } = await begin(host, ALICE);
+    expect((await oauth(host, ALICE, "/complete", { input: redirect })).body.status).toBe("authenticated");
+    const exchange = new URLSearchParams(server.requests.find((request) => request.path === "/token")!.body);
+    expect([exchange.get("client_id"), exchange.get("client_secret")]).toEqual(["own-client", "own-secret-value"]);
+  });
+
   it("keeps two owners' sign-ins to servers of the same name apart", async () => {
     const server = await remote();
     const { grants, start } = await shared();

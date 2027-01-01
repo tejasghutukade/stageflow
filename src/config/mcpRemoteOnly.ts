@@ -53,18 +53,40 @@ export function hostOwnerOnlySaveReason(entry: Record<string, unknown>): string 
   return hostOwnerOnlyReason(entry) ?? (ENV_FIELDS.some((field) => entry[field] !== undefined) ? "reads this Host's environment" : undefined);
 }
 
-/** A sign-in setting this Host keeps for no owner but its own, or undefined. `false` turns sign-in off, so it stands. */
-export function unsupportedAuthField(entry: Record<string, unknown>): string | undefined {
-  return ["bearerToken", "bearerTokenStore", "auth", "oauth"].find((field) => entry[field] !== undefined && entry[field] !== false);
+/** The `oauth` settings an owner other than the Host's owner may have: a client it registered itself. */
+const OWNER_CLIENT_FIELDS = ["clientId", "clientSecret", "scope"];
+
+function isOwnerClient(oauth: unknown): oauth is Record<string, unknown> {
+  if (oauth === null || typeof oauth !== "object" || Array.isArray(oauth)) return false;
+  return typeof (oauth as { clientId?: unknown }).clientId === "string" &&
+    Object.entries(oauth).every(([key, value]) => OWNER_CLIENT_FIELDS.includes(key) && typeof value === "string");
+}
+
+/** The client in `oauth`, when its filled values run nothing and read nothing of this Host. Other settings are dropped. */
+export function ownerClientSettings(oauth: unknown): Record<string, unknown> | undefined {
+  if (oauth === null || typeof oauth !== "object") return undefined;
+  const client = pick(oauth as Record<string, unknown>, OWNER_CLIENT_FIELDS);
+  return isOwnerClient(client) && hostOwnerOnlyReason({ oauth: client }, true) === undefined ? client : undefined;
+}
+
+/**
+ * A sign-in setting this Host keeps for no owner but its own, or undefined. `false` turns sign-in off, so it stands.
+ * `keepsClients`: the Host keeps sign-ins for the owner, so a client the owner registered stands too.
+ */
+export function unsupportedAuthField(entry: Record<string, unknown>, keepsClients = false): string | undefined {
+  return ["bearerToken", "bearerTokenStore", "auth", "oauth"].find((field) => {
+    const value = entry[field];
+    return value !== undefined && value !== false && !(keepsClients && field === "oauth" && isOwnerClient(value));
+  });
 }
 
 export function hostOwnerOnlyMessage(name: string, reason: string): string {
   return `MCP server "${name}" ${reason}, which only the Host's owner may use. Use a URL server with its own headers.`;
 }
 
-/** `entry` without the settings only the Host's owner may use. */
-export function remoteOnlyFields(entry: Record<string, unknown>): Record<string, unknown> {
-  return pick(entry, REMOTE_FIELDS);
+/** `entry` without the settings only the Host's owner may use. `keepsClients` as in `unsupportedAuthField`. */
+export function remoteOnlyFields(entry: Record<string, unknown>, keepsClients = false): Record<string, unknown> {
+  return pick(entry, keepsClients && isOwnerClient(entry.oauth) ? [...REMOTE_FIELDS, "oauth"] : REMOTE_FIELDS);
 }
 
 function pick(entry: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {

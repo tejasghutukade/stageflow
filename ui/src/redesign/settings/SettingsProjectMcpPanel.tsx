@@ -13,6 +13,7 @@ import {
   secretRowDetail,
   secretRows,
   type McpFormState,
+  type McpSaveExtras,
 } from "./mcpForm";
 import {
   PROJECT_MCP_SETTINGS_COPY,
@@ -77,12 +78,12 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
       fail(err);
     }
   };
-  const onSave = async (name: string, config: ProjectMcpServerConfig) => {
+  const onSave = async (name: string, config: ProjectMcpServerConfig, extras: McpSaveExtras) => {
     setBusy(true);
     setFormError(null);
     setNotice(null);
     try {
-      if (settle(await session()?.save(name, config))) setForm(null);
+      if (settle(await session()?.save(name, config, extras))) setForm(null);
     } finally {
       setBusy(false);
     }
@@ -157,6 +158,7 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
           editing={form.editing}
           busy={busy}
           error={formError}
+          returnAddress={state.returnAddress}
           onSave={onSave}
           onImport={onImport}
           onCancel={() => setForm(null)}

@@ -7,6 +7,7 @@ import {
   shouldMaskValue,
   type McpFormState,
   type McpKv,
+  type McpSaveExtras,
 } from "./mcpForm";
 import type { ProjectMcpServerConfig } from "../../api";
 
@@ -83,11 +84,59 @@ function KvRows({
   );
 }
 
+/** A secret the Host already has is replaced only on request; a new one is typed straight in. */
+function SecretField({
+  label,
+  stored,
+  replaceLabel,
+  value,
+  placeholder,
+  hint,
+  onChange,
+}: {
+  label: string;
+  stored: string | null;
+  replaceLabel: string;
+  value: string;
+  placeholder: string;
+  hint: string;
+  onChange: (value: string) => void;
+}) {
+  const [replacing, setReplacing] = useState(false);
+  if (stored !== null && !replacing) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <span className={LABEL}>
+          {label}: stored as {stored}
+        </span>
+        <button type="button" className={`${BTN} w-fit`} onClick={() => setReplacing(true)}>
+          {replaceLabel}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className={LABEL}>{label}</span>
+      <input
+        type="password"
+        autoComplete="off"
+        className={INPUT}
+        value={value}
+        placeholder={stored !== null ? `New value for ${stored}` : placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <span className={LABEL}>{hint}</span>
+    </label>
+  );
+}
+
 export function McpServerForm({
   initial,
   editing,
   busy,
   error,
+  returnAddress,
   onSave,
   onImport,
   onCancel,
@@ -96,7 +145,8 @@ export function McpServerForm({
   editing: boolean;
   busy: boolean;
   error: string | null;
-  onSave: (name: string, config: ProjectMcpServerConfig) => void;
+  returnAddress?: string;
+  onSave: (name: string, config: ProjectMcpServerConfig, extras: McpSaveExtras) => void;
   onImport: (json: unknown) => void;
   onCancel: () => void;
 }) {
@@ -116,7 +166,8 @@ export function McpServerForm({
     }
     const built = formToConfig(form);
     if (!built.ok) return setLocalError(built.error);
-    onSave(built.name, built.config);
+    const { ok: _ok, name, config, ...extras } = built;
+    onSave(name, config, extras);
   };
 
   return (
@@ -234,7 +285,7 @@ export function McpServerForm({
                   {(
                     [
                       ["none", "None"],
-                      ["bearer", "Bearer token"],
+                      ["bearer", "Token"],
                       ["headers", "Custom headers"],
                     ] as const
                   ).map(([id, text]) => (
@@ -256,18 +307,37 @@ export function McpServerForm({
                 </span>
               </div>
               {form.authMode === "bearer" ? (
-                <label className="flex flex-col gap-1.5">
-                  <span className={LABEL}>Token</span>
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    className={INPUT}
+                <>
+                  <div className="flex gap-1.5">
+                    <label className="flex w-full flex-col gap-1.5">
+                      <span className={LABEL}>Header name</span>
+                      <input
+                        className={INPUT}
+                        value={form.tokenHeader}
+                        placeholder="Authorization"
+                        onChange={(e) => patch({ tokenHeader: e.target.value })}
+                      />
+                    </label>
+                    <label className="flex w-full flex-col gap-1.5">
+                      <span className={LABEL}>Scheme (may be empty)</span>
+                      <input
+                        className={INPUT}
+                        value={form.tokenScheme}
+                        placeholder="Bearer"
+                        onChange={(e) => patch({ tokenScheme: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <SecretField
+                    label="Token"
+                    stored={form.bearerRef}
+                    replaceLabel="Replace token"
                     value={form.bearerToken}
-                    placeholder={form.bearerRef ? `Unchanged — stored as ${form.bearerRef}` : "paste the API key or personal access token"}
-                    onChange={(e) => patch({ bearerToken: e.target.value })}
+                    placeholder="paste the API key or personal access token"
+                    hint={`Sent as ${form.tokenHeader.trim() || "Authorization"}: ${form.tokenScheme.trim()}${form.tokenScheme.trim() ? " " : ""}… Stored as a secret, never written to the file.`}
+                    onChange={(bearerToken) => patch({ bearerToken })}
                   />
-                  <span className={LABEL}>Sent as Authorization: Bearer … Stored as a secret, never written to the file.</span>
-                </label>
+                </>
               ) : null}
               {form.authMode === "headers" ? (
                 <KvRows
@@ -278,6 +348,33 @@ export function McpServerForm({
                   rows={form.headers}
                   onChange={(headers) => patch({ headers })}
                 />
+              ) : null}
+              {form.authMode !== "bearer" ? (
+                <>
+                  <label className="flex flex-col gap-1.5">
+                    <span className={LABEL}>Client id (only for a provider that needs a registered app)</span>
+                    <input
+                      className={INPUT}
+                      autoComplete="off"
+                      value={form.clientId}
+                      onChange={(e) => patch({ clientId: e.target.value })}
+                    />
+                    <span className={LABEL}>
+                      {returnAddress
+                        ? `Return address to register: ${returnAddress}`
+                        : "Sign in shows the return address to register when the provider needs a client id."}
+                    </span>
+                  </label>
+                  <SecretField
+                    label="Client secret"
+                    stored={form.clientSecretRef}
+                    replaceLabel="Replace client secret"
+                    value={form.clientSecret}
+                    placeholder="leave empty if the app has none"
+                    hint="Stored as a secret, never written to the file."
+                    onChange={(clientSecret) => patch({ clientSecret })}
+                  />
+                </>
               ) : null}
             </>
           )}

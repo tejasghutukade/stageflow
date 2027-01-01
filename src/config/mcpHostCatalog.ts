@@ -398,8 +398,56 @@ export function validateServerEntry(name: string, rawEntry: unknown): Record<str
   }
   const cwd = text("cwd");
   if (cwd !== undefined) out.cwd = cwd;
+  if (hasUrl && entry.oauth !== undefined) out.oauth = validateOAuth(name, entry.oauth);
+  for (const key of ["includeTools", "excludeTools", "approveTools"] as const) {
+    const rule = entry[key];
+    if (rule === undefined) continue;
+    const names = Array.isArray(rule) && rule.every((item) => typeof item === "string");
+    if (!names && !(key === "approveTools" && typeof rule === "boolean")) {
+      throw hostError("invalid_server", `"${key}" must be a list of tool names${key === "approveTools" ? " or true or false" : ""}`);
+    }
+    out[key] = rule;
+  }
   assertPlaceholderNamesAllowed(name, out);
   return out;
+}
+
+const OAUTH_TEXT_FIELDS = [
+  "clientId", "clientSecret", "clientMetadataUrl", "scope", "redirectUri", "clientName", "clientUri", "logoUri",
+  "authServerMetadataUrl",
+] as const;
+
+/** An entry's `oauth` block: the settings the MCP adapter reads. An empty value is none. */
+function validateOAuth(name: string, raw: unknown): false | Record<string, unknown> | undefined {
+  if (raw === false) return false;
+  if (!isPlainObject(raw)) throw hostError("invalid_server", `"oauth" must be an object or false`);
+  const out: Record<string, unknown> = {};
+  for (const key of OAUTH_TEXT_FIELDS) {
+    const value = raw[key];
+    if (value === undefined || value === "") continue;
+    if (typeof value !== "string") throw hostError("invalid_server", `"oauth.${key}" must be a string`);
+    out[key] = key === "clientSecret" ? value : value.trim();
+  }
+  if (raw.grantType !== undefined) {
+    if (raw.grantType !== "authorization_code" && raw.grantType !== "client_credentials") {
+      throw hostError("invalid_server", `"oauth.grantType" must be "authorization_code" or "client_credentials"`);
+    }
+    out.grantType = raw.grantType;
+  }
+  if (raw.authorizationParams !== undefined) {
+    const params = raw.authorizationParams;
+    if (!isPlainObject(params) || Object.values(params).some((value) => typeof value !== "string")) {
+      throw hostError("invalid_server", `"oauth.authorizationParams" must map names to strings`);
+    }
+    out.authorizationParams = { ...params };
+  }
+  if (typeof raw.skipIssuerMetadataValidation === "boolean") {
+    out.skipIssuerMetadataValidation = raw.skipIssuerMetadataValidation;
+  }
+  if (out.clientSecret !== undefined && out.clientId === undefined) {
+    throw hostError("invalid_server", `Server "${name}" has a client secret and no client id`);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Every `${NAME}` / `${NAME:-x}` name in an entry, in order of appearance. */
@@ -416,10 +464,12 @@ function placeholderNames(entry: Record<string, unknown>): string[] {
   scan(entry.url);
   scan(entry.cwd);
   if (Array.isArray(entry.args)) entry.args.forEach(scan);
-  for (const key of ["env", "headers"]) {
+  for (const key of ["env", "headers", "oauth"]) {
     const bag = entry[key];
     if (isPlainObject(bag)) Object.values(bag).forEach(scan);
   }
+  const params = isPlainObject(entry.oauth) ? entry.oauth.authorizationParams : undefined;
+  if (isPlainObject(params)) Object.values(params).forEach(scan);
   return [...found];
 }
 
@@ -453,6 +503,8 @@ function secretNameFor(
   const base =
     key.toLowerCase() === "authorization"
       ? `${serverPart}_TOKEN`
+      : key === "clientSecret"
+      ? `${serverPart}_CLIENT_SECRET`
       : key.toUpperCase().replace(/[^A-Z0-9_]/g, "_").replace(/^(\d)/, "_$1") || "SECRET";
   const prefixed = `${server.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${base}`;
   const free = (candidate: string): boolean => existing[candidate] === undefined || existing[candidate] === value;
@@ -504,9 +556,11 @@ export async function saveHostMcpServer(
   entry: unknown,
   home: string = globalStageflowHome(),
   source?: SecretSource,
+  /** `tokenHeader`: a header of the entry whose value is a token, whatever it looks like. */
+  options: { tokenHeader?: string } = {},
 ): Promise<SaveServerResult> {
   const validated = validateServerEntry(name, entry);
-  return withCatalogLock(home, (owner) => saveServerLocked(name, validated, home, source, owner));
+  return withCatalogLock(home, (owner) => saveServerLocked(name, validated, home, source, owner, options.tokenHeader));
 }
 
 async function saveServerLocked(
@@ -515,6 +569,7 @@ async function saveServerLocked(
   home: string,
   source: SecretSource | undefined,
   owner: OwnerScope,
+  tokenHeader: string | undefined,
 ): Promise<SaveServerResult> {
   const secrets = await readMcpSecrets(home, source, owner);
   const env = bindingEnv(owner);
@@ -550,6 +605,7 @@ async function saveServerLocked(
     validated,
     (key, value, used) => secretNameFor(key, name, value, used),
     taken,
+    tokenHeader,
   );
   for (const secretName of Object.keys(pending)) assertUsableSecret(secretName, pending[secretName]!);
   // Read again right before writing: a server removed while the secrets were stored stays removed.

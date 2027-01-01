@@ -30,7 +30,9 @@ Two shapes are accepted, one per server:
 | Transport | Required | Optional |
 |-----------|----------|----------|
 | stdio | `command` | `args` (strings), `env` (name → string), `cwd` |
-| http | `url` (`http://` or `https://`, or a `${VAR}` placeholder) | `httpTransport` (`"sse"` or `"streamable-http"`; streamable HTTP is the default), `headers` (name → string) |
+| http | `url` (`http://` or `https://`, or a `${VAR}` placeholder) | `httpTransport` (`"sse"` or `"streamable-http"`; streamable HTTP is the default), `headers` (name → string), `oauth` (`false`, or the sign-in settings: see [OAuth sign-in](#oauth-sign-in)) |
+
+Both kinds also keep `includeTools`, `excludeTools` (lists of tool names) and `approveTools` (a list, or `true`/`false`).
 
 Exactly one of `command` and `url`. `env` is stdio-only, `headers` and `httpTransport` are http-only. Other tools' spellings are mapped for you: `serverUrl` / `httpUrl` become `url`, and `type` / `transport` of `sse`, `http`, `streamable-http` or `stdio` set the transport.
 
@@ -47,6 +49,10 @@ With the Host capability `local_tool_servers` switched off, `command` servers ar
 - A `${NAME}` placeholder that names a provider or cloud credential (a fixed list such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` and cloud keys; the full list is `PROVIDER_AND_CLOUD_NAMES` in `src/runtime/stageEnvironment.ts`). Use a different variable name, or list the exact name in `STAGEFLOW_MCP_ENV_ALLOW` (below).
 
 To remove a server use **Remove**. A server defined in the project's `.mcp.json` cannot be removed from the console (409 `project_defined`); edit that file.
+
+### Token servers
+
+For a server that takes a token, choose **Token** and set the header name and the word before the token: `Authorization` and `Bearer` by default, or for example `X-Api-Key` with an empty scheme. The token is stored as a secret and the file keeps `${NAME}`. To put in a rotated token, edit the server and choose **Replace token**: the new value goes into the same secret.
 
 ## Secrets
 
@@ -93,6 +99,40 @@ A secret that belongs to no console server (none names it, and none has since it
 
 For remote (`url`) servers that use OAuth, choose **Sign in** on the server. Stageflow starts the server's own flow and shows the authorize address; approve it in a browser. The redirect lands on `localhost`, which a remote or containerised Host cannot receive, so **copy the full address from the browser's address bar and paste it back** into the dialog. Status is `authenticated`, `expired`, `reconnect_needed` (**Reconnect needed**) or `not_authenticated`.
 
+With a public return address set ([Return address and client id](#return-address-and-client-id)), the browser lands there instead.
+
+### How Stageflow gets a client id
+
+In the order of the MCP specification:
+
+1. The entry's `oauth.clientId` and `oauth.clientSecret`: a client you registered with the provider.
+2. The Host's client id metadata document, when the server says it takes one.
+3. Dynamic registration.
+4. Otherwise it asks you. **Sign in** shows the return address to register and takes the client id and secret; the API answers `400 client_required` with `returnAddress`.
+
+In the server's form, **Client id** and **Client secret** do the same ahead of time. The secret is stored as a secret. In a file:
+
+```json
+{ "mcpServers": { "crm": { "url": "https://mcp.example.com/mcp", "oauth": { "clientId": "abc123", "clientSecret": "${CRM_CLIENT_SECRET}" } } } }
+```
+
+A console server keeps these `oauth` settings: `clientId`, `clientSecret`, `scope`, `grantType`, `redirectUri`, `clientName`, `clientUri`, `logoUri`, `clientMetadataUrl`, `authServerMetadataUrl`, `skipIssuerMetadataValidation` and `authorizationParams`. The client secret of a console server is sent by the Host, so a stage does not list it under `secrets:`.
+
+### Return address and client id
+
+Two Host settings, both optional. With neither, sign-ins return to this computer's loopback address and the Host registers with each server.
+
+| Environment | `createHost` | Use |
+|-------------|--------------|-----|
+| `STAGEFLOW_MCP_RETURN_ADDRESS` | `mcpSignIn.returnAddress` | The public address sign-ins return to, for a Host behind one. `https://`, or `http://` on loopback with a port |
+| `STAGEFLOW_MCP_CLIENT_METADATA_URL` | `mcpSignIn.clientMetadataUrl` | A client id metadata document you publish, presented as the client id. `https://` with a path. Its `redirect_uris` must list the return address |
+
+An entry's own `oauth.redirectUri` and `oauth.clientMetadataUrl` win. An invalid value stops the Host from starting.
+
+The Host serves no page at the return address. Whatever receives the browser there passes the full address, with its `code`, `state` and `iss`, to `POST /api/project-mcp/:name/oauth/complete` as `input`, or a person pastes it into the sign-in dialog. The `state` is the one in the `authorizationUrl` that `.../oauth/start` returned, which says which sign-in it belongs to. Because a public return address or metadata document is shared by every server, each server must then return `iss` ([below](#shared-client-id-or-return-address)).
+
+A grant made before you changed the return address stays bound to the old registration: **Sign out**, then **Sign in**.
+
 ### Where the sign-in is looked up
 
 In the order of the MCP authorization specification: the `resource_metadata` address the server's `401` names, then `/.well-known/oauth-protected-resource` with the server's path, then at the root; from the issuer, its OAuth and OpenID documents, with and without the issuer's path. With no resource metadata, the server's own origin is the issuer.
@@ -109,7 +149,7 @@ When a server answers `403 insufficient_scope`, the call fails without a retry a
 
 ### Shared client id or return address
 
-A server whose entry sets `oauth.clientMetadataUrl`, or an `oauth.redirectUri` that is not a loopback address, shares its identity with others. Its return address must then carry `iss`, which is matched with the issuer. A server that sends no `iss` can be used with a token in a header instead. Other servers keep the adapter's rule: `iss` is matched when sent, and required when the server says it sends it.
+A server whose entry or Host sets a client id metadata document, or a return address that is not a loopback address, shares its identity with others. Its return address must then carry `iss`, which is matched with the issuer. A server that sends no `iss` can be used with a token in a header instead. Other servers keep the adapter's rule: `iss` is matched when sent, and required when the server says it sends it.
 
 ### Sign out
 
@@ -202,10 +242,10 @@ All routes take the same control token as the rest of `/api`. Names in paths are
 
 | Method and path | Purpose | Statuses |
 |-----------------|---------|----------|
-| `GET /api/project-mcp` | List servers: `{ status: ok \| missing_catalog \| invalid_config, servers: [{ name, transport: stdio \| http, origin: project \| console }] }` | 200 |
+| `GET /api/project-mcp` | List servers: `{ status: ok \| missing_catalog \| invalid_config, servers: [{ name, transport: stdio \| http, origin: project \| console }] }`, plus `signInReturnAddress` when the Host has a return address set | 200 |
 | `POST /api/project-mcp/import` | Paste JSON: body `{ json }` (or the map itself). Returns `{ added, secretsStored, errors: [{ name, error }] }` | 200; 400 `invalid_body`, `invalid_server`, `reserved_name` |
 | `GET /api/project-mcp/:name` | Read one console server, secrets masked (`••••`) | 200; 404 `not_found` (project-defined servers cannot be read back) |
-| `PUT /api/project-mcp/:name` | Create or replace: body `{ config }`. Returns `{ name, secretsStored }` | 200; 400 `invalid_body`, `invalid_server`, `reserved_name`, `invalid_secret` |
+| `PUT /api/project-mcp/:name` | Create or replace: body `{ config, tokenHeader? }`, where `tokenHeader` names a header whose value is a token and is stored as a secret. Returns `{ name, secretsStored }` | 200; 400 `invalid_body`, `invalid_server`, `reserved_name`, `invalid_secret` |
 | `DELETE /api/project-mcp/:name` | Remove a console server: `{ name, message? }`; `message` says what to remove at the provider | 200; 404 `not_found`; 409 `project_defined` |
 | `GET /api/project-mcp/:name/tools` | Tools cached from the last successful connect: `{ name, tools, cachedAt }`, or `tools: null` | 200 |
 | `POST /api/project-mcp/:name/probe` | Check: `{ name, status, error?, tools? }` where status is `connected`, `needs_auth`, `connect_failed`, `unresolved_var`, `invalid_config`, `missing_catalog` or `cancelled`. Times out after 30 s; aborts if the request is dropped | 200 |
@@ -214,10 +254,10 @@ All routes take the same control token as the rest of `/api`. Names in paths are
 | `DELETE /api/mcp-secrets/:name` | Remove a secret | 200; 404 `not_found` |
 | `GET /api/project-mcp/:name/oauth` | `{ name, status }` | 200; 400 `not_http`, `invalid_server`; 404 `not_found` |
 | `DELETE /api/project-mcp/:name/oauth` | Sign out: `{ name, status, revocation, message? }`, where `revocation` is `revoked`, `unsupported`, `failed` or `none` | 200; as above |
-| `POST /api/project-mcp/:name/oauth/start` | `{ name, … }` with the address to open | 200; 400 `not_http`, `blocked_url`, `flow_failed`; 404; 409; 500 `store_unavailable` |
+| `POST /api/project-mcp/:name/oauth/start` | `{ name, … }` with the address to open | 200; 400 `not_http`, `blocked_url`, `flow_failed`, `client_required` (with `returnAddress`); 404; 409; 500 `store_unavailable` |
 | `POST /api/project-mcp/:name/oauth/complete` | Body `{ input }`: the full redirected address | 200; 400 `invalid_body`, `invalid_input`, `flow_failed`; 404; 409; 500 |
 
-OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / `invalid_input` / `blocked_url` 400, `host_state_corrupt` 409, `store_unavailable` 500, `secret_store_unavailable` 503, `config_store_unavailable` 503, `config_conflict` 409, `local_owner_only` 403.
+OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / `invalid_input` / `blocked_url` / `client_required` 400, `host_state_corrupt` 409, `store_unavailable` 500, `secret_store_unavailable` 503, `config_store_unavailable` 503, `config_conflict` 409, `local_owner_only` 403.
 
 ## Troubleshooting
 
@@ -226,6 +266,7 @@ OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / 
 | Check says `unresolved_var` | A `${NAME}` has no value for an agent/probe. Set the secret in the panel, or list a Host variable in `STAGEFLOW_MCP_ENV_ALLOW` |
 | `unresolved_var` says the console secret "is not filled into this entry" | It [belongs to another server](#which-server-a-secret-belongs-to), or its server's URL moved. Enter it again for this server, or use another secret name |
 | Check says `needs_auth` | The server wants OAuth. Use **Sign in** |
+| **Sign in** asks for a client id | The server does not register clients by itself. Register an app at the provider with the return address shown, then enter its client id and secret ([How Stageflow gets a client id](#how-stageflow-gets-a-client-id)) |
 | **Reconnect needed** | The authorization server no longer honours the stored sign-in. Use **Reconnect** |
 | A stage says `needs_auth` for a server with a token | The server refused it (`401`), or gave no answer and its entry has no header: check the token and that the Host can reach the server |
 | Check says `connect_failed` | Server unreachable or command failed. For stdio the `command` must exist **inside the container** |
