@@ -189,6 +189,10 @@ export class UnlistedMcpTool extends Error {
 const SECRET_NAME = /key|token|secret|passw|auth|credential|bearer|cookie|signature|^sig$|^pat$/i;
 /** A flag whose value is the next argument. Narrower, so that `--no-auth <url>` keeps its url. */
 const SECRET_FLAG = /^--?[\w.-]*(key|token|secret|password|passwd|credentials?)$/i;
+/** As `SECRET_FLAG`, for the flags whose value may also be a url that names the server, which is kept. */
+const AUTH_FLAG = /^--?(auth|([\w.]+-)*pat)$/i;
+/** A flag whose value is a header, written `Name:value` with or without a space. */
+const HEADER_FLAG = /^(-H|--header)$/;
 
 /** A url without its userinfo and without the values of its credential parameters. */
 function stableUrl(value: string): string {
@@ -207,8 +211,10 @@ function stableUrl(value: string): string {
 }
 
 /** An argument without the credential or the version in it. */
-function unversioned(arg: string): string {
-  const named = /^([\w.-]+)(=|:\s)/.exec(arg);
+function unversioned(arg: string, header: boolean): string {
+  if (arg.startsWith("--header=")) return `--header=${unversioned(arg.slice("--header=".length), true)}`;
+  // Only a header splits at a bare colon: elsewhere that is a host and its port.
+  const named = (header ? /^([\w.-]+)(=|:)/ : /^([\w.-]+)(=|:\s)/).exec(arg);
   if (named && SECRET_NAME.test(named[1]!)) return `${named[1]}${named[2]!.trim()}`;
   if (/^https?:\/\//i.test(arg)) return stableUrl(arg);
   const packaged =
@@ -220,8 +226,8 @@ function unversioned(arg: string): string {
 }
 
 /** An argument as it tells one server from another: a directory differs from checkout to checkout. */
-function stableArg(arg: string): string | null {
-  if (!/(^|=)(\/|[A-Za-z]:\\)/.test(arg)) return unversioned(arg);
+function stableArg(arg: string, header: boolean): string | null {
+  if (!/(^|=)(\/|[A-Za-z]:\\)/.test(arg)) return unversioned(arg, header);
   const file = /[^/\\=]+\.[A-Za-z0-9]+$/.exec(arg);
   return file ? file[0] : null;
 }
@@ -232,8 +238,11 @@ function stableArgs(args: readonly unknown[]): unknown[] {
   const masked = redact({ args: strings }).args as string[];
   return masked.flatMap((arg, index) => {
     const before = masked[index - 1];
-    if (before !== undefined && SECRET_FLAG.test(before) && !arg.startsWith("-")) return [];
-    const stable = stableArg(arg);
+    if (before !== undefined && !arg.startsWith("-")) {
+      if (SECRET_FLAG.test(before)) return [];
+      if (AUTH_FLAG.test(before) && !/^https?:\/\//i.test(arg)) return [];
+    }
+    const stable = stableArg(arg, before !== undefined && HEADER_FLAG.test(before));
     return stable === null ? [] : [stable];
   });
 }

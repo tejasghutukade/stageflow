@@ -158,7 +158,7 @@ A server's tool names, descriptions and input schemas are text the server wrote,
 | Setting | Agent | Pipeline stage |
 |---------|-------|----------------|
 | **Allow** | Runs (the agent's `approvals.ask_first` still applies) | Runs |
-| **Ask** | A person approves each call, as for `approvals.ask_first` | Does not run; the call returns an error that says why |
+| **Ask** | A person approves each call, including a repeat of one already approved | Does not run; the call returns an error that says why |
 | **Off** | Not given to the model | Not given to the model |
 
 Set them in **Settings → Project MCP → Tools**, or with `PUT /api/project-mcp/:name/tools` (needs the `manage` scope).
@@ -168,7 +168,7 @@ Set them in **Settings → Project MCP → Tools**, or with `PUT /api/project-mc
 **Where the starting setting comes from.**
 
 - A server you **add** from the console or API starts with every tool it first lists on **Ask**, and offers no resources (`exposeResources: false`). A pipeline stage gets nothing from it until you allow its tools.
-- A server that was already configured, and every project `.mcp.json` server, has what it lists the first time after this version approved as **Allow**. Everything later is compared with that. A project entry is told apart by its name and its URL, or its command and arguments, as `.mcp.json` writes them: the value of a `${VAR}` is not part of it. Neither are these, so changing one keeps the record: a credential (a recognised token, the value of a `key`, `token`, `secret` or `password` flag, setting, header or query parameter, and a URL's user and password), and a package or image version (`pkg@1.2.3`, `pkg==1.2`, `org/image:tag`). Changing the name, the URL or the command, or any other argument, starts a new record, approved as Allow at its first listing.
+- A server that was already configured, and every project `.mcp.json` server, has what it lists the first time after this version approved as **Allow**. Everything later is compared with that. A project entry is told apart by its name and its URL, or its command and arguments, as `.mcp.json` writes them: the value of a `${VAR}` is not part of it. Neither are these, so changing one keeps the record: a credential (a recognised token, the value of a `key`, `token`, `secret`, `password`, `--auth` or `--pat` flag, setting, header or query parameter, and a URL's user and password), and a package or image version (`pkg@1.2.3`, `pkg==1.2`, `org/image:tag`). Changing the name, the URL or the command, or any other argument, starts a new record, approved as Allow at its first listing.
 
 **Resources** are tools named `read_<resource>` and follow the same rules. Their digest covers the name, description and URI. Set `"exposeResources": true` on an entry to offer them; those of a server added this way then wait for approval.
 

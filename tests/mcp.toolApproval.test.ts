@@ -259,6 +259,16 @@ describe("the record a project server's tools are kept under", () => {
     expect(key({ command: "docker", args: ["run", "org/img:1.0"] })).toBe(key({ command: "docker", args: ["run", "org/img:1.1"] }));
     expect(npx("pkg", "--api-key", "AAAA")).toBe(npx("pkg", "--api-key", "BBBB"));
     expect(npx("pkg", "--header", "Authorization: Bearer a")).toBe(npx("pkg", "--header", "Authorization: Bearer b"));
+    expect(npx("pkg", "--header", "X-Auth-Token:a")).toBe(npx("pkg", "--header", "X-Auth-Token:b"));
+    expect(npx("pkg", "-H", "X-Api-Key:a")).toBe(npx("pkg", "-H", "X-Api-Key:b"));
+    expect(npx("pkg", "--header=X-Auth-Token:a")).toBe(npx("pkg", "--header=X-Auth-Token:b"));
+    expect(npx("pkg", "--header", "X-Team:a")).not.toBe(npx("pkg", "--header", "X-Team:b"));
+    expect(npx("pkg", "--db", "auth-host:5432")).not.toBe(npx("pkg", "--db", "auth-host:5433"));
+    for (const flag of ["--pat", "--auth", "--github-pat"]) {
+      expect(npx("pkg", flag, "aaaa")).toBe(npx("pkg", flag, "bbbb"));
+    }
+    expect(npx("pkg", "--auth", "https://a.test")).not.toBe(npx("pkg", "--auth", "https://b.test"));
+    expect(npx("pkg", "--path", "a")).not.toBe(npx("pkg", "--path", "b"));
     expect(npx("pkg", "-e", "API_TOKEN=a")).toBe(npx("pkg", "-e", "API_TOKEN=b"));
     const url = (value: string) => key({ url: value });
     expect(url("https://a.test/mcp?token=one&team=x")).toBe(url("https://u:p@a.test/mcp?token=two&team=x"));
@@ -324,6 +334,44 @@ describe("an agent session that stays open", () => {
     const { finished } = await agentTurns([["srv_read", "srv_read", "srv_read"]]);
     expect(finished[0]!.slice(1).join("\n")).toContain("has changed");
     expect(await server.calls()).toEqual(["read"]);
+  }, 120_000);
+
+  it("asks about each Ask tool, however alike the arguments", async () => {
+    const server = await changingMcpServer(serverDir, { tools: [READ, WRITE] });
+    await saveHostMcpServer("srv", server.entry);
+    const fixture = await agentsFixture();
+    try {
+      await fixture.service.create(fixture.project, agentInput("helper", {
+        model: { id: SCRIPTED_MODEL }, tools: { mcp: { srv: ["*"] } },
+      }), { source: "console" });
+      await fixture.service.setEnabled(fixture.project, "helper", true, { source: "console" });
+      const model = scriptedPiModel([{ tool: "srv_read", args: {} }, { tool: "srv_write", args: {} }]);
+      const runtime = createPiAgentRuntime({
+        owner: LOCAL_OWNER, cwd: fixture.project, agentDir: path.join(home, "agent"), modelAccess: model.modelAccess,
+      });
+      const chat = new AgentChatController({ service: fixture.service, backend: runtime });
+      let sessionId = "";
+      const turn = chat.send({
+        projectRoot: fixture.project, agentId: "helper", text: "go", onSessionOpened: (id) => (sessionId = id),
+      });
+      let settled = false;
+      void turn.then(() => (settled = true), () => (settled = true));
+      const asked: string[] = [];
+      while (!settled) {
+        const [pending] = await fixture.service.pendingApprovals(fixture.project);
+        if (pending) {
+          asked.push(pending.tool);
+          await fixture.service.decideApproval(fixture.project, sessionId, "approve", { kind: "operator" });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await turn;
+      await runtime.release!(sessionId);
+      expect(asked).toEqual(["srv.read", "srv.write"]);
+      expect(await server.calls()).toEqual(["read", "write"]);
+    } finally {
+      await fixture.cleanup();
+    }
   }, 120_000);
 
   it("puts an Ask tool to a person through the agent service", async () => {
