@@ -752,8 +752,8 @@ describe("Workshop Author build tools", () => {
       const fixture = await writeDiskPipeline();
       try {
         const storeRoot = resolveWorkshopSessionStoreRoot();
-        createWorkshopSession(storeRoot, { id: "sess-list" });
-        const untitled = createWorkshopBuild(storeRoot, {
+        await createWorkshopSession(storeRoot, { id: "sess-list" });
+        const untitled = await createWorkshopBuild(storeRoot, {
           id: "build-notes",
           draft: {
             pipeline: {
@@ -766,7 +766,7 @@ describe("Workshop Author build tools", () => {
         await catalog.ensureProject(LOCAL_OWNER, fixture.root);
         const listed = await listPipelinesMultiProject({ store: catalog });
         await catalog.close();
-        const pickerRows = listWorkshopPickerRows(
+        const pickerRows = await listWorkshopPickerRows(
           storeRoot,
           resolvePickerCatalogPipelines(listed.items, listed.roots),
           listed.roots,
@@ -802,7 +802,7 @@ describe("Workshop Author build tools", () => {
           ),
         ).toBe(true);
 
-        const before = listWorkshopBuilds(storeRoot);
+        const before = await listWorkshopBuilds(storeRoot);
         const { host, registry } = openWorkshopRegistry([
           { type: "call_tool", name: "list_builds", args: {} },
           { type: "call_tool", name: "edit_pipeline", args: { id: "sneaky" } },
@@ -821,9 +821,9 @@ describe("Workshop Author build tools", () => {
         const rows = (listTool.result.content as { rows: WorkshopPickerRow[] })
           .rows;
         expect(rows).toEqual(expected);
-        expect(listWorkshopBuilds(storeRoot)).toEqual(before);
+        expect(await listWorkshopBuilds(storeRoot)).toEqual(before);
         expect(
-          getWorkshopSession(storeRoot, "sess-list").activeBuildId,
+          (await getWorkshopSession(storeRoot, "sess-list")).activeBuildId,
         ).toBeUndefined();
 
         const editTurn = await runWorkshopChatTurn({
@@ -838,9 +838,9 @@ describe("Workshop Author build tools", () => {
         expect(editTool.name).toBe("edit_pipeline");
         expect(editTool.result.ok).toBe(false);
         expect(editTool.result.error).toMatch(/no build is selected/i);
-        expect(listWorkshopBuilds(storeRoot)).toEqual(before);
+        expect(await listWorkshopBuilds(storeRoot)).toEqual(before);
         expect(
-          getWorkshopSession(storeRoot, "sess-list").activeBuildId,
+          (await getWorkshopSession(storeRoot, "sess-list")).activeBuildId,
         ).toBeUndefined();
       } finally {
         await fixture.cleanup();
@@ -853,7 +853,7 @@ describe("Workshop Author build tools", () => {
       const fixture = await writeDiskPipeline();
       try {
         const storeRoot = resolveWorkshopSessionStoreRoot();
-        createWorkshopSession(storeRoot, { id: "sess-focus-disk" });
+        await createWorkshopSession(storeRoot, { id: "sess-focus-disk" });
         const { host, registry } = openWorkshopRegistry([
           {
             type: "call_tool",
@@ -886,9 +886,9 @@ describe("Workshop Author build tools", () => {
           firstTool.result.content as { build: { id: string } }
         ).build.id;
         expect(first.buildId).toBe(firstId);
-        expect(listWorkshopBuilds(storeRoot)).toHaveLength(1);
+        expect(await listWorkshopBuilds(storeRoot)).toHaveLength(1);
         expect(
-          getWorkshopSession(storeRoot, "sess-focus-disk").activeBuildId,
+          (await getWorkshopSession(storeRoot, "sess-focus-disk")).activeBuildId,
         ).toBe(firstId);
 
         const second = await runWorkshopChatTurn({
@@ -904,9 +904,9 @@ describe("Workshop Author build tools", () => {
         expect(
           (secondTool.result.content as { build: { id: string } }).build.id,
         ).toBe(firstId);
-        expect(listWorkshopBuilds(storeRoot)).toHaveLength(1);
+        expect(await listWorkshopBuilds(storeRoot)).toHaveLength(1);
         expect(
-          getWorkshopSession(storeRoot, "sess-focus-disk").activeBuildId,
+          (await getWorkshopSession(storeRoot, "sess-focus-disk")).activeBuildId,
         ).toBe(firstId);
       } finally {
         await fixture.cleanup();
@@ -919,12 +919,12 @@ describe("Workshop Author build tools", () => {
       const fixture = await writeDiskPipeline();
       try {
         const storeRoot = resolveWorkshopSessionStoreRoot();
-        createWorkshopSession(storeRoot, { id: "sess-focus-miss" });
-        createWorkshopBuild(storeRoot, {
+        await createWorkshopSession(storeRoot, { id: "sess-focus-miss" });
+        await createWorkshopBuild(storeRoot, {
           id: "build-keep",
           draft: emptyDraftPackage("kept"),
         });
-        updateWorkshopSessionActiveBuildId(
+        await updateWorkshopSessionActiveBuildId(
           storeRoot,
           "sess-focus-miss",
           "build-keep",
@@ -951,11 +951,11 @@ describe("Workshop Author build tools", () => {
         expect(tool.name).toBe("focus_build");
         expect(tool.result.ok).toBe(false);
         expect(tool.result.error).toMatch(/does not exist/i);
-        expect(listWorkshopBuilds(storeRoot).map((build) => build.id)).toEqual([
+        expect((await listWorkshopBuilds(storeRoot)).map((build) => build.id)).toEqual([
           "build-keep",
         ]);
         expect(
-          getWorkshopSession(storeRoot, "sess-focus-miss").activeBuildId,
+          (await getWorkshopSession(storeRoot, "sess-focus-miss")).activeBuildId,
         ).toBe("build-keep");
         expect(result.buildId).toBe("build-keep");
       } finally {
@@ -967,12 +967,12 @@ describe("Workshop Author build tools", () => {
   it("create_build while another build is focused returns the pinned build without creating another", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-create-open" });
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopSession(storeRoot, { id: "sess-create-open" });
+      await createWorkshopBuild(storeRoot, {
         id: "build-open",
         draft: emptyDraftPackage("alpha"),
       });
-      updateWorkshopSessionActiveBuildId(
+      await updateWorkshopSessionActiveBuildId(
         storeRoot,
         "sess-create-open",
         "build-open",
@@ -1005,12 +1005,12 @@ describe("Workshop Author build tools", () => {
       expect(created.draft.pipeline.id).toBe("alpha");
       expect(result.buildId).toBe("build-open");
       expect(
-        getWorkshopSession(storeRoot, "sess-create-open").activeBuildId,
+        (await getWorkshopSession(storeRoot, "sess-create-open")).activeBuildId,
       ).toBe("build-open");
-      expect(listWorkshopBuilds(storeRoot).map((build) => build.id)).toEqual([
+      expect((await listWorkshopBuilds(storeRoot)).map((build) => build.id)).toEqual([
         "build-open",
       ]);
-      expect(getWorkshopBuild(storeRoot, "build-open").draft.pipeline.id).toBe(
+      expect((await getWorkshopBuild(storeRoot, "build-open")).draft.pipeline.id).toBe(
         "alpha",
       );
     });

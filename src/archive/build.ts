@@ -17,7 +17,7 @@ import { backupsDir, checkOutPath, verifyDbSnapshot } from "../runstore/backup.j
 import { readFilesystemSize } from "../runstore/diskUsage.js";
 import type { RunStore } from "../runstore/port.js";
 import { publishedArtifactArchiveSkip } from "../artifacts/storeInventory.js";
-import { ARCHIVE_RULES, isDeniedRunPath, ruleFor, ruleMentions, type ArchiveRule } from "./inventory.js";
+import { ARCHIVE_RULES, hasOwnerRuleBelow, isDeniedRunPath, ruleFor, ruleMentions, type ArchiveRule } from "./inventory.js";
 import { redactModelsJson } from "./redactModels.js";
 import { TarStream } from "./tarStream.js";
 import { defineErrorTag } from "../effect/errorTag.js";
@@ -162,6 +162,11 @@ export async function planArchive(homeDir: string, options: { includeSecrets: bo
       return;
     }
     const decision = describe(rule, options);
+    // `owners/` is secret as a whole, but some folders below it have rules of their own: walk down to them.
+    if (decision !== "include" && rule.path === "owners/" && found.isDirectory() && hasOwnerRuleBelow(relative)) {
+      for (const child of await listDir(absolute)) await visit(`${relative}/${child}`, path.join(absolute, child));
+      return;
+    }
     if (decision !== "include") {
       leftOut.push({ path: found.isDirectory() ? `${relative}/` : relative, reason: decision.reason });
       // A folder left out as secret can still hold a file that has its own "redacted" rule (agent/models.json): it goes in

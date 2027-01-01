@@ -1,9 +1,10 @@
 import { isConfinedOwner } from "../owner/context.js";
 import { mayUseWorkshopRoot } from "../workshop/access.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { clearWorkshopAutosave, parseWorkshopAutosaveRecord, readWorkshopAutosave, resolveWorkshopAutosaveStoreRoot, workshopAutosaveSlotKey, writeWorkshopAutosave, type WorkshopAutosaveRecord } from "../workshop/autosave.js";
+import { clearWorkshopAutosave, parseWorkshopAutosaveRecord, readWorkshopAutosave, workshopAutosaveSlotKey, writeWorkshopAutosave, type WorkshopAutosaveRecord } from "../workshop/autosave.js";
 import { catalogPathErrorBody, CatalogPathError, resolveDefaultWriteRoot } from "../config/catalogRelativePath.js";
 import type { RunStore } from "../runstore/port.js";
+import type { Drafts } from "../drafts/drafts.js";
 import { runsGetCall, readJsonBody, isPlainObject, HttpBodyError, type Json } from "./routeSupport.js";
 
 function notOwned(res: ServerResponse, json: Json): boolean {
@@ -16,11 +17,11 @@ export async function handleWorkshopAutosaveRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; cwd: string },
+  deps: { store: RunStore; cwd: string; drafts: () => Drafts },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
-  const { store, cwd } = deps;
+  const { store, cwd, drafts } = deps;
   if (
     method === "GET" &&
     pathname === "/api/workshop/autosave"
@@ -42,8 +43,8 @@ export async function handleWorkshopAutosaveRoutes(
       }
       throw err;
     }
-    const storeRoot = resolveWorkshopAutosaveStoreRoot();
-    const record = readWorkshopAutosave(storeRoot, key);
+    const storeRoot = drafts();
+    const record = await readWorkshopAutosave(storeRoot, key);
     json(res, 200, { key, autosave: record && mayUseWorkshopRoot(record.projectRoot) ? record : null });
     return true;
   }
@@ -85,7 +86,7 @@ export async function handleWorkshopAutosaveRoutes(
       }
       throw err;
     }
-    const storeRoot = resolveWorkshopAutosaveStoreRoot();
+    const storeRoot = drafts();
     const candidate: WorkshopAutosaveRecord = {
       version: 1,
       key,
@@ -132,12 +133,12 @@ export async function handleWorkshopAutosaveRoutes(
     // An owner held to its roots keeps its autosave under one of them, and writes over none of another's.
     if (isConfinedOwner()) {
       parsed.projectRoot ??= writeTo;
-      const existing = readWorkshopAutosave(storeRoot, key);
+      const existing = await readWorkshopAutosave(storeRoot, key);
       if (!mayUseWorkshopRoot(parsed.projectRoot) || (existing && !mayUseWorkshopRoot(existing.projectRoot))) {
         return notOwned(res, json);
       }
     }
-    const written = writeWorkshopAutosave(storeRoot, parsed);
+    const written = await writeWorkshopAutosave(storeRoot, parsed);
     json(res, 200, { autosave: written });
     return true;
   }
@@ -178,10 +179,10 @@ export async function handleWorkshopAutosaveRoutes(
       }
       throw err;
     }
-    const storeRoot = resolveWorkshopAutosaveStoreRoot();
-    const existing = readWorkshopAutosave(storeRoot, key);
+    const storeRoot = drafts();
+    const existing = await readWorkshopAutosave(storeRoot, key);
     if (existing && !mayUseWorkshopRoot(existing.projectRoot)) return notOwned(res, json);
-    const cleared = clearWorkshopAutosave(storeRoot, key);
+    const cleared = await clearWorkshopAutosave(storeRoot, key);
     json(res, 200, { key, cleared });
     return true;
   }

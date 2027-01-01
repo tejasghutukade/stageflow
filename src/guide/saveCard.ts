@@ -15,18 +15,19 @@ import { artifactPublishStores, hostArtifactStore } from "../runstore/createStor
 import { guideContextOf } from "../operatorAgent/profiles/guideConfirm.js";
 import type { OperatorAgentTool, OperatorAgentToolContext } from "../operatorAgent/types.js";
 import { guideSurfacePolicy } from "./presentUi.js";
+import type { DraftsSource } from "../drafts/drafts.js";
 import { readGuideThread } from "./threadStore.js";
 
 export { SAVE_CARD_TOOL_NAME } from "../genui/tools.js";
 export const GUIDE_SAVE_CARD_TOOL_NAMES = [SAVE_CARD_TOOL_NAME] as const;
 
 /** The cards a Guide thread has shown, newest first: completed present_ui calls, keyed by their call id. */
-export function guideThreadCards(threadId: string | undefined): CardSource {
+export function guideThreadCards(threadId: string | undefined, drafts?: DraftsSource): CardSource {
   return {
     notFoundCode: "guide.card_not_found",
-    list() {
+    async list() {
       if (!threadId) throw new CardsUnavailableError("This chat is not attached to a thread");
-      const thread = readGuideThread(threadId);
+      const thread = await readGuideThread(threadId, drafts);
       if (!thread) throw new CardsUnavailableError("This chat has no saved thread");
       const cards: FoundCard[] = [];
       for (const message of [...thread.messages].reverse()) {
@@ -71,7 +72,7 @@ export function createGuideSaveCardTool(deps: McpToolDeps): OperatorAgentTool {
       projectRoot,
       policy,
       artifacts,
-      cards: guideThreadCards(threadId),
+      cards: guideThreadCards(threadId, deps.drafts?.current()),
     };
   });
 }

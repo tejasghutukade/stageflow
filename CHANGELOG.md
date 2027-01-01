@@ -21,10 +21,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP connection that fails before the session awaits it no longer raises an unhandled rejection.
 - Not covered: the value a `!command` in a `command` server's `env` produces is not removed from tool results.
 
+## [0.73.90] - 2026-12-31
+
+### Added
+- `createHost({ stores: { drafts } })` keeps Workshop chat sessions, builds and autosaves, Guide threads, other owners' Workshop model and, when `stores.authorSessions` is left out, Agent Author sessions, so they survive a replaced disk. New kernel interface `DraftStorePort` (`MemoryDraftStore`, and `createFileDraftStore`, which without a `hostOwner` option uses the Host owner of the Host calling it) with `defineDraftStoreConformance` in `stageflow/conformance`. The Host-wide `settings.json` still has no store. ([#408](https://github.com/tejasghutukade/stageflow/issues/408))
+
+### Fixed
+- On a Host serving several owners, Workshop chat sessions and Guide threads belong to the owner who started them: no other owner can list, read, continue or stop them. Sessions and threads written before this release are the Host owner's. ([#408](https://github.com/tejasghutukade/stageflow/issues/408))
+- A Guide turn claims its thread before reading it, so a slow drafts store no longer lets it overwrite an earlier reply or a model change. ([#408](https://github.com/tejasghutukade/stageflow/issues/408))
+- `POST /api/settings` `workshopModel` from an owner other than the Host owner changes only that owner's model, not the Host's.
+- On a Host serving several owners, `sf archive` includes other owners' Workshop chats and Workshop model without `--include-secrets`, and never includes their Guide threads. ([#408](https://github.com/tejasghutukade/stageflow/issues/408))
+
+A Host with one owner keeps its files where they were and sees no change.
+
 ## [0.73.89] - 2026-12-31
 
 ### Security
-- A console MCP secret is bound to the origin (scheme, host, port) of the server it was saved for, or to the server's name for a `command` server, and fills no other entry, in a stage, an agent or Check. A project `.mcp.json` entry can no longer use a console server's secret, and an agent or Check no longer fills a console secret that no console server names. A stage's `secrets:` still fills secrets that belong to no server. Saving a server with a URL on another origin, or giving a secret URL a value on another origin, clears the binding, so the secret must be entered again; so does removing a `command` server or one whose whole URL is a secret, and replacing or removing a server whose origin cannot be told. A secret that a console server held stays out of project entries when it is entered again. Secrets saved earlier are bound on first use to the console entries that name them, when these share one origin. **Upgrade note:** a secret named by servers on two origins (earlier versions reused one name for the same pasted token) is no longer filled into either: paste the token into each server and save it, or keep one and enter the secret again. A secret may not make up part of a URL's host or port. See [Which server a secret belongs to](docs/mcp-servers.md#which-server-a-secret-belongs-to). ([#394](https://github.com/tejasghutukade/stageflow/issues/394))
+- A console MCP secret is bound to the origin (scheme, host, port) of the server it was saved for, or to the server's name for a `command` server, and fills no other entry, in a stage, an agent or Check. A project `.mcp.json` entry can no longer use a console server's secret, and an agent or Check no longer fills a console secret that no console server names. A stage's `secrets:` still fills secrets that belong to no server. Saving a server with a URL on another origin, or giving a secret URL a value on another origin, clears the binding, so the secret must be entered again; so does removing a `command` server or one whose whole URL is a secret, and replacing or removing a server whose origin cannot be told. A secret that a console server held stays out of project entries when it is entered again. Secrets saved earlier are bound on first use to the console entries that name them, when these share one origin. **Upgrade note:** a secret named by servers on two origins (earlier versions reused one name for the same pasted token) is no longer filled into either: paste the token into each server and save it, or keep one and enter the secret again. An agent chat that used a project `.mcp.json` entry with a secret set in the console, and no console server for it, now fails as unresolved: save that server in the console instead. A secret may not make up part of a URL's host or port. See [Which server a secret belongs to](docs/mcp-servers.md#which-server-a-secret-belongs-to). ([#394](https://github.com/tejasghutukade/stageflow/issues/394))
 
 ## [0.73.88] - 2026-12-31
 

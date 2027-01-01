@@ -97,8 +97,8 @@ function ctx(threadId: string) {
 describe("Guide save_card", () => {
   it("saves the stored program, kind, libraries and title, including after a fresh session", async () => {
     const { store, project } = await openProject();
-    const thread = createGuideThread();
-    saveGuideThread(cardThread(thread.id, "card-1"));
+    const thread = await createGuideThread();
+    await saveGuideThread(cardThread(thread.id, "card-1"));
     const restarted = createGuideSaveCardTool({ cwd: project, manager: {} as never, store, projectRoot: project });
     const saved = await restarted.handler({ card_id: "card-1", title: "Kept chart" }, ctx(thread.id));
     expect(saved.ok, JSON.stringify(saved)).toBe(true);
@@ -138,8 +138,8 @@ describe("Guide save_card", () => {
     expect(parseOwnerKey("guide")).toEqual({ kind: "guide" });
     expect(parseOwnerKey("guide:x")).toBeUndefined();
     const { store, project } = await openProject();
-    const thread = createGuideThread();
-    saveGuideThread(cardThread(thread.id, "card-1"));
+    const thread = await createGuideThread();
+    await saveGuideThread(cardThread(thread.id, "card-1"));
     const tool = createGuideSaveCardTool({ cwd: project, manager: {} as never, store, projectRoot: project });
     const first = await tool.handler({ card_id: "card-1" }, ctx(thread.id));
     expect(first.ok).toBe(true);
@@ -159,8 +159,8 @@ describe("Guide save_card", () => {
 
   it("saves the latest card when no id is given, or the card with that title, as one artifact", async () => {
     const { store, project } = await openProject();
-    const thread = createGuideThread();
-    saveGuideThread(cardThread(thread.id, "card-1"));
+    const thread = await createGuideThread();
+    await saveGuideThread(cardThread(thread.id, "card-1"));
     const tool = createGuideSaveCardTool({ cwd: project, manager: {} as never, store, projectRoot: project });
     const latest = await tool.handler({}, ctx(thread.id));
     const byTitle = await tool.handler({ card_id: "runs this week" }, ctx(thread.id));
@@ -168,17 +168,17 @@ describe("Guide save_card", () => {
     const keys = [latest, byTitle, byId].map((result) => (result.ok ? (result.content as { ui: { key: string } }).ui.key : "failed"));
     expect(new Set(keys).size).toBe(1);
     expect(keys[0]?.startsWith("guide/card_")).toBe(true);
-    const empty = createGuideThread();
-    saveGuideThread({ ...cardThread(empty.id, "x"), messages: [] });
+    const empty = await createGuideThread();
+    await saveGuideThread({ ...cardThread(empty.id, "x"), messages: [] });
     expect(await tool.handler({}, ctx(empty.id))).toMatchObject({ ok: false, error: "guide.card_not_found" });
   });
 
   it("refuses an unknown id and a card that belongs to another thread", async () => {
     const { store, project } = await openProject();
-    const thread = createGuideThread();
-    saveGuideThread(cardThread(thread.id, "card-1"));
-    const other = createGuideThread();
-    saveGuideThread(cardThread(other.id, "other-card"));
+    const thread = await createGuideThread();
+    await saveGuideThread(cardThread(thread.id, "card-1"));
+    const other = await createGuideThread();
+    await saveGuideThread(cardThread(other.id, "other-card"));
     const tool = createGuideSaveCardTool({ cwd: project, manager: {} as never, store, projectRoot: project });
     expect(await tool.handler({ card_id: "missing" }, ctx(thread.id))).toMatchObject({
       ok: false,

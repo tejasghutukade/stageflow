@@ -148,6 +148,7 @@
     "src/conformance/secretSourceConformance.ts",
     "src/conformance/workspaceSnapshotsConformance.ts",
     "src/diagnostics/checks.ts",
+    "src/drafts/fileDraftStore.ts",
     "src/email/accounts.ts",
     "src/email/attachments.ts",
     "src/email/fileMailboxStore.ts",
@@ -165,7 +166,6 @@
     "src/functions/toolPolicy.ts",
     "src/git/cache.ts",
     "src/git/credentials.ts",
-    "src/guide/threadStore.ts",
     "src/guide/writeRoot.ts",
     "src/hosted/containment.ts",
     "src/hosted/packageSkills.ts",
@@ -268,9 +268,7 @@
     "src/update/skipStore.ts",
     "src/update/updateSettings.ts",
     "src/workshop/autosave.ts",
-    "src/workshop/buildStore.ts",
-    "src/workshop/chatAttachments.ts",
-    "src/workshop/sessionStore.ts"
+    "src/workshop/chatAttachments.ts"
   ],
   "model_runtime": []
 }

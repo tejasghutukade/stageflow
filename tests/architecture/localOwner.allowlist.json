@@ -5,6 +5,8 @@
   "src/config/fileHostConfigStore.ts": "local adapter: the local owner's connections and console MCP servers are the Host's own files, and work with no request owner (the CLI, a library caller) is the local owner's; other owners' files are under $STAGEFLOW_HOME/owners/<digest>/",
   "src/config/mcpOAuth.ts": "local adapter: the MCP sign-ins kept on this Host's disk are the local owner's",
   "src/config/mcpToolCache.ts": "local adapter: the MCP adapter's tool cache file names the local owner's servers by their own names, other owners' by a suffixed one",
+  "src/drafts/drafts.ts": "local adapter: a plain directory given as a drafts source is a local install's files, which are the local owner's",
+  "src/drafts/fileDraftStore.ts": "local adapter: with no Host owner given, the files under $STAGEFLOW_HOME are the local owner's; other owners live under owners/<digest>/",
   "src/identity/store.ts": "local adapter: the deprecated ConsumerIdentityStore binds the local identity database, which belongs to the local owner",
   "src/kernel/index.ts": "public export of stageflow/kernel under its own name",
   "src/memory/host.ts": "a memory call with no request or run owner (the CLI) is the local owner's",

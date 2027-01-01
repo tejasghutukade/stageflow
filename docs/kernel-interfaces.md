@@ -26,6 +26,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `HostConfigStore` | `MemoryHostConfigStore` | `HostConfigKey`, `HostConfigStoreError` (since 0.73.73): channel connections, A2A configuration, console MCP servers and email accounts, one text per owner and key ([Embedding a Host: Host configuration](embedding-a-host.md#host-configuration)) |
 | `SendLedgerStore` | `MemorySendLedgerStore` | `SendKey`, `SendRecord`, `SendReservation`, `SendOutcome`, `SendLedgerStoreError`, `sendRecordPrunable` (since 0.73.75): channel and email sends, so nothing is sent twice ([Embedding a Host: Sends and mailbox progress](embedding-a-host.md#sends-and-mailbox-progress)) |
 | `MailboxStore` | `MemoryMailboxStore` | `MailboxStoreError` (since 0.73.75): how far each mailbox was read, one text per owner and project |
+| `DraftStorePort` | `MemoryDraftStore`; `createFileDraftStore` is the files a local Host keeps | `DraftKind`, `DraftRecord` (since 0.73.90): Workshop chats and drafts, Guide threads and owners' preferences, one record per owner, kind and id ([Embedding a Host](embedding-a-host.md)) |
 | `SecretSource` | `MemorySecretSource` | `SecretNamespace`, `SecretChange`, `SecretSourceError` |
 | `EmailTriggerStorePort` | `MemoryEmailTriggerStore` | `EmailTriggerRule`, `EmailDispatch`, `StoredEmailDispatch`, `EmailEvaluation`, `EmailReceivedEvent` |
 | `ModelAccess` | none | `OpenModelRuntimeInput` (with optional `attribution`), `ModelAttribution`, `ModelPurpose`, `ModelAccessError` |

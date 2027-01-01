@@ -3,22 +3,23 @@ import { parseDraftPackageBody } from "../config/draftPackage.js";
 import { acceptWorkshopSessionMutation, undoWorkshopSessionMutation, WorkshopChatSessionRegistry, WorkshopSessionStoreError } from "../workshop/chatTurn.js";
 import { createWorkshopSession, getWorkshopSession, listWorkshopSessions, updateWorkshopSessionActiveBuildId } from "../workshop/sessionStore.js";
 import { type AgentPort } from "../operatorAgent/index.js";
+import type { Drafts } from "../drafts/drafts.js";
 import { runsGetCall, readJsonBody, isPlainObject, HttpBodyError, type Json, decodePathSegment } from "./routeSupport.js";
 
 export async function handleWorkshopSessionRoutes(
   req: IncomingMessage,
   method: string,
   pathname: string,
-  deps: { operatorHost: AgentPort; workshopChatRegistry: WorkshopChatSessionRegistry; workshopSessionStoreRoot: () => string },
+  deps: { operatorHost: AgentPort; workshopChatRegistry: WorkshopChatSessionRegistry; drafts: () => Drafts },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
-  const { operatorHost, workshopChatRegistry, workshopSessionStoreRoot } = deps;
+  const { operatorHost, workshopChatRegistry, drafts } = deps;
   if (
     method === "GET" &&
     pathname === "/api/workshop/sessions"
   ) {
-    const sessions = listWorkshopSessions(workshopSessionStoreRoot());
+    const sessions = await listWorkshopSessions(drafts());
     json(res, 200, { sessions });
     return true;
   }
@@ -39,7 +40,7 @@ export async function handleWorkshopSessionRoutes(
       json(res, 400, { error: "Invalid JSON body" });
       return true;
     }
-    const record = createWorkshopSession(workshopSessionStoreRoot(), {
+    const record = await createWorkshopSession(drafts(), {
       ...(typeof body.id === "string" ? { id: body.id } : {}),
     });
     json(res, 201, { session: record });
@@ -54,8 +55,8 @@ export async function handleWorkshopSessionRoutes(
       workshopSessionGetMatch[1] ?? "",
     );
     try {
-      const session = getWorkshopSession(
-        workshopSessionStoreRoot(),
+      const session = await getWorkshopSession(
+        drafts(),
         sessionId,
       );
       json(res, 200, { session });
@@ -105,8 +106,8 @@ export async function handleWorkshopSessionRoutes(
       return true;
     }
     try {
-      const session = updateWorkshopSessionActiveBuildId(
-        workshopSessionStoreRoot(),
+      const session = await updateWorkshopSessionActiveBuildId(
+        drafts(),
         sessionId,
         activeBuildId,
       );
@@ -161,7 +162,7 @@ export async function handleWorkshopSessionRoutes(
           ? { mutationId: body.mutationId }
           : {}),
         registry: workshopChatRegistry,
-        storeRoot: workshopSessionStoreRoot(),
+        drafts: drafts(),
       }));
       json(res, result.ok ? 200 : 409, result);
     } catch (err) {
@@ -216,7 +217,7 @@ export async function handleWorkshopSessionRoutes(
           ? { mutationId: body.mutationId }
           : {}),
         registry: workshopChatRegistry,
-        storeRoot: workshopSessionStoreRoot(),
+        drafts: drafts(),
       }));
       json(res, result.ok ? 200 : 409, result);
     } catch (err) {

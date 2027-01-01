@@ -80,7 +80,7 @@ describe("chat owner state isolation", () => {
 
   it("guide chat instances do not share running thread state", async () => {
     const storeRoot = mkdtempSync(path.join(tmpdir(), "sf-guide-chat-"));
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     let release: () => void = () => undefined;
     const session = {
       getContext: () => ({}),

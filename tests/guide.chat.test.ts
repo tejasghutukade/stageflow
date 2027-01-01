@@ -2,6 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MemoryDraftStore } from "../src/drafts/draftStore.js";
+import { createDraftsHost } from "../src/drafts/drafts.js";
 import { createGuideChat } from "../src/guide/chat.js";
 import {
   createGuideThread,
@@ -12,6 +14,7 @@ import {
 } from "../src/guide/threadStore.js";
 import { createWorkshopOperatorHost } from "../src/operatorAgent/fakeHost.js";
 import { createOperatorAgentHost, type OperatorAgentModel } from "../src/operatorAgent/host.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createStageflowGuideProfile, STAGEFLOW_GUIDE_PROFILE_ID, STAGEFLOW_GUIDE_TOOL_NAMES } from "../src/operatorAgent/profiles/stageflowGuide.js";
 
 describe("stageflow guide", () => {
@@ -67,7 +70,7 @@ describe("stageflow guide", () => {
     expect(STAGEFLOW_GUIDE_TOOL_NAMES).toContain("write_pipeline");
     expect(STAGEFLOW_GUIDE_TOOL_NAMES).not.toContain("answer_gate");
 
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     const frames = [];
     for await (const frame of guideChat.streamTurn({
       host,
@@ -80,16 +83,16 @@ describe("stageflow guide", () => {
 
     const done = frames.find((frame) => frame.type === "done");
     expect(done).toMatchObject({ type: "done", message: { role: "assistant", text: "Got it: I file the same report every Friday" } });
-    const stored = readGuideThread(thread.id, storeRoot);
+    const stored = await readGuideThread(thread.id, storeRoot);
     expect(stored?.title).toBe("I file the same report every Friday");
     expect(stored?.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
-    expect(listGuideThreads(storeRoot).map((item) => item.id)).toEqual([thread.id]);
+    expect((await listGuideThreads(storeRoot)).map((item) => item.id)).toEqual([thread.id]);
   });
 
   it("includes an attached file in the prompt", async () => {
     storeRoot = await mkdtemp(path.join(tmpdir(), "sf-guide-"));
     const host = createWorkshopOperatorHost([{ type: "echo" }]);
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     const frames = [];
     for await (const frame of guideChat.streamTurn({
       host,
@@ -103,7 +106,7 @@ describe("stageflow guide", () => {
     }
     const done = frames.find((frame) => frame.type === "done");
     expect(done && done.type === "done" ? done.message.text : "").toContain("stages then a pipeline");
-    expect(readGuideThread(thread.id, storeRoot)?.messages[0]?.attachments).toEqual([
+    expect((await readGuideThread(thread.id, storeRoot))?.messages[0]?.attachments).toEqual([
       { name: "notes.md", mediaType: "text/markdown", size: Buffer.byteLength("stages then a pipeline") },
     ]);
   });
@@ -115,7 +118,7 @@ describe("stageflow guide", () => {
       ...createStageflowGuideProfile(),
       tools: [{ name: "list_catalog", description: "", handler: () => ({ ok: true, content: { pipelines: ["release"] } }) }],
     });
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     const frames = [];
     for await (const frame of guideChat.streamTurn({ host, threadId: thread.id, text: "What do I have?", storeRoot })) {
       frames.push(frame);
@@ -128,7 +131,7 @@ describe("stageflow guide", () => {
       { type: "text", text: "You have one pipeline." },
     ];
     expect(frames[3]).toMatchObject({ type: "done", message: { role: "assistant", text: "You have one pipeline.", parts } });
-    const stored = readGuideThread(thread.id, storeRoot);
+    const stored = await readGuideThread(thread.id, storeRoot);
     expect(stored?.messages[1]).toMatchObject({ role: "assistant", text: "You have one pipeline.", parts });
     expect(stored?.messages[0]?.parts).toBeUndefined();
   });
@@ -143,7 +146,7 @@ describe("stageflow guide", () => {
       ...createStageflowGuideProfile(),
       tools: [{ name: "save_connection", description: "", handler: () => ({ ok: false, content: { error: "CHANNEL_INVALID_INPUT" }, error: "CHANNEL_INVALID_INPUT" }) }],
     });
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     const frames = [];
     for await (const frame of guideChat.streamTurn({ host, threadId: thread.id, text: "Connect Slack", storeRoot })) {
       frames.push(frame);
@@ -152,7 +155,7 @@ describe("stageflow guide", () => {
     expect(frames[1]).toMatchObject({ type: "tool", status: "error", error: "CHANNEL_INVALID_INPUT" });
     expect(frames[1]).not.toHaveProperty("result");
     expect(JSON.stringify(frames)).not.toContain(secret);
-    const stored = readGuideThread(thread.id, storeRoot);
+    const stored = await readGuideThread(thread.id, storeRoot);
     expect(stored?.messages[1]?.parts?.[0]).toMatchObject({ type: "tool", status: "error", error: "CHANNEL_INVALID_INPUT" });
     expect(JSON.stringify(stored)).not.toContain(secret);
   });
@@ -173,7 +176,7 @@ describe("stageflow guide", () => {
       },
     };
     const host = createOperatorAgentHost(model, [createStageflowGuideProfile()]);
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     const frames = [];
     for await (const frame of guideChat.streamTurn({ host, threadId: thread.id, text: "Plan it", storeRoot })) {
       frames.push(frame);
@@ -195,7 +198,7 @@ describe("stageflow guide", () => {
     ];
     const done = frames.at(-1);
     expect(done).toMatchObject({ type: "done", message: { text: "Let me look. Done.", parts: expected } });
-    expect(readGuideThread(thread.id, storeRoot)?.messages[1]?.parts).toEqual(expected);
+    expect((await readGuideThread(thread.id, storeRoot))?.messages[1]?.parts).toEqual(expected);
   });
 
   it("stores a reply that is only a card", async () => {
@@ -209,7 +212,7 @@ describe("stageflow guide", () => {
       },
     };
     const host = createOperatorAgentHost(model, [createStageflowGuideProfile()]);
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     const frames = [];
     for await (const frame of guideChat.streamTurn({ host, threadId: thread.id, text: "Links", storeRoot })) {
       frames.push(frame);
@@ -223,7 +226,7 @@ describe("stageflow guide", () => {
   it("refuses an empty message and an unknown conversation", async () => {
     storeRoot = await mkdtemp(path.join(tmpdir(), "sf-guide-"));
     const host = createWorkshopOperatorHost([{ type: "echo" }]);
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     await expect(guideChat.streamTurn({ host, threadId: thread.id, text: "   ", storeRoot }).next()).rejects.toThrow("guide.invalid");
     await expect(guideChat.streamTurn({ host, threadId: "missing", text: "hello", storeRoot }).next()).rejects.toThrow("guide.not_found");
   });
@@ -238,7 +241,7 @@ describe("stageflow guide", () => {
       },
     };
     const host = createOperatorAgentHost(model, [createStageflowGuideProfile()]);
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
 
     for await (const frame of guideChat.streamTurn({
       host,
@@ -249,7 +252,7 @@ describe("stageflow guide", () => {
     })) {
       expect(frame.type).toBeTruthy();
     }
-    expect(readGuideThread(thread.id, storeRoot)?.model).toBe("openrouter/foo");
+    expect((await readGuideThread(thread.id, storeRoot))?.model).toBe("openrouter/foo");
     expect(used).toEqual(["openrouter/foo"]);
 
     for await (const frame of guideChat.streamTurn({
@@ -260,20 +263,98 @@ describe("stageflow guide", () => {
     })) {
       expect(frame.type).toBeTruthy();
     }
-    expect(readGuideThread(thread.id, storeRoot)?.model).toBe("openrouter/foo");
+    expect((await readGuideThread(thread.id, storeRoot))?.model).toBe("openrouter/foo");
     expect(used).toEqual(["openrouter/foo", "openrouter/foo"]);
+  });
+
+  it("claims the thread before it reads it, and keeps a change made while it was reading", async () => {
+    // The first read after `hold` answers with what it saw, and only once released.
+    const memory = new MemoryDraftStore();
+    let release = () => {};
+    let gate: Promise<void> | undefined;
+    const drafts = createDraftsHost({
+      hostOwner: LOCAL_OWNER,
+      store: {
+        get: async (...args) => {
+          const held = gate;
+          gate = undefined;
+          const value = await memory.get(...args);
+          await held;
+          return value;
+        },
+        put: (...args) => memory.put(...args),
+        delete: (...args) => memory.delete(...args),
+        list: (...args) => memory.list(...args),
+      },
+    }).current();
+    const host = createWorkshopOperatorHost([{ type: "echo" }]);
+    const thread = await createGuideThread(drafts);
+    const drain = async (text: string) => {
+      for await (const _frame of guideChat.streamTurn({ host, threadId: thread.id, text, drafts })) {
+        // drain
+      }
+    };
+
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const first = drain("first");
+    await expect(drain("second")).rejects.toMatchObject({ code: "guide.busy" });
+    await setGuideThreadModel(thread.id, "picked/model", drafts);
+    release();
+    await first;
+
+    const stored = await readGuideThread(thread.id, drafts);
+    expect(stored?.model).toBe("picked/model");
+    expect(stored?.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("keeps the typed message when Stop arrives while the thread is still being read", async () => {
+    const memory = new MemoryDraftStore();
+    let release = () => {};
+    let gate: Promise<void> | undefined;
+    const drafts = createDraftsHost({
+      hostOwner: LOCAL_OWNER,
+      store: {
+        get: async (...args) => {
+          const held = gate;
+          gate = undefined;
+          await held;
+          return memory.get(...args);
+        },
+        put: (...args) => memory.put(...args),
+        delete: (...args) => memory.delete(...args),
+        list: (...args) => memory.list(...args),
+      },
+    }).current();
+    const host = createWorkshopOperatorHost([{ type: "echo" }]);
+    const thread = await createGuideThread(drafts);
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const turn = (async () => {
+      for await (const _frame of guideChat.streamTurn({ host, threadId: thread.id, text: "kept", drafts })) {
+        // drain
+      }
+    })();
+    expect(guideChat.abortTurn(thread.id)).toBe(true);
+    release();
+    await turn;
+
+    const stored = await readGuideThread(thread.id, drafts);
+    expect(stored?.messages.map((message) => [message.role, message.text])).toEqual([["user", "kept"]]);
   });
 
   it("round-trips model through parseGuideThread and setGuideThreadModel", async () => {
     storeRoot = await mkdtemp(path.join(tmpdir(), "sf-guide-"));
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     expect(parseGuideThread({ ...thread, model: "  openrouter/bar  " })?.model).toBe("openrouter/bar");
     expect(parseGuideThread({ ...thread, model: "   " })?.model).toBeUndefined();
-    expect(setGuideThreadModel(thread.id, "openrouter/baz", storeRoot)?.model).toBe("openrouter/baz");
-    expect(readGuideThread(thread.id, storeRoot)?.model).toBe("openrouter/baz");
-    expect(setGuideThreadModel(thread.id, null, storeRoot)?.model).toBeUndefined();
-    expect(readGuideThread(thread.id, storeRoot)?.model).toBeUndefined();
-    expect(setGuideThreadModel("missing", "openrouter/x", storeRoot)).toBeNull();
+    expect((await setGuideThreadModel(thread.id, "openrouter/baz", storeRoot))?.model).toBe("openrouter/baz");
+    expect((await readGuideThread(thread.id, storeRoot))?.model).toBe("openrouter/baz");
+    expect((await setGuideThreadModel(thread.id, null, storeRoot))?.model).toBeUndefined();
+    expect((await readGuideThread(thread.id, storeRoot))?.model).toBeUndefined();
+    expect(await setGuideThreadModel("missing", "openrouter/x", storeRoot)).toBeNull();
   });
 
   it("guideChat.abortTurn stops an in-flight turn and persists the partial reply", async () => {
@@ -301,7 +382,7 @@ describe("stageflow guide", () => {
       },
     };
     const host = createOperatorAgentHost(model, [createStageflowGuideProfile()]);
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     expect(guideChat.abortTurn(thread.id)).toBe(false);
     expect(guideChat.isThreadRunning(thread.id)).toBe(false);
 
@@ -321,7 +402,7 @@ describe("stageflow guide", () => {
     await enteredSend;
     expect(guideChat.isThreadRunning(thread.id)).toBe(true);
     expect(
-      listGuideThreads(storeRoot).map((item) => ({
+      (await listGuideThreads(storeRoot)).map((item) => ({
         id: item.id,
         status: guideChat.isThreadRunning(item.id) ? "running" : "open",
       })),
@@ -334,13 +415,13 @@ describe("stageflow guide", () => {
     expect(guideChat.isThreadRunning(thread.id)).toBe(false);
     expect(guideChat.abortTurn(thread.id)).toBe(false);
     expect(
-      listGuideThreads(storeRoot).map((item) => ({
+      (await listGuideThreads(storeRoot)).map((item) => ({
         id: item.id,
         status: guideChat.isThreadRunning(item.id) ? "running" : "open",
       })),
     ).toEqual([{ id: thread.id, status: "open" }]);
 
-    const stored = readGuideThread(thread.id, storeRoot);
+    const stored = await readGuideThread(thread.id, storeRoot);
     expect(stored?.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
     expect(stored?.messages[1]).toMatchObject({
       role: "assistant",
@@ -374,7 +455,7 @@ describe("stageflow guide", () => {
       },
     };
     const host = createOperatorAgentHost(model, [createStageflowGuideProfile()]);
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     const abort = new AbortController();
     const pending = (async () => {
       for await (const _frame of guideChat.streamTurn({
@@ -390,7 +471,7 @@ describe("stageflow guide", () => {
     await enteredSend;
     abort.abort();
     await pending;
-    expect(readGuideThread(thread.id, storeRoot)?.messages[1]).toMatchObject({
+    expect((await readGuideThread(thread.id, storeRoot))?.messages[1]).toMatchObject({
       role: "assistant",
       text: "half",
     });
@@ -416,7 +497,7 @@ describe("stageflow guide", () => {
       },
     };
     const host = createOperatorAgentHost(model, [createStageflowGuideProfile()]);
-    const thread = createGuideThread(storeRoot);
+    const thread = await createGuideThread(storeRoot);
     const pending = (async () => {
       const frames = [];
       for await (const frame of guideChat.streamTurn({
@@ -435,6 +516,6 @@ describe("stageflow guide", () => {
     releaseSend();
     const frames = await pending;
     expect(frames.at(-1)).toMatchObject({ type: "done", message: { text: "still going" } });
-    expect(readGuideThread(thread.id, storeRoot)?.messages[1]?.text).toBe("still going");
+    expect((await readGuideThread(thread.id, storeRoot))?.messages[1]?.text).toBe("still going");
   });
 });

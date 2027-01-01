@@ -514,11 +514,11 @@ describe("POST /api/workshop/chat", () => {
       const { server, base } = await withServer(repo.root, storeRoot);
       cleanups.push(() => closeServer(server));
       await createSession(base, "http-pin-a");
-      createWorkshopBuild(home, {
+      await createWorkshopBuild(home, {
         id: "build-a",
         draft: { pipeline: { id: "alpha", stages: [] } },
       });
-      updateWorkshopSessionActiveBuildId(home, "http-pin-a", "build-a");
+      await updateWorkshopSessionActiveBuildId(home, "http-pin-a", "build-a");
 
       const result = await jsonFetch(`${base}/api/workshop/chat`, {
         method: "POST",
@@ -533,7 +533,7 @@ describe("POST /api/workshop/chat", () => {
       expect(result.body.buildId).toBe("build-a");
       expect(result.body.draft.pipeline.id).toBe("alpha");
       expect(result.body.draft.pipeline.stages.length).toBe(1);
-      const stored = getWorkshopBuild(home, "build-a");
+      const stored = await getWorkshopBuild(home, "build-a");
       expect(stored.id).toBe("build-a");
       expect(stored.draft.pipeline.id).toBe("alpha");
       expect(stored.draft.pipeline.stages.length).toBe(1);
@@ -567,11 +567,11 @@ describe("POST /api/workshop/chat", () => {
       );
       cleanups.push(() => closeServer(server));
       await createSession(base, "http-pin-activity");
-      createWorkshopBuild(home, {
+      await createWorkshopBuild(home, {
         id: "build-act",
         draft: { pipeline: { id: "alpha", stages: [] } },
       });
-      updateWorkshopSessionActiveBuildId(home, "http-pin-activity", "build-act");
+      await updateWorkshopSessionActiveBuildId(home, "http-pin-activity", "build-act");
 
       const res = await fetch(`${base}/api/workshop/chat`, {
         method: "POST",
@@ -649,15 +649,15 @@ describe("POST /api/workshop/chat", () => {
       );
       cleanups.push(() => closeServer(server));
       await createSession(base, "http-pin-wait");
-      createWorkshopBuild(home, {
+      await createWorkshopBuild(home, {
         id: "build-a",
         draft: { pipeline: { id: "alpha", stages: [] } },
       });
-      createWorkshopBuild(home, {
+      await createWorkshopBuild(home, {
         id: "build-b",
         draft: { pipeline: { id: "beta", stages: [] } },
       });
-      updateWorkshopSessionActiveBuildId(home, "http-pin-wait", "build-a");
+      await updateWorkshopSessionActiveBuildId(home, "http-pin-wait", "build-a");
 
       const firstPromise = jsonFetch(`${base}/api/workshop/chat`, {
         method: "POST",
@@ -672,7 +672,7 @@ describe("POST /api/workshop/chat", () => {
         await new Promise((r) => setTimeout(r, 5));
       }
       expect(entered).toBe(true);
-      updateWorkshopSessionActiveBuildId(home, "http-pin-wait", "build-b");
+      await updateWorkshopSessionActiveBuildId(home, "http-pin-wait", "build-b");
       const secondPromise = jsonFetch(`${base}/api/workshop/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -691,7 +691,7 @@ describe("POST /api/workshop/chat", () => {
       expect(seen).toEqual(["alpha", "alpha", "beta"]);
       expect(first.body.draft.pipeline.id).toBe("alpha");
       expect(second.body.draft.pipeline.id).toBe("beta");
-      expect(getWorkshopSession(home, "http-pin-wait").activeBuildId).toBe(
+      expect((await getWorkshopSession(home, "http-pin-wait")).activeBuildId).toBe(
         "build-b",
       );
     });
@@ -883,7 +883,7 @@ describe("POST /api/workshop/chat attachments and context", () => {
       expect(prompt).toContain(content);
       expect(prompt).not.toContain("YAML authoring reference");
 
-      const session = getWorkshopSession(
+      const session = await getWorkshopSession(
         resolveWorkshopSessionStoreRoot(),
         "attach-json",
       );

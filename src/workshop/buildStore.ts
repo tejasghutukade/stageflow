@@ -1,13 +1,6 @@
 import { isConfinedOwner, workshopRoots } from "../owner/context.js";
 import { mayUseWorkshopRoot } from "./access.js";
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
 import path from "node:path";
 import {
   loadDraftPackage,
@@ -17,6 +10,7 @@ import {
 import { globalStageflowHome } from "../project/globalHome.js";
 import { workshopAwait } from "./workshopEffect.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import { openDrafts, type Drafts, type DraftsSource } from "../drafts/drafts.js";
 
 export type WorkshopBuildRecord = {
   version: 1;
@@ -150,10 +144,8 @@ export function parseWorkshopBuildRecord(
   };
 }
 
-function writeBuild(storeRoot: string, record: WorkshopBuildRecord): void {
-  const dir = workshopBuildsDir(storeRoot);
-  mkdirSync(dir, { recursive: true });
-  const payload: WorkshopBuildRecord = {
+async function writeBuild(drafts: Drafts, record: WorkshopBuildRecord): Promise<void> {
+  await drafts.store.put(drafts.hostOwner, "workshop_build", record.id, {
     version: 1,
     id: record.id,
     createdAt: record.createdAt,
@@ -161,12 +153,7 @@ function writeBuild(storeRoot: string, record: WorkshopBuildRecord): void {
     draft: record.draft,
     projectRoot: record.projectRoot,
     relativePath: record.relativePath,
-  };
-  writeFileSync(
-    workshopBuildFilePath(storeRoot, record.id),
-    `${JSON.stringify(payload, null, 2)}\n`,
-    "utf8",
-  );
+  });
 }
 
 function assertMayTie(projectRoot: string | null): void {
@@ -174,62 +161,62 @@ function assertMayTie(projectRoot: string | null): void {
   throw new WorkshopBuildStoreError("A build needs a project root this owner owns", "project_root_not_owned");
 }
 
-export function readWorkshopBuild(
-  storeRoot: string,
+export async function readWorkshopBuild(
+  source: DraftsSource,
   buildId: string,
-): WorkshopBuildRecord | null {
+): Promise<WorkshopBuildRecord | null> {
   let id: string;
   try {
     id = guardBuildId(buildId);
   } catch {
     return null;
   }
-  const filePath = workshopBuildFilePath(storeRoot, id);
-  if (!existsSync(filePath)) return null;
-  try {
-    const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-    const parsed = parseWorkshopBuildRecord(raw);
-    if (!parsed || parsed.id !== id || !mayUseWorkshopRoot(parsed.projectRoot)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  const drafts = openDrafts(source);
+  const parsed = parseWorkshopBuildRecord(await drafts.store.get(drafts.hostOwner, "workshop_build", id));
+  if (!parsed || parsed.id !== id || !mayUseWorkshopRoot(parsed.projectRoot)) return null;
+  return parsed;
 }
 
-export function createWorkshopBuild(
-  storeRoot: string,
+export async function createWorkshopBuild(
+  source: DraftsSource,
   input: WorkshopBuildCreateInput,
-): WorkshopBuildRecord {
+): Promise<WorkshopBuildRecord> {
   const draft = parseStoredDraft(input.draft);
   if (!draft) {
     throw new Error("draft.pipeline is required");
   }
   const id = input.id?.trim() || randomUUID();
   guardBuildId(id);
-  // For an owner held to its roots a build it cannot see is still there, and is not written over.
-  if (readWorkshopBuild(storeRoot, id) || (isConfinedOwner() && existsSync(workshopBuildFilePath(storeRoot, id)))) {
-    throw new Error(`workshop build already exists: ${id}`);
-  }
-  const now = (input.now ?? new Date()).toISOString();
-  const record: WorkshopBuildRecord = {
-    version: 1,
-    id,
-    createdAt: now,
-    updatedAt: now,
-    draft,
-    projectRoot: normalizeTie(input.projectRoot) ?? (isConfinedOwner() ? (workshopRoots().tie ?? null) : null),
-    relativePath: normalizeTie(input.relativePath),
-  };
-  assertMayTie(record.projectRoot);
-  writeBuild(storeRoot, record);
-  return record;
+  const drafts = openDrafts(source);
+  return drafts.exclusive(`workshop_build\n${id}`, async () => {
+    // For an owner held to its roots a build it cannot see is still there, and is not written over.
+    if (
+      (await readWorkshopBuild(drafts, id)) ||
+      (isConfinedOwner() && (await drafts.store.get(drafts.hostOwner, "workshop_build", id)))
+    ) {
+      throw new Error(`workshop build already exists: ${id}`);
+    }
+    const now = (input.now ?? new Date()).toISOString();
+    const record: WorkshopBuildRecord = {
+      version: 1,
+      id,
+      createdAt: now,
+      updatedAt: now,
+      draft,
+      projectRoot: normalizeTie(input.projectRoot) ?? (isConfinedOwner() ? (workshopRoots().tie ?? null) : null),
+      relativePath: normalizeTie(input.relativePath),
+    };
+    assertMayTie(record.projectRoot);
+    await writeBuild(drafts, record);
+    return record;
+  });
 }
 
-export function getWorkshopBuild(
-  storeRoot: string,
+export async function getWorkshopBuild(
+  source: DraftsSource,
   buildId: string,
-): WorkshopBuildRecord {
-  const record = readWorkshopBuild(storeRoot, buildId);
+): Promise<WorkshopBuildRecord> {
+  const record = await readWorkshopBuild(source, buildId);
   if (!record) {
     throw new WorkshopBuildStoreError(
       `workshop_build_not_found: ${buildId}`,
@@ -240,15 +227,12 @@ export function getWorkshopBuild(
   return record;
 }
 
-function listWorkshopBuildRecords(storeRoot: string): WorkshopBuildRecord[] {
-  const dir = workshopBuildsDir(storeRoot);
-  if (!existsSync(dir)) return [];
+async function listWorkshopBuildRecords(source: DraftsSource): Promise<WorkshopBuildRecord[]> {
+  const drafts = openDrafts(source);
   const records: WorkshopBuildRecord[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-    const id = entry.name.slice(0, -".json".length);
-    const record = readWorkshopBuild(storeRoot, id);
-    if (!record) continue;
+  for (const row of await drafts.store.list(drafts.hostOwner, "workshop_build")) {
+    const record = parseWorkshopBuildRecord(row);
+    if (!record || !mayUseWorkshopRoot(record.projectRoot)) continue;
     records.push(record);
   }
   records.sort((a, b) => {
@@ -260,8 +244,8 @@ function listWorkshopBuildRecords(storeRoot: string): WorkshopBuildRecord[] {
   return records;
 }
 
-export function listWorkshopBuilds(storeRoot: string): WorkshopBuildSummary[] {
-  return listWorkshopBuildRecords(storeRoot).map((record) => ({
+export async function listWorkshopBuilds(source: DraftsSource): Promise<WorkshopBuildSummary[]> {
+  return (await listWorkshopBuildRecords(source)).map((record) => ({
     id: record.id,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
@@ -334,14 +318,14 @@ function pickerName(id: string | null | undefined): string {
   return trimmed ? trimmed : "Untitled";
 }
 
-function findTiedBuild(
-  storeRoot: string,
+async function findTiedBuild(
+  source: DraftsSource,
   projectRoot: string,
   relativePath: string,
-): WorkshopBuildRecord | null {
+): Promise<WorkshopBuildRecord | null> {
   const key = tieKey(projectRoot, relativePath);
   if (!key) return null;
-  for (const record of listWorkshopBuildRecords(storeRoot)) {
+  for (const record of await listWorkshopBuildRecords(source)) {
     const recordKey = tieKey(
       normalizeProjectRoot(record.projectRoot),
       normalizeRelativePath(record.relativePath),
@@ -351,11 +335,11 @@ function findTiedBuild(
   return null;
 }
 
-export function listWorkshopPickerRows(
-  storeRoot: string,
+export async function listWorkshopPickerRows(
+  source: DraftsSource,
   pipelines: ReadonlyArray<WorkshopPickerCatalogPipeline>,
   roots: readonly { project_root: string; path: string }[] = [],
-): WorkshopPickerRow[] {
+): Promise<WorkshopPickerRow[]> {
   const byWire = new Map(roots.map((root) => [root.project_root, root.path]));
   const canonicalRoot = (value: string | null | undefined): string | null => {
     const normalized = normalizeProjectRoot(value);
@@ -364,7 +348,7 @@ export function listWorkshopPickerRows(
   };
   const rows: WorkshopPickerRow[] = [];
   const tied = new Set<string>();
-  for (const record of listWorkshopBuildRecords(storeRoot)) {
+  for (const record of await listWorkshopBuildRecords(source)) {
     const projectRoot = canonicalRoot(record.projectRoot);
     const key = tieKey(
       projectRoot,
@@ -395,14 +379,14 @@ export function listWorkshopPickerRows(
 }
 
 export function focusUnboundWorkshopBuild(
-  storeRoot: string,
+  source: DraftsSource,
   input: FocusUnboundWorkshopBuildInput,
 ): Promise<FocusUnboundWorkshopBuildResult> {
-  return workshopAwait(() => focusUnboundWorkshopBuildWork(storeRoot, input));
+  return workshopAwait(() => focusUnboundWorkshopBuildWork(source, input));
 }
 
 async function focusUnboundWorkshopBuildWork(
-  storeRoot: string,
+  source: DraftsSource,
   input: FocusUnboundWorkshopBuildInput,
 ): Promise<FocusUnboundWorkshopBuildResult> {
   const projectRoot = normalizeProjectRoot(input.projectRoot);
@@ -414,7 +398,7 @@ async function focusUnboundWorkshopBuildWork(
       error: "project root and path are required",
     };
   }
-  const existing = findTiedBuild(storeRoot, projectRoot, relativePath);
+  const existing = await findTiedBuild(source, projectRoot, relativePath);
   if (existing) {
     return { ok: true, created: false, build: existing };
   }
@@ -424,12 +408,12 @@ async function focusUnboundWorkshopBuildWork(
     return { ok: false, status: loaded.status, error: loaded.error };
   }
 
-  const again = findTiedBuild(storeRoot, projectRoot, relativePath);
+  const again = await findTiedBuild(source, projectRoot, relativePath);
   if (again) {
     return { ok: true, created: false, build: again };
   }
 
-  const build = createWorkshopBuild(storeRoot, {
+  const build = await createWorkshopBuild(source, {
     draft: loaded.draft,
     projectRoot,
     relativePath,
@@ -437,13 +421,15 @@ async function focusUnboundWorkshopBuildWork(
   return { ok: true, created: true, build };
 }
 
-export function updateWorkshopBuild(
-  storeRoot: string,
+export async function updateWorkshopBuild(
+  source: DraftsSource,
   buildId: string,
   patch: WorkshopBuildUpdate,
   options?: { now?: Date },
-): WorkshopBuildRecord {
-  const record = getWorkshopBuild(storeRoot, buildId);
+): Promise<WorkshopBuildRecord> {
+  const drafts = openDrafts(source);
+  return drafts.exclusive(`workshop_build\n${buildId.trim()}`, async () => {
+  const record = await getWorkshopBuild(drafts, buildId);
   let draft = record.draft;
   if (patch.draft !== undefined) {
     const parsed = parseStoredDraft(patch.draft);
@@ -468,6 +454,7 @@ export function updateWorkshopBuild(
         : normalizeTie(patch.relativePath),
   };
   assertMayTie(next.projectRoot);
-  writeBuild(storeRoot, next);
+  await writeBuild(drafts, next);
   return next;
+  });
 }

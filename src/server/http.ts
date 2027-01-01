@@ -34,9 +34,10 @@ import type { ModelAccess } from "../models/modelAccess.js";
 import { createJudgePriceLoader } from "../evals/engine/promptfoo/judgeServices.js";
 import { engineStatus as promptfooEngineStatus } from "../evals/engine/promptfoo/status.js";
 import { applyLiveViewHeaders, createLiveViewRoutes, isLiveViewDialogPath, isLiveViewInputPath, isLiveViewPath, isLiveViewNavigatePath, isLiveViewReopenTabPath, type LiveViewRoutesOptions } from "./liveViewRoutes.js";
+import { createDraftsHost } from "../drafts/drafts.js";
 import { WorkshopChatSessionRegistry } from "../workshop/chatTurn.js";
-import { resolveWorkshopSessionStoreRoot, InvalidWorkshopSessionIdError } from "../workshop/sessionStore.js";
-import { resolveWorkshopBuildStoreRoot, InvalidWorkshopBuildIdError } from "../workshop/buildStore.js";
+import { InvalidWorkshopSessionIdError } from "../workshop/sessionStore.js";
+import { InvalidWorkshopBuildIdError } from "../workshop/buildStore.js";
 import { resolveAgentPort, type AgentPort } from "../operatorAgent/index.js";
 import { catalogPathErrorBody, CatalogPathError } from "../config/catalogRelativePath.js";
 import { sqliteConnectionFromStore, type RunStoreKind } from "../runstore/createStore.js";
@@ -289,6 +290,7 @@ export type OperatorRouteDeps = {
   agentAuthorChat: AgentAuthorChat;
   guideChat: GuideChat;
   workshopPin: WorkshopPinCoordinator;
+  drafts?: import("../drafts/draftStore.js").DraftStorePort;
   /** Injectable agent chat backend (tests). Defaults to Pi conversation host. */
   agentConversationBackend?: ConversationBackend;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
@@ -450,6 +452,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
       console.error(`agent schedule start failed: ${err instanceof Error ? err.message : String(err)}`);
     }));
   const workshopPin = deps.workshopPin;
+  const draftsHost = createDraftsHost({ ...(deps.drafts ? { store: deps.drafts } : {}), hostOwner: deps.hostOwner });
   const operatorHost =
     workshopOperatorHost ??
     resolveAgentPort({
@@ -463,6 +466,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
       guideDeps: {
         manager,
         store,
+        drafts: draftsHost,
         ownerRoots,
         cwd,
         agentDir,
@@ -507,9 +511,6 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
         )
       : null,
   });
-  const workshopSessionStoreRoot = (): string =>
-    resolveWorkshopSessionStoreRoot();
-  const workshopBuildStoreRoot = (): string => resolveWorkshopBuildStoreRoot();
   const allowedHosts = deps.allowedHosts ?? resolveAllowedHosts();
   const controlTokens = deps.controlTokens ?? loadControlTokens();
   const archiveSlot = deps.archiveSlot ?? createArchiveSlot();
@@ -642,7 +643,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
           if (await runsGetCall(() => handleAgentAuthorRoutes(req, method, pathname, cwd, operatorHost, agentAuthorChat, res, json))) return true;
         }
         if (pathname === "/api/guide" || pathname.startsWith("/api/guide/")) {
-          if (await runsGetCall(() => handleGuideRoutes(req, method, pathname, operatorHost, guideChat, res, json))) return true;
+          if (await runsGetCall(() => handleGuideRoutes(req, method, pathname, operatorHost, guideChat, res, json, draftsHost.current()))) return true;
         }
         if (handleInternalAgentRoutes(method, pathname, operatorHost, res, json)) return true;
         if (method === "GET" && uiDistDir !== undefined && /^\/chat\/[^/]+$/.test(pathname)) {
@@ -842,10 +843,10 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
         if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
         if (await handleDraftRoutes(req, method, pathname, { store, cwd, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
         const workshopRoutes = async (): Promise<boolean> =>
-          (await handleWorkshopAutosaveRoutes(req, method, pathname, url, { store, cwd }, res, json)) ||
-          (await handleWorkshopBuildRoutes(req, method, pathname, url, { store, cwd, workshopBuildStoreRoot }, res, json)) ||
-          (await handleWorkshopSessionRoutes(req, method, pathname, { operatorHost, workshopChatRegistry, workshopSessionStoreRoot }, res, json)) ||
-          (await handleWorkshopChatRoutes(req, method, pathname, { store, cwd, operatorHost, workshopChatRegistry, workshopSessionStoreRoot, modelCatalog: boot.modelCatalog }, res, json));
+          (await handleWorkshopAutosaveRoutes(req, method, pathname, url, { store, cwd, drafts: draftsHost.current }, res, json)) ||
+          (await handleWorkshopBuildRoutes(req, method, pathname, url, { store, cwd, drafts: draftsHost.current }, res, json)) ||
+          (await handleWorkshopSessionRoutes(req, method, pathname, { operatorHost, workshopChatRegistry, drafts: draftsHost.current }, res, json)) ||
+          (await handleWorkshopChatRoutes(req, method, pathname, { store, cwd, operatorHost, workshopChatRegistry, drafts: draftsHost.current, modelCatalog: boot.modelCatalog }, res, json));
         if (isConfinedOwner() && pathname.startsWith("/api/workshop/")) {
           const folders = await ownerRoots.ownedFolders(getRequestOwner());
           const tie = folders.length === 1 ? folders[0] : undefined;
@@ -935,7 +936,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
           return true;
         }
 
-        if (await handleSettingsRoutes(req, method, pathname, url, { store, manager, cwd, modelCatalog: boot.modelCatalog, capabilityWiring: { browserHost: boot.browserProfiles !== undefined, fileChoice: deps.fileChoice !== false } }, res, json)) return true;
+        if (await handleSettingsRoutes(req, method, pathname, url, { store, manager, cwd, modelCatalog: boot.modelCatalog, capabilityWiring: { browserHost: boot.browserProfiles !== undefined, fileChoice: deps.fileChoice !== false }, drafts: draftsHost.current }, res, json)) return true;
         // An API path no route answered is a 404, never the console page.
         if (pathname === "/api" || pathname.startsWith("/api/")) {
           json(res, 404, { error: "Not found", code: "not_found" });
@@ -1060,6 +1061,7 @@ async function launchUiServer(
           agentAuthorChat: boot.agentAuthorChat,
           guideChat: boot.guideChat,
           workshopPin: boot.workshopPin,
+          ...(boot.drafts ? { drafts: boot.drafts } : {}),
         });
   const envelope = await runsGetCall(() =>
     createHttpHost({
