@@ -1,11 +1,12 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
-import { artifactOwnerKey, ownerSearchText, type ArtifactOwner } from "./owners.js";
+import { artifactOwnerKey, ownerSearchText, ownerSubstringMatches, type ArtifactOwner } from "./owners.js";
 import type { ArtifactExpiredReason, ArtifactRow } from "./record.js";
 import { loadStoredLiveBindings } from "./htmlManifest.js";
 import type { LiveBinding } from "./manifest.js";
 import { liveRefreshState, reconcileLiveSnapshots } from "./liveSnapshots.js";
 import { storedProjectMatches } from "./projectIdentity.js";
-import { artifactSearchTerms } from "./searchTerms.js";
+import { artifactSearchTagsText } from "./search.js";
+import { artifactSearchTerms, artifactSearchTextMatches } from "./searchTerms.js";
 import type {
   ArtifactContentRow,
   ArtifactHeadRow,
@@ -53,6 +54,8 @@ type Entry = {
   versions: MemoryVersionInput[];
   snapshots: ArtifactSnapshotRow[];
   approvals: Map<string, OriginApprovalRow>;
+  /** The body text the last write gave for search. */
+  body?: string;
 };
 
 export type MemoryArtifactStoreOptions = {
@@ -60,7 +63,7 @@ export type MemoryArtifactStoreOptions = {
   isEvalSession?: (sessionId: string) => boolean;
 };
 
-/** Artifact rows in memory, for tests and for hosts that keep nothing on disk. Search is a substring match. */
+/** Artifact rows in memory, for tests and for hosts that keep nothing on disk. Search matches whole words, as the SQLite full-text index does. */
 export class MemoryArtifactStore implements ArtifactStorePort {
   private readonly owners = new Map<string, Map<string, Entry>>();
   private readonly attempts = new Map<string, Array<StageAttemptRef & { key: string; version: number }>>();
@@ -176,22 +179,23 @@ export class MemoryArtifactStore implements ArtifactStorePort {
   }
 
   async search(owner: OwnerScope, query: ArtifactSearchQuery): Promise<ArtifactSearchPage> {
-    const terms = artifactSearchTerms(query.text).map((term) => term.toLowerCase());
+    const terms = artifactSearchTerms(query.text);
     if (terms.length === 0) return { rows: [], total: 0 };
     const hits = this.matching(owner, query)
-      .filter(({ artifact }) => {
-        const haystack = [
-          artifact.title,
-          artifact.description ?? "",
-          artifact.tags_json,
-          artifact.summary ?? "",
-          artifact.id,
-          ownerSearchText(artifact),
-        ]
-          .join(" ")
-          .toLowerCase();
-        return terms.every((term) => haystack.includes(term));
-      })
+      .filter(({ artifact, body }) =>
+        artifactSearchTextMatches(
+          [
+            artifact.title,
+            artifact.description ?? "",
+            artifactSearchTagsText(artifact.tags_json),
+            artifact.summary ?? "",
+            ownerSearchText(artifact),
+            // The body of an expired row is not searched.
+            artifact.status === "available" ? (body ?? "") : "",
+          ],
+          terms,
+        ),
+      )
       .map((entry) => this.joined(entry));
     hits.sort((a, b) => (a.updated_at === b.updated_at ? (a.key < b.key ? -1 : 1) : a.updated_at < b.updated_at ? 1 : -1));
     return { rows: hits.slice(query.offset, query.offset + query.limit), total: hits.length };
@@ -392,6 +396,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
       expired_reason: null,
       deleted_at: null,
     };
+    entry.body = input.search.body;
   }
 
   async commitVersion(owner: OwnerScope, input: CommitVersionInput): Promise<void> {
@@ -479,6 +484,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
       versions,
       snapshots: reconciled.keep,
       approvals: existing?.approvals ?? new Map(),
+      body: input.search.body,
     });
   }
 
@@ -670,6 +676,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
         ],
         snapshots: entries.get(row.key)?.snapshots ?? [],
         approvals: entries.get(row.key)?.approvals ?? new Map(),
+        body: row.body,
       });
     }
     const keep = new Set(input.rows.map((row) => row.id));
@@ -1001,7 +1008,7 @@ function ownerOf(row: MemoryArtifactInput): ArtifactOwner {
 
 function ownerMatches(row: MemoryArtifactInput, filter: ArtifactOwnerFilter): boolean {
   if (filter.mode === "owner") return artifactOwnerKey(ownerOf(row)) === artifactOwnerKey(filter.owner);
-  return ownerSearchText(row).toLowerCase().includes(filter.value.toLowerCase());
+  return ownerSubstringMatches(row, filter.value);
 }
 
 function kindMatches(kind: string, filter: string): boolean {

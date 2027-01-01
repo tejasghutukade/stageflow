@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { ownerMatchSql, ownerSearchTextSql, ownerSubstringSql, type ArtifactOwner } from "../../artifacts/owners.js";
+import { asciiLowerCase, ownerMatchSql, ownerSearchTextSql, ownerSubstringSql, type ArtifactOwner } from "../../artifacts/owners.js";
 import type { ArtifactExpiredReason, ArtifactRow } from "../../artifacts/record.js";
 import {
   ARTIFACT_SEARCH_BM25,
@@ -174,7 +174,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
     const { parts, params } = filterParts(owner, query);
     const terms = artifactSearchTerms(query.text);
     terms.forEach((term, index) => {
-      params[`like_${index}`] = `%${escapeLike(term.toLowerCase())}%`;
+      params[`like_${index}`] = `%${escapeLike(asciiLowerCase(term))}%`;
     });
     const likeSql = terms
       .map(
