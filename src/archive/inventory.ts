@@ -58,6 +58,7 @@ export const ARCHIVE_RULES: readonly ArchiveRule[] = [
   { path: "backups/", kind: "never", reason: "earlier backups and archives" },
   { path: "restore-pending/", kind: "never", reason: "a restore in progress" },
   { path: "workshop/autosave/", kind: "never", reason: "older Workshop autosaves" },
+  { path: "guide/threads/", kind: "never", reason: "Guide chats are not included in archives" },
   { path: "host.lock", kind: "never", reason: "belongs to the running Host" },
   { path: "update.lock", kind: "never", reason: "one apply at a time; belongs to the running update" },
   { path: "update-cache.json", kind: "never", reason: "cached release check; rebuilt by the next check" },
