@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.86] - 2026-12-31
+
+### Added
+- The Host logs a `stage.heartbeat` line for each running stage every 60 seconds: run id, stage id, attempt, elapsed time, last activity and the name of the tool still running, never its output or arguments. `STAGEFLOW_STAGE_HEARTBEAT_SECONDS` sets the interval (`0` turns it off). ([#208](https://github.com/tejasghutukade/stageflow/issues/208), [docs/agent-runtime.md](docs/agent-runtime.md#stage-heartbeat))
+
+### Fixed
+- With `SF_ENGINE=next`, a stage resumed by an operator answer reads as running again instead of `waiting_for_input`.
+
 ## [0.73.85] - 2026-12-31
 
 ### Changed

@@ -428,6 +428,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
 async function closeHandle(started: UiServerHandle): Promise<void> {
   const { boot } = started;
   boot.stopGcInterval();
+  boot.stopStageHeartbeat();
   boot.stopScheduleSource();
   boot.stopGithubPollSource();
   boot.stopEmailSource();
