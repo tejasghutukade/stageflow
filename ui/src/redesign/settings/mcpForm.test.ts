@@ -213,3 +213,10 @@ describe("secret-looking values", () => {
     expect(built.ok && built.config.headers).toEqual({ Authorization: "Bearer abc" });
   });
 });
+
+describe("a dead sign-in", () => {
+  it("offers to reconnect whatever the row was last probed as", () => {
+    expect(canSignIn({ transport: "http", status: "connected" }, "reconnect_needed")).toBe(true);
+    expect(isSignedIn("reconnect_needed")).toBe(false);
+  });
+});

@@ -494,3 +494,20 @@ describe("pollOAuthSignIn", () => {
     }
   });
 });
+
+describe("sign-out", () => {
+  it("shows what is left to do at the provider, on sign-out and on removal", async () => {
+    const left = "Remove Stageflow's access to \"a\" in your account at the provider.";
+    const session = createProjectMcpSettingsSession(
+      fakeApi({
+        list: catalog("a"),
+        oauthRemove: async (name) => ({ name, status: "not_authenticated", message: left }),
+        remove: async (name) => ({ name, message: left }),
+      }),
+    );
+    await session.load();
+    expect(await session.signOut("a")).toEqual({ ok: true, notice: left });
+    expect(await session.remove("a")).toEqual({ ok: true, notice: `Removed a. ${left}` });
+    session.dispose();
+  });
+});

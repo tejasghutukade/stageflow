@@ -7,7 +7,7 @@ import {
   collectEffectiveRequires,
   type ToolRequirement,
 } from "../config/toolRequires.js";
-import { mcpStoredGrantStatus } from "../config/mcpOAuth.js";
+import { mcpStoredGrantStatus, reconnectNeededMessage } from "../config/mcpOAuth.js";
 import {
   partitionHostLogin,
   resolveStageMcpServersDetailed,
@@ -247,7 +247,9 @@ function checkStageMcpResolutionEffect(
           status,
           server,
           stageId: stage.id,
-          ...(status === "ok" ? {} : { message: status }),
+          ...(status === "ok"
+            ? {}
+            : { message: stored === "reconnect_needed" ? reconnectNeededMessage(server) : status }),
         });
       }
     }

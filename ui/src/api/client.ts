@@ -57,6 +57,7 @@ import type {
   ProjectMcpImportResult,
   McpSecretsList,
   McpOAuthStatus,
+  McpSignOutResult,
   McpToolInfo,
   AttachTaskInput,
   AttachTaskResult,
@@ -1167,7 +1168,7 @@ export function saveProjectMcpServer(
   });
 }
 
-export function deleteProjectMcpServer(name: string): Promise<{ name: string }> {
+export function deleteProjectMcpServer(name: string): Promise<{ name: string; message?: string }> {
   return api(`/api/project-mcp/${encodeURIComponent(name)}`, { method: "DELETE" });
 }
 
@@ -1201,7 +1202,7 @@ export function completeMcpOAuthSignIn(
   });
 }
 
-export function signOutMcpOAuth(name: string): Promise<{ name: string; status: McpOAuthStatus }> {
+export function signOutMcpOAuth(name: string): Promise<McpSignOutResult> {
   return api(`/api/project-mcp/${encodeURIComponent(name)}/oauth`, { method: "DELETE" });
 }
 

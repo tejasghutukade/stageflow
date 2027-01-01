@@ -9,6 +9,7 @@ import {
   configToForm,
   emptyMcpForm,
   isSignedIn,
+  needsReconnect,
   secretRowDetail,
   secretRows,
   type McpFormState,
@@ -187,6 +188,7 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
             const last = index === state.servers.length - 1;
             const signedIn = isSignedIn(oauth[row.name]);
             const offerSignIn = canSignIn(row, oauth[row.name]);
+            const reconnect = needsReconnect(oauth[row.name]);
             const usable = projectMcpUsableByStagesLabel(row.usableByStages);
             return (
               <div key={row.name} className={last ? "" : "border-b border-b-[#ffffff12]"}>
@@ -209,16 +211,19 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
                   {signedIn ? (
                     <span className="font-sans text-xs text-[var(--sf-text-3)]">signed in</span>
                   ) : null}
+                  {reconnect ? (
+                    <span className="font-sans text-xs text-[var(--sf-fail)]">Reconnect needed</span>
+                  ) : null}
                   {offerSignIn ? (
                     <button
                       type="button"
                       className="flex h-8 items-center rounded-lg border border-[#ffffff40] bg-[var(--sf-raised)] px-3 py-0 font-sans text-[13px] font-medium text-[var(--sf-text-1)]"
                       onClick={() => session()?.startSignIn(row.name)}
                     >
-                      Sign in
+                      {reconnect ? "Reconnect" : "Sign in"}
                     </button>
                   ) : null}
-                  {signedIn ? (
+                  {signedIn || reconnect ? (
                     <button
                       type="button"
                       className="flex h-8 items-center rounded-lg border border-[#ffffff1a] bg-[var(--sf-raised)] px-3 py-0 font-sans text-[13px] font-medium text-[var(--sf-text-1)]"

@@ -102,9 +102,9 @@ For a remote server that signs in with OAuth. Console: Settings → Project MCP,
 |---|---|
 | Status | `GET /api/project-mcp/<name>/oauth` |
 | Begin | `POST /api/project-mcp/<name>/oauth/start` → `{ authorizationUrl }` |
-| Sign out | `DELETE /api/project-mcp/<name>/oauth` |
+| Sign out | `DELETE /api/project-mcp/<name>/oauth` (a `message` in the answer says what to remove at the provider) |
 
-Give the user `authorizationUrl` and ask them to paste the resulting address into the console dialog. When they paste that address into the chat, send them back to the console dialog. Leave the redirect there. Do not invent a token. A bad paste is `invalid_input` or `invalid_body`.
+Give the user `authorizationUrl` and ask them to paste the resulting address into the console dialog. When they paste that address into the chat, send them back to the console dialog. Leave the redirect there. Do not invent a token. A bad paste is `invalid_input` or `invalid_body`. Status `reconnect_needed` means the sign-in is dead: ask the user to choose **Reconnect** in Settings.
 
 ## After it is saved
 

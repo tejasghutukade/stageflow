@@ -1193,7 +1193,10 @@ export type ProjectMcpServerConfig = {
   cwd?: string;
 };
 
-export type McpOAuthStatus = "authenticated" | "expired" | "not_authenticated";
+export type McpOAuthStatus = "authenticated" | "expired" | "not_authenticated" | "reconnect_needed";
+
+/** `message` says what is left for the person to do at the provider. */
+export type McpSignOutResult = { name: string; status: McpOAuthStatus; message?: string };
 
 export type ProjectMcpSaveResult = { name: string; secretsStored: string[] };
 

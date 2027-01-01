@@ -18,17 +18,25 @@ import {
 import {
   discardMcpGrantIfRevoked,
   errorCodes,
+  insufficientScopeMessage,
   isMcpConnectFailure,
+  isMcpReconnectNeeded,
+  markMcpReconnectNeeded,
   loadMcpOAuthAdapter,
   mcpGrantRefreshAllowed,
   mcpGrantSecretValues,
   mcpStoredGrantStatus,
+  mcpTokenResponse,
+  noteMcpInsufficientScope,
+  noteMcpRefreshResponse,
   OAUTH_FILE_KEY_ENV,
   prepareMcpOAuth,
   readMcpGrantEpoch,
   readMcpGrantTokens,
+  reconnectNeededMessage,
+  rememberMcpRefreshToken,
   withMcpGrantLock,
-  type McpGrantTokens,
+  type McpOAuthStatus,
 } from "../config/mcpOAuth.js";
 import {
   partitionHostLogin,
@@ -107,18 +115,6 @@ function refreshTokenFromBody(body: BodyInit | null | undefined): string | undef
   return new URLSearchParams(text).get("refresh_token") ?? undefined;
 }
 
-function tokenResponse(tokens: McpGrantTokens): Response {
-  const expiresIn = tokens.expiresAt !== undefined
-    ? Math.max(1, Math.floor(tokens.expiresAt - Date.now() / 1000))
-    : 3600;
-  return new Response(JSON.stringify({
-    access_token: tokens.accessToken,
-    token_type: "Bearer",
-    expires_in: expiresIn,
-    ...(tokens.refreshToken !== undefined ? { refresh_token: tokens.refreshToken } : {}),
-  }), { status: 200, headers: { "content-type": "application/json" } });
-}
-
 function isConnRefused(error: unknown): boolean {
   return errorCodes(error).includes("ECONNREFUSED");
 }
@@ -139,8 +135,18 @@ function stageMcpAttempt<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(stageMcpIo(run));
 }
 
+/** A refresh never registers a client: only a sign-in a person started may. */
+function isRegistration(body: BodyInit | null | undefined): boolean {
+  return typeof body === "string" && body.includes('"redirect_uris"') && !body.includes('"jsonrpc"');
+}
+
 function createGrantFetch(server: FrozenHostLoginServer): FetchLike {
   return async (input, init) => {
+    if (isRegistration(init?.body)) {
+      // The grant's client is no longer usable.
+      markMcpReconnectNeeded(server.name);
+      throw new StageMcpGrantError("needs_auth");
+    }
     const posted = refreshTokenFromBody(init?.body);
     if (posted === undefined) return fetch(input, init);
     const send = async (): Promise<Response> => {
@@ -149,12 +155,14 @@ function createGrantFetch(server: FrozenHostLoginServer): FetchLike {
         ? AbortSignal.any([init.signal, timeout])
         : timeout;
       try {
-        return await fetch(input, { ...init, signal });
+        const response = await fetch(input, { ...init, signal });
+        await noteMcpRefreshResponse(server.name, server.url, posted, response);
+        return response;
       } catch (err) {
         if (init?.signal?.aborted) throw err;
         if (timeout.aborted || isTimeout(err)) {
           const current = await stageMcpAttempt(() => readMcpGrantTokens(server.name, server.url));
-          if (current?.refreshToken !== undefined && current.refreshToken !== posted) return tokenResponse(current);
+          if (current?.refreshToken !== undefined && current.refreshToken !== posted) return mcpTokenResponse(current);
           throw needsAuthSentinel();
         }
         throw err;
@@ -180,18 +188,20 @@ async function refreshHostGrant(server: FrozenHostLoginServer, fetchFn: FetchLik
     withMcpGrantLock(server.name, async () => {
     const epoch = readMcpGrantEpoch(server.name);
     const current = await stageMcpAttempt(() => readMcpGrantTokens(server.name, server.url));
-    if (current?.refreshToken === undefined) throw new StageMcpGrantError("needs_auth");
+    if (current?.refreshToken === undefined || isMcpReconnectNeeded(server.name)) throw new StageMcpGrantError("needs_auth");
     if (rejected !== undefined && current.accessToken !== rejected) return;
-    const allowed = await stageMcpAttempt(() => mcpGrantRefreshAllowed(server.name, server.url));
+    const allowed = await stageMcpAttempt(() => mcpGrantRefreshAllowed(server.name, server.url, server.headers));
     if (allowed !== "ok") throw new StageMcpGrantError(allowed);
     const bundle = await stageMcpAttempt(() => loadMcpOAuthAdapter());
     const provider = new bundle.McpOAuthProvider(
       server.name,
       server.url,
-      {},
+      // A pre-registered client's id and secret come from the entry, not from the store.
+      bundle.flow.extractOAuthConfig({ ...(server.oauth ? { oauth: server.oauth } : {}) }),
       { onRedirect: async () => { throw new StageMcpGrantError("needs_auth"); } },
       { credentialStore: "encrypted-file" },
     );
+    await stageMcpAttempt(() => rememberMcpRefreshToken(server.name, server.url));
     try {
       const result = await stageMcpAttempt(() => auth(provider, { serverUrl: server.url, fetchFn }));
       if (result !== "AUTHORIZED") throw new StageMcpGrantError("needs_auth");
@@ -283,16 +293,38 @@ function failureFrom(error: unknown): { ok: false; code: string; message: string
   return failed("connect_failed", "connect_failed");
 }
 
+function requiredScope(error: unknown): string | undefined {
+  for (let value = error; typeof value === "object" && value !== null; value = (value as { cause?: unknown }).cause) {
+    if (value instanceof InsufficientScopeError) return value.requiredScope;
+  }
+  return undefined;
+}
+
+/** `failureFrom`, naming what a person has to do about a dead grant or a missing scope. */
+async function serverFailure(
+  { name, url }: FrozenHostLoginServer,
+  error: unknown,
+): Promise<{ ok: false; code: string; message: string }> {
+  const view = failureFrom(error);
+  if (view.code === "insufficient_scope") {
+    await stageMcpAttempt(() => noteMcpInsufficientScope(name, url, requiredScope(error)));
+    return failed(view.code, insufficientScopeMessage(name));
+  }
+  return isMcpReconnectNeeded(name) ? failed("needs_auth", reconnectNeededMessage(name)) : view;
+}
+
 export function refusalForStoredGrant(
-  status: "authenticated" | "expired" | "not_authenticated" | "unavailable",
+  status: McpOAuthStatus | "unavailable",
+  name = "",
 ): { ok: false; code: string; message: string } | undefined {
+  if (status === "reconnect_needed") return failed("needs_auth", reconnectNeededMessage(name));
   if (status === "unavailable") return failed("connect_failed", "connect_failed");
   if (status === "not_authenticated") return failed("needs_auth", "needs_auth");
   return undefined;
 }
 
 async function requireStoredGrant(name: string): Promise<{ ok: false; code: string; message: string } | undefined> {
-  return refusalForStoredGrant(await stageMcpAttempt(() => mcpStoredGrantStatus(name)));
+  return refusalForStoredGrant(await stageMcpAttempt(() => mcpStoredGrantStatus(name)), name);
 }
 
 async function withHostClient<T>(
@@ -345,7 +377,7 @@ async function hostLoginList(
     );
   } catch (err) {
     if (signal.aborted) return cancelled();
-    return failureFrom(err);
+    return await stageMcpAttempt(() => serverFailure(server, err));
   }
 }
 
@@ -378,7 +410,7 @@ async function hostLoginCall(
     );
   } catch (err) {
     if (signal.aborted) return cancelled();
-    return failureFrom(err);
+    return await stageMcpAttempt(() => serverFailure(server, err));
   }
 }
 

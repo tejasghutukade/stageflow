@@ -234,12 +234,17 @@ export function isSignedIn(oauth: McpOAuthStatus | undefined): boolean {
   return oauth === "authenticated";
 }
 
-/** Sign in is offered for remote servers that asked for it (probe said so, or a stored token expired). */
+/** The authorization server refused the stored sign-in; only signing in again helps. */
+export function needsReconnect(oauth: McpOAuthStatus | undefined): boolean {
+  return oauth === "reconnect_needed";
+}
+
+/** Sign in is offered for remote servers that asked for it (probe said so, or a stored token expired or died). */
 export function canSignIn(
   row: { transport: "stdio" | "http"; status: ProjectMcpRowStatus },
   oauth: McpOAuthStatus | undefined,
 ): boolean {
-  return row.transport === "http" && !isSignedIn(oauth) && (row.status === "needs_auth" || oauth === "expired");
+  return row.transport === "http" && !isSignedIn(oauth) && (row.status === "needs_auth" || oauth === "expired" || needsReconnect(oauth));
 }
 
 export type SecretRowLabel = "stored" | "set on the Host" | "missing";

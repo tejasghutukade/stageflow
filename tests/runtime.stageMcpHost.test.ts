@@ -828,7 +828,8 @@ describe("stage MCP grant", () => {
       hits.mode = "refresh-list";
       await storeGrant("wonder", url, "at-old", "rt-old");
       freezeHostLoginServers(hostLoginAttemptKey({ runId: "run-refresh-ok", stageId: "inventory", attempt: 1 }), [
-        { name: "wonder", url },
+        // The stored grant names no client, and a refresh never registers one.
+        { name: "wonder", url, oauth: { clientId: "preset-client" } },
       ]);
       const runWs = await mkdtemp(path.join(tmpdir(), "sf-stage-mcp-refresh-"));
       const result = await new PiAgentAdapter().runStage(stageInput(runWs, "run-refresh-ok", { mcp: ["wonder"] }));
