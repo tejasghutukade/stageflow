@@ -9,7 +9,7 @@ import {
   type ArtifactStatus,
 } from "./record.js";
 import { assertArtifactId } from "./keys.js";
-import { parseOwnerKey } from "./owners.js";
+import { asciiLowerCase, parseOwnerKey } from "./owners.js";
 import { ARTIFACT_TAG_PATTERN } from "./limits.js";
 import { canonicalProjectWireId } from "./projectScope.js";
 import { ftsMatchExpression } from "./search.js";
@@ -179,7 +179,7 @@ export function parseArtifactLiveFilter(raw: string | null): boolean | undefined
 function parseOwnerFilter(owner: string): ArtifactOwnerFilter {
   const parsed = parseOwnerKey(owner);
   if (parsed) return { mode: "owner", owner: parsed };
-  return { mode: "substring", value: owner.toLowerCase() };
+  return { mode: "substring", value: asciiLowerCase(owner) };
 }
 
 export function parseArtifactScope(raw: string | null): "project" | "session" | undefined {
