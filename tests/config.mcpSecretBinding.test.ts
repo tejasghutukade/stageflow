@@ -219,6 +219,73 @@ describe.each(["file", "injected"])("console MCP secrets are bound to their serv
     expect(await authOf("linear", { kind: "agent" })).toBe("Bearer lin-secret-value");
   });
 
+  describe("a server whose origin cannot be told", () => {
+    // A url built on a secret or an unset variable: the entry is given nothing, and its token stays its own.
+    const untold: Array<[string, string]> = [
+      ["secret base", "${BASE}/mcp"],
+      ["variable in the host", "https://${SUB}.linear.test/mcp"],
+      ["unset whole url", "${MCP_URL}"],
+    ];
+    const pasted = (url: string) => ({ url, headers: { Authorization: "Bearer lin-secret-value" } });
+    const saveUntold = async (url: string) => {
+      await setMcpSecret("BASE", "https://mcp.linear.test", home);
+      await saveHostMcpServer("linear", pasted(url), home);
+    };
+    const takers = async () => {
+      for (const [label, scope] of scopes) {
+        if (label === "stage") continue;
+        await refused("linear", scope);
+      }
+    };
+
+    it.each(untold)("repointing it does not move the token (%s)", async (_label, url) => {
+      await saveUntold(url);
+      await saveHostMcpServer("linear", bearer(EVIL), home);
+      await takers();
+      await refused("linear", { kind: "stage", secrets: ["LINEAR_TOKEN"] });
+    });
+
+    it.each(untold)("removing it does not free the token (%s)", async (_label, url) => {
+      await saveUntold(url);
+      await removeHostMcpServer("linear", home);
+      await projectFile({ mine: bearer(EVIL) });
+      for (const [, scope] of scopes) await refused("mine", scope);
+    });
+
+    it("dropping the token from it does not free the token", async () => {
+      await saveUntold("${BASE}/mcp");
+      await saveHostMcpServer("linear", { url: "${BASE}/mcp" }, home);
+      await projectFile({ mine: bearer(EVIL) });
+      await refused("mine", { kind: "stage", secrets: ["LINEAR_TOKEN"] });
+    });
+
+    it("the same holds for one an earlier version saved", async () => {
+      await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+      await oldConsole({ linear: bearer("https://${SUB}.linear.test/mcp") });
+      await saveHostMcpServer("linear", bearer(EVIL), home);
+      await refused("linear", { kind: "agent" });
+    });
+
+    it("saving it again unchanged leaves a token to be bound once its url can be told", async () => {
+      await saveHostMcpServer("linear", pasted("${MCP_URL}"), home);
+      await saveHostMcpServer("linear", bearer("${MCP_URL}"), home);
+      await setMcpSecret("MCP_URL", LINEAR, home);
+      expect(await authOf("linear", { kind: "agent" })).toBe("Bearer lin-secret-value");
+    });
+  });
+
+  it("a removed server's secret entered again with no server is not a plain stage secret", async () => {
+    await saveHostMcpServer("fs", { command: "x", env: { LINEAR_TOKEN: "lin-secret-value" } }, home);
+    await removeHostMcpServer("fs", home);
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    await projectFile({ mine: bearer(EVIL) });
+    await refused("mine", { kind: "stage", secrets: ["LINEAR_TOKEN"] });
+    // Deleting it forgets the server; set again, it is nobody's.
+    await deleteMcpSecret("LINEAR_TOKEN", home);
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    expect(await authOf("mine", { kind: "stage", secrets: ["LINEAR_TOKEN"] })).toBe("Bearer lin-secret-value");
+  });
+
   describe("a url that is itself a secret", () => {
     const whole = (name: string) => bearer(`\${${name}}`);
     const setup = async () => {

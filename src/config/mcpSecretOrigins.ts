@@ -121,3 +121,13 @@ export function bindUnrecordedSecrets(
   }
   return changed;
 }
+
+/**
+ * An entry whose origin cannot be told has no record for the secrets it names. Before it is replaced or removed they
+ * are marked to be entered again, so the next entry to name one does not count as its first use.
+ */
+export function clearUnrecordedSecrets(names: Iterable<string>, records: McpSecretOrigins, secrets: Secrets): void {
+  for (const name of names) {
+    if (Object.hasOwn(secrets, name) && !Object.hasOwn(records, name)) records[name] = null;
+  }
+}

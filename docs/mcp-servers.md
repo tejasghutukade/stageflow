@@ -69,6 +69,7 @@ A console secret is bound to the server it was saved for. Stageflow records the 
 - A secret placeholder may not make up part of a URL's host or port.
 - A secret saved before 0.73.89, or set before its server was saved, is bound on first use to the console entries that name it, when they all have one origin. When they disagree it must be entered again. When no console entry names it, agents and Check do not use it.
 - When servers on different origins name one secret (an earlier version reused one name for the same pasted token), paste the token into each server and save it: each then has its own secret where needed. Or remove or change all but one of them and enter the secret again.
+- A server whose origin cannot be told (its host is a secret or an unset variable, or its whole `url` is not set) is given no secret. Saving it with another `url`, or without the placeholder, or removing it, means the secrets it named must be entered again.
 - Removing a `command` server, or one whose whole `url` is a secret, clears its bindings: a new server of the same name needs the secret entered again. So does giving a URL secret a value on another origin, for the other secrets of that server.
 - The record is kept as `secretOrigins` beside the server list in `mcp/.mcp.json` (or in the embedder's config store).
 
@@ -84,7 +85,7 @@ A console secret is bound to the server it was saved for. Stageflow records the 
 
 Where a console secret may fill a placeholder, it **wins** over a Host environment variable of the same name.
 
-A secret that belongs to no console server (none names it, and none ever did) is a plain stage secret: a stage that lists it under `secrets:` can fill a project `.mcp.json` entry with it.
+A secret that belongs to no console server (none names it, and none has since it was last deleted) is a plain stage secret: a stage that lists it under `secrets:` can fill a project `.mcp.json` entry with it. Entering a removed server's secret again does not make it one; delete it first, then set it.
 
 `STAGEFLOW_MCP_ENV_ALLOW` is a comma-separated list of exact variable names (`-e STAGEFLOW_MCP_ENV_ALLOW=NOTION_KEY,GITHUB_PAT`). It is the only way the Host's own environment reaches an agent's or probe's MCP servers. Control tokens can never be listed. It is also what lets a provider or cloud credential name be used as a placeholder.
 

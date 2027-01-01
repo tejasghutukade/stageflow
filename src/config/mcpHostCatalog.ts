@@ -9,6 +9,7 @@ import { KeyedMutex } from "../effect/keyedMutex.js";
 import { runEffect } from "../effect/runEffect.js";
 import {
   bindUnrecordedSecrets,
+  clearUnrecordedSecrets,
   isBoundToServerName,
   mcpEntryOrigin,
   mcpSecretReferences,
@@ -523,7 +524,13 @@ async function saveServerLocked(
     const previous = servers[name];
     if (previous === undefined) return;
     const before = mcpEntryOrigin(name, previous, secrets, env);
-    if (before === undefined || before === mcpEntryOrigin(name, entry, secrets, env)) return;
+    if (before === undefined) {
+      // Saved again with the same url, what it still names can be bound once that url can be told.
+      const kept = entry.url === previous.url ? mcpSecretReferences(entry) : new Set<string>();
+      clearUnrecordedSecrets([...mcpSecretReferences(previous)].filter((n) => !kept.has(n)), records, secrets);
+      return;
+    }
+    if (before === mcpEntryOrigin(name, entry, secrets, env)) return;
     const others = Object.fromEntries(Object.entries(servers).filter(([other]) => other !== name));
     for (const secretName of mcpSecretReferences(previous)) {
       if (records[secretName] !== before || originsNaming(secretName, others, secrets, env).has(before)) continue;
@@ -609,6 +616,7 @@ export async function removeHostMcpServer(
   return changeHostMcpServers(home, owner, (servers, records) => {
     if (!Object.hasOwn(servers, name)) return false;
     bindUnrecordedSecrets(servers, records, secrets, bindingEnv(owner));
+    clearUnrecordedSecrets(mcpSecretReferences(servers[name]!), records, secrets);
     delete servers[name];
     for (const [secretName, record] of Object.entries(records)) {
       if (record !== null && isBoundToServerName(record, name)) records[secretName] = null;
@@ -730,7 +738,8 @@ function enterSecretAgain(
   // Servers that disagree: it stays to be entered again, once only one origin names it.
   if (others.length > 0) records[name] = null;
   else if (origin !== undefined) records[name] = origin;
-  else if (record === null) delete records[name];
+  // No server names it: one did, so it does not become a plain stage secret.
+  else if (record === null && naming.size > 0) delete records[name];
   else return false;
   return true;
 }
