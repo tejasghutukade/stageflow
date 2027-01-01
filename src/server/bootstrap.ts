@@ -175,6 +175,7 @@ import { createPostHogTelemetrySink } from "../telemetry/posthogSink.js";
 import type { TelemetrySink } from "../telemetry/sink.js";
 import { UpdateService, type UpdateServiceDeps } from "../update/updateService.js";
 import { drainFromRunManager, type UpdateDrain } from "../update/runManagerDrain.js";
+import { resolveStageHeartbeatMs, startStageHeartbeat } from "../runtime/stageHeartbeat.js";
 import {
   createLivePreflightReaders,
   createLivePreflightSignals,
@@ -351,6 +352,7 @@ export type StageflowHostBootstrap = {
   /** Periodic retention GC handle when enabled; already `.unref()`'d. */
   gcInterval?: NodeJS.Timeout;
   stopGcInterval: () => void;
+  stopStageHeartbeat: () => void;
   workspaceCatalog?: WorkspaceProvisionResult;
   /** Stops the schedule-trigger tick loop started at boot. */
   stopScheduleSource: () => void;
@@ -698,6 +700,7 @@ async function bootstrapAsHost(
         close: async () => {},
       },
       stopGcInterval: () => {},
+      stopStageHeartbeat: () => {},
       stopScheduleSource: () => {},
       stopGithubPollSource: () => {},
       stopTimerDriver: async () => {},
@@ -1042,6 +1045,13 @@ async function bootstrapAsHost(
     if (gcInterval !== undefined) clearInterval(gcInterval);
   };
   startup.add(() => stopGcInterval());
+  const stopStageHeartbeat = startStageHeartbeat({
+    intervalMs: resolveStageHeartbeatMs(env),
+    store,
+    activeRuns: () => manager.getActiveRunIds(),
+    logger: rootLogger,
+  });
+  startup.add(() => stopStageHeartbeat());
 
   const timerStore =
     options.timerStore ?? (sqliteConnection ? new SqliteTimerStore(sqliteConnection) : new MemoryTimerStore());
@@ -1415,6 +1425,7 @@ async function bootstrapAsHost(
     ...(providerBoot !== undefined ? { providerBoot } : {}),
     ...(gcInterval !== undefined ? { gcInterval } : {}),
     stopGcInterval,
+    stopStageHeartbeat,
     stopScheduleSource,
     stopGithubPollSource,
     stopTimerDriver,

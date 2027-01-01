@@ -385,6 +385,7 @@ export async function createHttpHost(
   server.on("close", () => {
     stopArtifactSearchRepair();
     boot.stopGcInterval();
+    boot.stopStageHeartbeat();
     boot.stopScheduleSource();
     boot.stopGithubPollSource();
     void boot.stopTimerDriver();
