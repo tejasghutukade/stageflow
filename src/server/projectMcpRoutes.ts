@@ -305,7 +305,7 @@ async function handleRoutes(
         return true;
       }
       if (method === "DELETE" && !action) {
-        const outcome = await removeMcpOAuth(name, projectRoot);
+        const outcome = await removeMcpOAuth(name, projectRoot, { keepWiderScope: true });
         json(res, 200, { name, status: "not_authenticated", ...outcome });
         return true;
       }

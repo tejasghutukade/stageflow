@@ -1190,13 +1190,18 @@ export async function signOutMcpGrant(name: string, projectRoot?: string): Promi
     : { revocation: "failed", message: `Signed out here, but the server did not confirm the revocation. ${atProvider}` };
 }
 
-export async function removeMcpOAuth(name: string, projectRoot?: string): Promise<McpRevocation> {
+export async function removeMcpOAuth(
+  name: string,
+  projectRoot?: string,
+  /** Sign out, with the server staying: the wider access it asked for is asked for at the next sign-in. */
+  { keepWiderScope = false }: { keepWiderScope?: boolean } = {},
+): Promise<McpRevocation> {
   assertOwnsSignIns();
   await checkKnown(name, projectRoot);
-  if (mcpSignInsInStore()) return signOutStored(name, projectRoot, true);
+  if (mcpSignInsInStore()) return signOutStored(name, projectRoot, !keepWiderScope);
   prepare();
   const outcome = await signOutMcpGrant(name, projectRoot);
-  removeIfPresent(widerScopePath(name));
+  if (!keepWiderScope) removeIfPresent(widerScopePath(name));
   try {
     const flow = await loadFlow();
     await flow.removeAuth(name, STORAGE);

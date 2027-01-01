@@ -94,6 +94,9 @@ const WAIT_MS = 45_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /** Errors after which the authorization server will not honour the grant again. */
+/** Tries at saving what a token request issued. */
+const SAVE_ATTEMPTS = 4;
+
 const DEAD_GRANT_ERRORS = new Set(["invalid_grant", "invalid_client", "unauthorized_client"]);
 
 const RESERVED_PARAMS = new Set([
@@ -430,7 +433,7 @@ export function createStoredSignIns(options: StoredSignInsOptions) {
     }
     // A refresh keeps what it does not answer; a client credentials grant is a new one.
     const tokens = grantTokens(body, machine ? undefined : record.tokens);
-    const stored = await finish(name, lease, (rest) => {
+    const saved = (rest: McpGrantRecord): McpGrantRecord => {
       const { dead: _dead, ...kept } = rest;
       return {
         ...kept,
@@ -443,7 +446,17 @@ export function createStoredSignIns(options: StoredSignInsOptions) {
           ...(config.clientId !== undefined ? { clientId: config.clientId } : {}),
         },
       };
-    });
+    };
+    // The old refresh token is spent, so one failed write or key read must not lose the new one.
+    let stored: Awaited<ReturnType<typeof finish>> | undefined;
+    for (let attempt = 1; stored === undefined; attempt += 1) {
+      try {
+        stored = await finish(name, lease, saved);
+      } catch (error) {
+        if (attempt >= SAVE_ATTEMPTS) throw error;
+        await new Promise((resolve) => setTimeout(resolve, attempt * 100));
+      }
+    }
     if (stored.written) return "ok";
     // Signed out, or signed in again, while the request ran: what it issued is not kept.
     await revokeIssued(stored.record, binding?.revocationEndpoint ?? target.revocationEndpoint, client, tokens);

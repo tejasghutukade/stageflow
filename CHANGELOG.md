@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `mcp` secrets named `STAGEFLOW_MCP_GRANT_KEY_*` are reserved: they are not listed, set, deleted or filled into an entry through the console, and no stage can declare one. ([#397](https://github.com/tejasghutukade/stageflow/issues/397))
 
+### Fixed
+- The console's **Sign out** keeps the wider access a server asked for, so the next sign-in requests it.
+
 ## [0.73.94] - 2027-01-01
 
 ### Security

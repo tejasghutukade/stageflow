@@ -142,6 +142,20 @@ describe("a refresh", () => {
     expect(await token()).toBe("refreshed-access-token-value");
   });
 
+  it("keeps the rotated token when saving it fails once", async () => {
+    await signIn();
+    const put = grants.put.bind(grants);
+    let writes = 0;
+    // The first write takes the lease; the second saves what was issued.
+    vi.spyOn(grants, "put").mockImplementation(async (...args) => {
+      if ((writes += 1) === 2) throw new Error("store unavailable");
+      return put(...args);
+    });
+    expect(await refresh()).toBe("ok");
+    expect(await token()).toBe("refreshed-access-token-value");
+    expect(sent("/token").filter((form) => form.get("grant_type") === "refresh_token")).toHaveLength(1);
+  });
+
   it("does not undo a sign-out, and what it was issued is revoked", async () => {
     await signIn();
     server.auth.refreshDelayMs = 300;

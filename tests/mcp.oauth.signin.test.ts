@@ -376,6 +376,15 @@ describe.each(["files", "a grant store"] as const)("sign-ins in %s", (kept) => {
       await call();
     }
 
+    it("is still asked after the console's Sign out", async () => {
+      await signIn();
+      server.auth.needsScope = "write";
+      freeze();
+      await call().catch(() => undefined);
+      await removeMcpOAuth("remote", root, { keepWiderScope: true });
+      expect(await askedScope()).toContain("write");
+    });
+
     it("is not asked of another server that takes the name after a sign-out", async () => {
       await refused();
       await signOutMcpGrant("remote", root);
