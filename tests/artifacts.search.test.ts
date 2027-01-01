@@ -273,6 +273,15 @@ describe("artifact search", () => {
     }
   });
 
+  it("finds a non-ASCII capital in an expired row as it is stored", async () => {
+    const { db } = await openStore();
+    put(db, { id: "team", title: "Équipe notes", status: "expired" });
+    db.prepare("DELETE FROM artifact_fts").run();
+    expect(await titles(db, "Équipe")).toEqual(["Équipe notes"]);
+    expect(await titles(db, "équipe")).toEqual([]);
+    expect(await titles(db, "equipe")).toEqual([]);
+  });
+
   it("replaces the index on publish, and removes it on delete, expire, and hide in one transaction", async () => {
     const opened = await openStore();
     const roots = opened.roots;

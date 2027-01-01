@@ -208,14 +208,22 @@ export function ownerSearchTextSql(alias: string): string {
   return `CASE ${alias}.owner_kind ${whens} ELSE ${text(fallback)} END`;
 }
 
-/** SQL for an owner substring filter: every owner column plus each kind's filter word, lowercased. */
+/**
+ * Lowercases A to Z only, as SQLite's `lower()` does. This is the case rule of the owner substring
+ * filter: any other letter matches only in its own case.
+ */
+export function asciiLowerCase(value: string): string {
+  return value.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+}
+
+/** SQL for an owner substring filter: `ownerSubstringMatches` over `alias`. */
 export function ownerSubstringSql(alias: string, param: string): string {
   const columns = [...new Set(DESCRIPTORS.flatMap((descriptor) => descriptor.fields.map((field) => FIELD_COLUMN[field])))];
   const parts = columns.map((column) => `coalesce(${alias}.${column}, '')`);
   const words = DESCRIPTORS.filter((descriptor) => descriptor.filterWord !== undefined).map(
     (descriptor) => `CASE WHEN ${alias}.owner_kind = '${descriptor.kind}' THEN ' ${descriptor.filterWord}' ELSE '' END`,
   );
-  return `instr(lower(trim(${[parts.join(" || ' ' || "), ...words].join(" || ")})), @${param}) > 0`;
+  return `instr(lower(trim(${[parts.join(" || ' ' || "), ...words].join(" || ")})), lower(@${param})) > 0`;
 }
 
 /** SQL matching one owner's rows. Parameters are named `${paramPrefix}${field}`. */
@@ -245,20 +253,21 @@ export function artifactOwnerMatches(row: OwnerColumns, owner: ArtifactOwner): b
 
 /**
  * The text an owner substring filter searches: every owner column (empty when null), space-joined,
- * then the filter word of the row's kind (` guide`), trimmed and lowercased.
+ * then the filter word of the row's kind (` guide`), trimmed of spaces and ASCII-lowercased. The owner
+ * key (`stage:…`, `agent:…`) is not part of it.
  */
 export function ownerSubstringText(row: OwnerColumns): string {
   const columns = [...new Set(DESCRIPTORS.flatMap((descriptor) => descriptor.fields.map((field) => FIELD_COLUMN[field])))];
   const words = DESCRIPTORS.filter((descriptor) => descriptor.filterWord !== undefined && row.owner_kind === descriptor.kind).map(
     (descriptor) => ` ${descriptor.filterWord}`,
   );
-  return [columns.map((column) => row[column] ?? "").join(" "), ...words].join("").trim().toLowerCase();
+  return asciiLowerCase([columns.map((column) => row[column] ?? "").join(" "), ...words].join("").replace(/^ +| +$/g, ""));
 }
 
 /**
- * Whether an owner substring filter matches a row, case-insensitively. `ownerSubstringSql` is this rule
- * as SQL. They agree for ASCII; for other letters this folds case and SQLite's `lower()` does not (#269).
+ * Whether an owner substring filter matches a row, ignoring the case of A to Z only (`asciiLowerCase`).
+ * `ownerSubstringSql` is this rule as SQL.
  */
 export function ownerSubstringMatches(row: OwnerColumns, value: string): boolean {
-  return ownerSubstringText(row).includes(value.toLowerCase());
+  return ownerSubstringText(row).includes(asciiLowerCase(value));
 }

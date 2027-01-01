@@ -12,6 +12,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - [The data directory page](docs/data-directory.md#an-embedded-host-on-a-replaced-disk) says, for every **keep** row, which `createHost` option keeps it when the disk is replaced, or that it is not covered: `settings.json`, Workshop builds and chats and Guide chats have no store. It now lists `guide/threads/`, which `sf archive` does not include. ([#357](https://github.com/tejasghutukade/stageflow/issues/357))
 
+## [0.73.86] - 2026-12-31
+
+### Added
+- The Host logs a `stage.heartbeat` line for each running stage every 60 seconds: run id, stage id, attempt, elapsed time, last activity and the name of the tool still running, never its output or arguments. `STAGEFLOW_STAGE_HEARTBEAT_SECONDS` sets the interval (`0` turns it off). ([#208](https://github.com/tejasghutukade/stageflow/issues/208), [docs/agent-runtime.md](docs/agent-runtime.md#stage-heartbeat))
+
+### Fixed
+- With `SF_ENGINE=next`, a stage resumed by an operator answer reads as running again instead of `waiting_for_input`.
+
+## [0.73.85] - 2026-12-31
+
+### Changed
+- `MemoryArtifactStore` searches as the SQLite full-text index does: whole words with the last term as a prefix, over title, description, tags, summary, owner text and the body of the last write, ignoring case and Latin accents. It no longer matches the id or the middle of a word. ([#269](https://github.com/tejasghutukade/stageflow/issues/269))
+- `defineArtifactStoreConformance` now requires these search rules, and that a `substring` owner filter searches the owner columns only and ignores the case of A to Z only. A store that matches more, or does not search the body, now fails the suite.
+- `ownerSubstringMatches` and `ownerSubstringText` lowercase A to Z only, as SQLite does. The SQLite store folds the filter value itself the same way.
+
+### Fixed
+- `MemoryArtifactStore` no longer matches the owner key (`stage:`, `agent:`) in a `substring` owner filter.
+- An `owner` filter typed with a capital letter outside ASCII (`Équipe`) now matches that owner in the SQLite store.
+- A search for a capital letter outside ASCII (`Équipe`) now finds an expired row, and every row while the full-text index is unavailable.
+- `MemoryArtifactStore` splits and folds non-ASCII words as the SQLite full-text index does (`ё`, Hangul, Greek final sigma, `µ`, Indic vowel signs).
+
 ## [0.73.84] - 2026-12-31
 
 ### Added

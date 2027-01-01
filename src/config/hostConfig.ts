@@ -11,6 +11,7 @@ import {
   parseOpenRouterMaxTokens,
 } from "../agent/openRouterOutputCap.js";
 import { parseStageStallSeconds, STAGEFLOW_STAGE_STALL_SECONDS } from "../agent/stallWatchdog.js";
+import { parseStageHeartbeatSeconds, STAGEFLOW_STAGE_HEARTBEAT_SECONDS } from "../runtime/stageHeartbeat.js";
 
 export class HostConfigError extends Error {
   declare readonly _tag: "HostConfigError";
@@ -128,6 +129,7 @@ export const KNOWN_STAGEFLOW_ENV_KEYS = new Set<string>([
   "STAGEFLOW_AGENT_SESSION_IDLE_MINUTES",
   "STAGEFLOW_AGENT_STALL_SECONDS",
   "STAGEFLOW_STAGE_STALL_SECONDS",
+  "STAGEFLOW_STAGE_HEARTBEAT_SECONDS",
   "STAGEFLOW_AGENT_CHANNEL_LISTENERS",
   "STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS",
   "STAGEFLOW_PUBLIC_CHAT_ORIGINS",
@@ -527,6 +529,15 @@ export function loadHostConfig(options?: {
         STAGEFLOW_STAGE_STALL_SECONDS,
       );
     }
+  }
+
+  const heartbeat = env[STAGEFLOW_STAGE_HEARTBEAT_SECONDS];
+  if (heartbeat !== undefined && parseStageHeartbeatSeconds(heartbeat) === undefined) {
+    throw new HostConfigError(
+      `Invalid value for ${STAGEFLOW_STAGE_HEARTBEAT_SECONDS}: ${JSON.stringify(heartbeat)}`,
+      "config_invalid",
+      STAGEFLOW_STAGE_HEARTBEAT_SECONDS,
+    );
   }
 
   const file = loadFileLayers(

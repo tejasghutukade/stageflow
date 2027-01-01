@@ -25,7 +25,11 @@ import type { ArtifactExpiredReason, ArtifactRow, ArtifactStatus } from "./recor
 export type ArtifactListSort = "updated" | "title" | "size";
 export type ArtifactListOrder = "asc" | "desc";
 
-/** A parsed `owner` filter: one artifact owner, or a case-insensitive substring of owner text. */
+/**
+ * A parsed `owner` filter: one artifact owner, or a substring of the row's owner columns
+ * (`ownerSubstringText`: the columns space-joined, plus `guide` for the Guide; not the owner key).
+ * The substring ignores the case of A to Z only, as `ownerSubstringMatches` does: `É` and `é` differ.
+ */
 export type ArtifactOwnerFilter = { mode: "owner"; owner: ArtifactOwner } | { mode: "substring"; value: string };
 
 /**
@@ -334,13 +338,17 @@ export interface ArtifactStorePort {
    * Terms: `artifactSearchTerms(query.text)`. Operators (`AND`, `OR`, `NOT`, `NEAR`) are dropped and
    * at most 16 terms are kept. No terms at all gives `{ rows: [], total: 0 }`.
    *
-   * Matching: a row matches when every term matches it (terms are AND-ed), case-insensitively. A
-   * term matches a whole word of the row's title, description, tags, summary or owner search text
-   * (`ownerSearchText`); the last term also matches a word it is a prefix of (`rep` matches
-   * `report`). A store may match more than that: Core's in-memory store, and the SQLite store when
-   * its full-text index is unavailable, match a term anywhere in those fields and in the id; Core's
-   * SQLite index also searches the body of text artifacts. The suite checks only what every store
-   * must match, and that rows matching no term are not returned.
+   * Matching: a row matches when every term matches it (terms are AND-ed). A term matches a whole
+   * word of the row's title, description, tags, summary, owner search text (`ownerSearchText`) or the
+   * body its last write gave (`ArtifactSearchFields.body`); the last term also matches a word it is a
+   * prefix of (`rep` matches `report`). The id is not searched, and neither is the middle of a word.
+   * Words are runs of letters and digits, split and folded as FTS5 `unicode61 remove_diacritics 2`
+   * does: `_` and most marks, such as Indic vowel signs, separate them. A term of several words
+   * matches them next to each other in one field. Case and Latin accents are ignored (`cafe` matches
+   * `Café`); the accents of other scripts are not (`е` does not match `ё`).
+   * Core's SQLite store is looser for expired rows, and for every row while its full-text index is
+   * unavailable: a term then matches anywhere in those fields (no body) or in the id, ignoring the
+   * case of A to Z only: accents and the case of other letters count.
    *
    * Filters are the same as `listPage`. `total` counts every match; `rows` is the page at `offset`.
    *

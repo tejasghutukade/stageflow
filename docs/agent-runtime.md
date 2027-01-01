@@ -167,6 +167,19 @@ This tells the agent who it is talking to. It is not access control: a channel a
 - **Cost.** Each session carries its own tokens and cost; a callee's cost is on the callee's session, not added to the caller's turn.
 - **Approvals.** If the callee asks first, the caller waits, since the callee's approval is pending on the callee's session.
 
+## Stage heartbeat
+
+While a pipeline stage runs, the Host writes one `stage.heartbeat` line per interval to its log, so one long tool call does not look like a hang. It is separate from `stage.stderr`, which only shows output when a tool call ends. This is about pipeline stages, not agent turns.
+
+| Field | Value |
+|-------|-------|
+| `run_id`, `stage_id`, `attempt` | Which stage |
+| `elapsed_seconds` | Time since the attempt started |
+| `last_activity`, `last_activity_at` | Kind and time of the last stage event, such as `tool_start` |
+| `tool` | Name of the tool still running, when there is one (the oldest, when several are) |
+
+The line never carries tool output, arguments or prompts. The interval is `STAGEFLOW_STAGE_HEARTBEAT_SECONDS`: default `60`, `0` turns it off, at most `86400`. Lines stop when the stage ends, is abandoned, is cancelled, times out or waits for a person. `sf run` without a Host writes none.
+
 ## Memory and lifetime
 
 - **Idle release.** The Host drops a session's Pi session and its isolated MCP processes after **30 idle minutes** (`STAGEFLOW_AGENT_SESSION_IDLE_MINUTES`; `0` keeps them). Sessions are also released when a turn is stopped, when the agent is archived, and on shutdown. The next message reopens the session from the stored transcript.
@@ -190,6 +203,7 @@ Set on the Host (for Docker see [Docker](docker.md)). The Host refuses to start 
 |----------|---------|--------|
 | `STAGEFLOW_AGENT_SESSION_IDLE_MINUTES` | `30` | Idle time before a session's runtime is released. `0` keeps it. An empty value counts as `0`. |
 | `STAGEFLOW_AGENT_STALL_SECONDS` | `180` | Silence from the model before a turn fails. `0` turns the watchdog off. |
+| `STAGEFLOW_STAGE_HEARTBEAT_SECONDS` | `60` | How often a running pipeline stage is logged ([Stage heartbeat](#stage-heartbeat)). `0` turns it off. |
 | `STAGEFLOW_AGENT_CHANNEL_LISTENERS` | on | `0` stops the Host opening AgentMail and iMessage streams. |
 | `STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS` | `30000` | How often schedules are checked. `0` turns schedules off. |
 | `STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS` | unset | `1` lets agents use `cursor/*` models, which run Cursor's own file and shell tools beside the agent's, so grants and ask-first cannot hold. |

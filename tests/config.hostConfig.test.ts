@@ -477,3 +477,18 @@ describe("loadHostConfig", () => {
     });
   });
 });
+
+describe("STAGEFLOW_STAGE_HEARTBEAT_SECONDS", () => {
+  it("accepts whole seconds up to a day and rejects anything else", () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "sf-heartbeat-config-"));
+    for (const value of ["0", "30", "86400"]) {
+      expect(() => loadHostConfig({ homeDir: home, env: { STAGEFLOW_STAGE_HEARTBEAT_SECONDS: value } })).not.toThrow();
+    }
+    for (const value of ["", "-1", "1.5", "soon", "86401"]) {
+      expect(() => loadHostConfig({ homeDir: home, env: { STAGEFLOW_STAGE_HEARTBEAT_SECONDS: value } })).toThrow(
+        /STAGEFLOW_STAGE_HEARTBEAT_SECONDS/,
+      );
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+});

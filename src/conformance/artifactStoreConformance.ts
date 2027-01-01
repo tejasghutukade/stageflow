@@ -226,6 +226,83 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
       expect(kept).toMatchObject({ scope: "session", expires_at: "2026-11-14T12:00:00.000Z" });
     });
 
+    it("filters by owner substring over the owner columns only, folding ASCII case only", async () => {
+      const { store, seed } = await create();
+      const rows: Array<[string, Partial<MemoryArtifactInput>]> = [
+        ["stage", {}],
+        ["agent", { owner_kind: "agent", owner_pipeline: null, owner_stage: null, owner_agent: "Équipe" }],
+        ["guide", { owner_kind: "guide", owner_pipeline: null, owner_stage: null }],
+      ];
+      for (const [id, extra] of rows) {
+        await seed({ owner: LOCAL_OWNER, artifact: artifactRow(id, id, { title: "needle", ...extra }), versions: [versionRow(id, 1)] });
+      }
+      const ids = async (value: string) => {
+        const owner = { mode: "substring" as const, value };
+        const listed = (await listIds(store, LOCAL_OWNER, { owner })).sort();
+        const found = await store.search(LOCAL_OWNER, { text: "needle", owner, limit: 10, offset: 0 });
+        expect(found.rows.map((row) => row.id).sort(), value).toEqual(listed);
+        return listed;
+      };
+      expect(await ids("sales report")).toEqual(["stage"]);
+      expect(await ids("SALES")).toEqual(["stage"]);
+      expect(await ids("guide")).toEqual(["guide"]);
+      // The owner key is not searched.
+      expect(await ids("stage:")).toEqual([]);
+      expect(await ids("agent:")).toEqual([]);
+      // A letter outside ASCII matches only in its own case.
+      expect(await ids("Équipe")).toEqual(["agent"]);
+      expect(await ids("ÉQUIPE")).toEqual(["agent"]);
+      expect(await ids("équipe")).toEqual([]);
+    });
+
+    it("searches whole words only, folding case and Latin accents, and never the id", async () => {
+      const { store, seed } = await create();
+      const rows: Array<[string, Partial<MemoryArtifactInput>]> = [
+        ["zebraid", { title: "plain" }],
+        ["words", { title: "Quarterly revenue_rollout" }],
+        ["accents", { title: "Café ÜBER Ёлка" }],
+      ];
+      for (const [id, extra] of rows) {
+        await seed({ owner: LOCAL_OWNER, artifact: artifactRow(id, id, extra), versions: [versionRow(id, 1)] });
+      }
+      const ids = async (text: string) => (await store.search(LOCAL_OWNER, { text, limit: 10, offset: 0 })).rows.map((row) => row.id).sort();
+      expect(await ids("zebraid")).toEqual([]);
+      expect(await ids("venue")).toEqual([]);
+      expect(await ids("quart revenue")).toEqual([]);
+      expect(await ids("revenue quart")).toEqual(["words"]);
+      expect(await ids("rollout")).toEqual(["words"]);
+      expect(await ids("revenue_roll")).toEqual(["words"]);
+      expect(await ids("rollout_revenue")).toEqual([]);
+      expect(await ids("cafe uber")).toEqual(["accents"]);
+      expect(await ids("CAFÉ")).toEqual(["accents"]);
+      expect(await ids("ёлка")).toEqual(["accents"]);
+    });
+
+    it("searches the body a publish gives it", async () => {
+      const { store } = await create();
+      const row = { title: "Doc", description: null, tagsJson: "[]", summary: null, scope: "project" as const, expiresAt: null, now: NOW };
+      const search = { title: "Doc", description: null, tagsJson: "[]", summary: null, ownerText: "stage:sales:report sales report", projectRootId: PROJECT, kind: "static.markdown", body: "first bodyword" };
+      await store.commitVersion(LOCAL_OWNER, {
+        storageKey: "body1",
+        version: 1,
+        id: "doc",
+        projectRootId: PROJECT,
+        ownerColumns: { owner_kind: "stage", owner_pipeline: "sales", owner_stage: "report", owner_agent: null },
+        kind: "static.markdown",
+        row,
+        provenance: { source: "api", sourceRunId: null, sourceStageId: null, sourceAttempt: null, sourceSessionId: null, hidden: 0 },
+        versionRow: { contentType: "text/markdown", sizeBytes: 5, contentHash: "hash-1", manifestJson: "{}", relativePath: "body.md" },
+        attempt: null,
+        search,
+        liveBindings: null,
+      });
+      const total = async (text: string) => (await store.search(LOCAL_OWNER, { text, limit: 10, offset: 0 })).total;
+      expect(await total("bodyword")).toBe(1);
+      await store.republishUnchanged(LOCAL_OWNER, { storageKey: "body1", version: 1, row, attempt: null, search: { ...search, body: "second otherword" } });
+      expect(await total("otherword")).toBe(1);
+      expect(await total("bodyword")).toBe(0);
+    });
+
     it("pages a list by keyset in each sort order", async () => {
       const { store, seed } = await create();
       const rows = [

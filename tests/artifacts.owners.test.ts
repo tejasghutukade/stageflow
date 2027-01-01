@@ -67,7 +67,7 @@ describe("artifact owner registry", () => {
     });
     expect(ownerMatchSql(SAMPLES.guide)).toEqual({ sql: "owner_kind = 'guide'", params: {} });
     expect(ownerSubstringSql("a", "owner_sub")).toBe(
-      "instr(lower(trim(coalesce(a.owner_pipeline, '') || ' ' || coalesce(a.owner_stage, '') || ' ' || coalesce(a.owner_agent, '') || CASE WHEN a.owner_kind = 'guide' THEN ' guide' ELSE '' END)), @owner_sub) > 0",
+      "instr(lower(trim(coalesce(a.owner_pipeline, '') || ' ' || coalesce(a.owner_stage, '') || ' ' || coalesce(a.owner_agent, '') || CASE WHEN a.owner_kind = 'guide' THEN ' guide' ELSE '' END)), lower(@owner_sub)) > 0",
     );
     expect(ownerSearchTextSql("a")).toBe(
       "CASE a.owner_kind WHEN 'agent' THEN 'agent:' || COALESCE(a.owner_agent, '') || ' ' || COALESCE(a.owner_agent, '') WHEN 'guide' THEN 'guide' ELSE 'stage:' || COALESCE(a.owner_pipeline, '') || ':' || COALESCE(a.owner_stage, '') || ' ' || COALESCE(a.owner_pipeline, '') || ' ' || COALESCE(a.owner_stage, '') END",
@@ -85,6 +85,8 @@ describe("artifact owner registry", () => {
         { owner_kind: "stage", owner_pipeline: "Sales", owner_stage: null, owner_agent: null },
         { owner_kind: "agent", owner_pipeline: "sales", owner_stage: null, owner_agent: "helper" },
         { owner_kind: "mystery", owner_pipeline: "sales", owner_stage: "summarize", owner_agent: null },
+        { owner_kind: "agent", owner_pipeline: null, owner_stage: null, owner_agent: "Équipe" },
+        { owner_kind: "agent", owner_pipeline: null, owner_stage: null, owner_agent: "\u00a0padded" },
       ];
       const insert = db.prepare(`INSERT INTO a VALUES (@owner_kind, @owner_pipeline, @owner_stage, @owner_agent)`);
       for (const row of rows) insert.run(row);
@@ -98,7 +100,7 @@ describe("artifact owner registry", () => {
         expect(stored.filter((row) => artifactOwnerMatches(row, owner)).map((row) => row.id)).toEqual(sqlIds);
       }
 
-      for (const value of ["sales", "help", "guide", "summarize", "", "sales summarize", "zzz"]) {
+      for (const value of ["sales", "help", "guide", "summarize", "", "sales summarize", "zzz", "SALES", "Équipe", "équipe", "ÉQUIPE", "\u00a0padded"]) {
         const sqlIds = (
           db.prepare(`SELECT rowid AS id FROM a WHERE ${ownerSubstringSql("a", "owner_sub")} ORDER BY rowid`).all({ owner_sub: value }) as Array<{
             id: number;

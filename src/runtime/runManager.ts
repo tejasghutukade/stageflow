@@ -734,6 +734,14 @@ export class RunManager {
     return [...this.active.keys()];
   }
 
+  /**
+   * Runs that may have a running stage: the active ones, and next-engine runs an operator action woke,
+   * which are not in the active list.
+   */
+  getRunIdsWithLiveStages(): string[] {
+    return [...new Set([...this.active.keys(), ...this.nextEngine.drivingRunIds()])];
+  }
+
   getActiveStageProcessList(): ReturnType<StageProcessLauncher["getActiveStageProcesses"]> {
     return this.stageProcessLauncher?.getActiveStageProcesses() ?? [];
   }
