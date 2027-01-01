@@ -856,7 +856,7 @@ function stringHeaders(entry: ResolvedMcpServerConfig): Record<string, string> {
  * so a server never signed in to is not reported ready.
  */
 async function signsIn(name: string, url: string, entry: ResolvedMcpServerConfig): Promise<boolean> {
-  if ((await mcpStoredGrantStatus(name)) !== "not_authenticated") return true;
+  if ((await mcpStoredGrantStatus(name, url)) !== "not_authenticated") return true;
   const headers = stringHeaders(entry);
   // The server cannot be asked without the header a command makes, so only a declared sign-in counts.
   if (isPlainObject(entry.headers) && Object.values(entry.headers).some(isCommandValue)) {

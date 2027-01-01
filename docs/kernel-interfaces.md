@@ -24,6 +24,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |
 | `RunQueue` | `LocalRunQueue` | `QueueEntry`, `ClaimedEntry`, `ReleaseOutcome` |
 | `HostConfigStore` | `MemoryHostConfigStore` | `HostConfigKey`, `HostConfigStoreError` (since 0.73.73): channel connections, A2A configuration, console MCP servers and email accounts, one text per owner and key ([Embedding a Host: Host configuration](embedding-a-host.md#host-configuration)) |
+| `McpGrantStore` | `MemoryMcpGrantStore` | `McpGrantStoreError` (since 0.73.95): MCP sign-ins and pending sign-ins, one opaque text per owner and server name, replaced by compare-and-set |
 | `SendLedgerStore` | `MemorySendLedgerStore` | `SendKey`, `SendRecord`, `SendReservation`, `SendOutcome`, `SendLedgerStoreError`, `sendRecordPrunable` (since 0.73.75): channel and email sends, so nothing is sent twice ([Embedding a Host: Sends and mailbox progress](embedding-a-host.md#sends-and-mailbox-progress)) |
 | `MailboxStore` | `MemoryMailboxStore` | `MailboxStoreError` (since 0.73.75): how far each mailbox was read, one text per owner and project |
 | `DraftStorePort` | `MemoryDraftStore`; `createFileDraftStore` is the files a local Host keeps | `DraftKind`, `DraftRecord` (since 0.73.90): Workshop chats and drafts, Guide threads and owners' preferences, one record per owner, kind and id ([Embedding a Host](embedding-a-host.md)) |
@@ -220,6 +221,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineEmailTriggerStoreConformance` | `EmailTriggerStorePort`: rules, an evaluation recorded once with its dispatches, handled keys and owner isolation (since 0.73.63) |
 | `defineEvalStoreConformance` | `EvalStoreFixture`: the store plus an optional `dispose`. Covers run numbering, progress and finish, results with grades, reviews and tags, grader versions, labels and calibrations, failure suggestions, the delete cascade, owner isolation and the owner listing Host maintenance uses |
 | `defineHostConfigStoreConformance` | `HostConfigStoreFixture`: the store, two owners (`owner`, `otherOwner`), a `projectKey` for `email-accounts:`, plus an optional `dispose`. Covers every key, exact text up to 256 KB, the conflict of a stale `expected`, concurrent writers, delete and owner isolation (since 0.73.73) |
+| `defineMcpGrantStoreConformance` | `McpGrantStoreFixture`: the store, two owners (`owner`, `otherOwner`), plus an optional `dispose` |
 | `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on. Covers admission, replay, rollback, owner isolation and overlapping calls ([Build an identity store](#build-an-identity-store)) |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
 | `defineMailboxStoreConformance` | `MailboxStoreFixture`: the store, two owners (`owner`, `otherOwner`), two scopes (`scope`, `otherScope`), plus an optional `dispose`. Covers exact text, the conflict of a stale `expected`, concurrent writers and isolation (since 0.73.75) |

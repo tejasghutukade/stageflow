@@ -139,8 +139,14 @@ function copyDefined(
   }
 }
 
+/**
+ * `mcp` secrets the Host makes to encrypt stored MCP sign-ins (`stores.mcpGrants`). Never listed, filled into an entry,
+ * granted to a stage or changed through the console.
+ */
+export const MCP_GRANT_KEY_PREFIX = "STAGEFLOW_MCP_GRANT_KEY_";
+
 export function isForeverDeniedSecret(name: string): boolean {
-  if (FOREVER_DENIED_SECRET_NAMES.has(name)) return true;
+  if (FOREVER_DENIED_SECRET_NAMES.has(name) || name.startsWith(MCP_GRANT_KEY_PREFIX)) return true;
   return name.startsWith("STAGEFLOW_CONTROL_TOKEN_");
 }
 

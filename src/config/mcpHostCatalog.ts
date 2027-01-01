@@ -19,7 +19,7 @@ import {
 import { getRequestOwner, isConfinedOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { globalStageflowHome } from "../project/globalHome.js";
-import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
+import { isForeverDeniedSecret, isProviderOrCloudName, MCP_GRANT_KEY_PREFIX } from "../runtime/stageEnvironment.js";
 import {
   mcpSecretsFilePath,
 } from "../secrets/fileSecretSource.js";
@@ -654,6 +654,7 @@ export async function readMcpSecrets(
     async (call) => {
       const out: Record<string, string> = {};
       for (const name of await call.secrets.list(call.owner, "mcp")) {
+        if (name.startsWith(MCP_GRANT_KEY_PREFIX)) continue;
         const value = await call.secrets.get(call.owner, "mcp", name);
         // Deleted between the list and the read.
         if (value !== undefined) out[name] = value;
@@ -749,6 +750,7 @@ export async function deleteMcpSecret(
   home: string = globalStageflowHome(),
   source?: SecretSource,
 ): Promise<boolean> {
+  if (name.startsWith(MCP_GRANT_KEY_PREFIX)) return false;
   return withCatalogLock(home, async (owner) => {
     await bindBeforeSecretChange(home, owner, source);
     const deleted = await changeMcpSecrets(
@@ -777,5 +779,6 @@ export async function listMcpSecretNames(
   home: string = globalStageflowHome(),
   source?: SecretSource,
 ): Promise<string[]> {
-  return (await readableMcpSecrets(home, ({ secrets, owner }) => secrets.list(owner, "mcp"), source)).sort();
+  const names = await readableMcpSecrets(home, ({ secrets, owner }) => secrets.list(owner, "mcp"), source);
+  return names.filter((name) => !name.startsWith(MCP_GRANT_KEY_PREFIX)).sort();
 }

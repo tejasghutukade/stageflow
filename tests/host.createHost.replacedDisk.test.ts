@@ -13,6 +13,7 @@ import { channelProviders, registerChannelProvider } from "../src/channels/provi
 import { createTelegramProvider } from "../src/channels/providers/telegram.js";
 import { MemoryDraftStore } from "../src/drafts/draftStore.js";
 import { MemoryHostConfigStore } from "../src/config/memoryHostConfigStore.js";
+import { MemoryMcpGrantStore } from "../src/config/memoryMcpGrantStore.js";
 import { MemoryMailboxStore } from "../src/email/memoryMailboxStore.js";
 import { type CreateHostOptions, type StageflowHost } from "../src/host/index.js";
 import { MemoryIdentitySettingsStore } from "../src/identity/runtime.js";
@@ -40,6 +41,7 @@ import {
   startHost,
 } from "./helpers/multiOwnerHost.js";
 import { okEnvelope } from "./helpers/envelopes.js";
+import { fakeMcpServer } from "./helpers/fakeMcpServer.js";
 import { startOrderApiFixture } from "./helpers/orderApiFixture.js";
 import { withEnv } from "./helpers/withEnv.js";
 import { mailServer } from "./fixtures/mailServers.js";
@@ -269,7 +271,9 @@ describe("a Host with a config store, started again on an empty disk", () => {
       const config = new MemoryHostConfigStore();
       const secrets = new MemorySecretSource();
       const identity = { store: new MemoryIdentityStore(), settings: new MemoryIdentitySettingsStore() };
-      const { start } = await durable({ stores: { config, identity }, secrets });
+      const { start } = await durable({ stores: { config, identity, mcpGrants: new MemoryMcpGrantStore() }, secrets });
+      const remote = await fakeMcpServer({ auth: "oauth", accessToken: "alice-remote-access-token" });
+      onCleanup(remote.close);
       const orders = await startOrderApiFixture({ credential: "alice-order-credential" });
       onCleanup(() => orders.close());
       // The same path across restarts, as a redeployed container has: email accounts are kept per project path.
@@ -282,6 +286,12 @@ describe("a Host with a config store, started again on an empty disk", () => {
       const { token } = await saved(alice("POST", "/api/a2a/callers", { id: "acme" }));
       await saved(alice("PUT", "/api/project-mcp/crm", { config: { url: "https://crm.example/mcp", headers: { Authorization: "Bearer ${CRM_TOKEN}" } } }));
       await saved(alice("PUT", "/api/mcp-secrets/CRM_TOKEN", { value: "alice-crm-token-value" }));
+      await saved(alice("PUT", "/api/project-mcp/remote", { config: { url: remote.url } }));
+      const { authorizationUrl } = await saved(alice("POST", "/api/project-mcp/remote/oauth/start", {}));
+      const redirect = new URL(new URL(authorizationUrl).searchParams.get("redirect_uri")!);
+      redirect.searchParams.set("code", "auth-code");
+      redirect.searchParams.set("state", new URL(authorizationUrl).searchParams.get("state")!);
+      await saved(alice("POST", "/api/project-mcp/remote/oauth/complete", { input: redirect.toString() }));
       await saved(alice("POST", "/api/identity/setup/enable", {}));
       const { orders: configured } = await saved(alice("POST", "/api/identity/setup/orders", { endpoint: orders.url, audience: "orders-api", credential: "alice-order-credential" }));
       const connection = { host: "mail.example.com", port: 993, username: "agent@example.com", auth: { type: "password", secretRef: "env:MAIL_PASSWORD" } };
@@ -291,7 +301,7 @@ describe("a Host with a config store, started again on an empty disk", () => {
       await first.close();
       const onDisk = async () => {
         const written = await readdir(home, { recursive: true });
-        expect(written.filter((file) => /(connections\.yaml|a2a\.yaml|\.mcp\.json|email-accounts\.json|-secrets\.json)$/.test(file))).toEqual([]);
+        expect(written.filter((file) => /(connections\.yaml|a2a\.yaml|\.mcp\.json|email-accounts\.json|-secrets\.json|mcp-oauth\.key|credentials\.json)$/.test(file))).toEqual([]);
         await expect(readFile(path.join(hostRoot, ".stageflow", "email-accounts.json"), "utf8")).rejects.toThrow();
       };
       await onDisk();
@@ -308,6 +318,7 @@ describe("a Host with a config store, started again on an empty disk", () => {
       expect((await caller(second, BOB)("GET", "/api/connections")).body.connections).toEqual([]);
 
       expect((await again("GET", "/api/mcp-secrets")).body.secrets).toEqual([{ name: "CRM_TOKEN", usedBy: ["crm"] }]);
+      expect((await again("GET", "/api/project-mcp/remote/oauth")).body.status).toBe("authenticated");
       expect(await secrets.get(ALICE, "mcp", "CRM_TOKEN")).toBe("alice-crm-token-value");
       expect((await again("GET", "/api/identity/setup")).body.orders).toMatchObject({ hasCredential: true, signingKey: configured.signingKey });
       expect((await again("POST", "/api/identity/setup/orders/test", { orderId: "order-a" })).body).toMatchObject({ ok: true, signingVerified: true });

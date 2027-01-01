@@ -11,8 +11,10 @@ export type FakeAuthBehaviour = {
    */
   layout: "path" | "root-prm" | "issuer-path" | "no-prm";
   /** What a refresh answers. */
-  refresh: "ok" | "invalid_grant" | "invalid_client";
+  refresh: "ok" | "invalid_grant" | "invalid_client" | "invalid_request";
   refreshDelayMs: number;
+  /** How long a code exchange takes. */
+  exchangeDelayMs?: number;
   /** Whether the metadata names a revocation endpoint. */
   revocation: boolean;
   /** A `tools/call` is refused for lack of this scope. */
@@ -99,7 +101,9 @@ export async function fakeMcpServer(options: FakeMcpServerOptions): Promise<Fake
         if (url.pathname === "/token") {
           const form = new URLSearchParams(body);
           if (form.get("grant_type") !== "refresh_token") {
-            return json(200, { access_token: state.accessToken, refresh_token: options.refreshToken ?? "first-refresh-token-value", token_type: "Bearer", expires_in: 3600, scope: "read" });
+            const issue = () => json(200, { access_token: state.accessToken, refresh_token: options.refreshToken ?? "first-refresh-token-value", token_type: "Bearer", expires_in: 3600, scope: "read" });
+            if (behaviour.exchangeDelayMs) return void setTimeout(issue, behaviour.exchangeDelayMs);
+            return issue();
           }
           const answer = () => {
             if (behaviour.refresh !== "ok") return json(400, { error: behaviour.refresh });

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.95] - 2027-01-01
+
+### Added
+- `createHost({ stores: { mcpGrants } })` keeps MCP sign-ins and pending sign-ins in your own store, per owner and server name, so every owner of a Host signs in to its own servers and a Host on a replaced disk keeps them. The Host encrypts each record with a key it keeps in `secrets`, which is required with it. `McpGrantStore` and `MemoryMcpGrantStore` are in `stageflow/kernel`, `defineMcpGrantStoreConformance` in `stageflow/conformance`. Without it nothing changes. See [MCP sign-ins](docs/embedding-a-host.md#mcp-sign-ins). ([#397](https://github.com/tejasghutukade/stageflow/issues/397))
+
+### Changed
+- `mcp` secrets named `STAGEFLOW_MCP_GRANT_KEY_*` are reserved: they are not listed, set, deleted or filled into an entry through the console, and no stage can declare one. ([#397](https://github.com/tejasghutukade/stageflow/issues/397))
+
 ## [0.73.94] - 2027-01-01
 
 ### Security

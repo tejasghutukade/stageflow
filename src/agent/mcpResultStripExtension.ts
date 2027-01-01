@@ -3,7 +3,7 @@
  * gets them.
  */
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { hasStoredMcpGrant, readMcpGrantTokens } from "../config/mcpOAuth.js";
+import { hasStoredMcpSignIn, readMcpGrantTokens } from "../config/mcpOAuth.js";
 import { readMcpSecrets } from "../config/mcpHostCatalog.js";
 import { mcpResultSecretValues, scrubText } from "../config/mcpRedaction.js";
 import type { ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
@@ -28,7 +28,7 @@ export function mcpSessionSecrets(
       const stored = Object.values(await readMcpSecrets());
       for (const [name, entry] of Object.entries(servers)) {
         for (const value of mcpResultSecretValues(entry, stored)) seen.add(value);
-        if (typeof entry.url !== "string" || !hasStoredMcpGrant(name)) continue;
+        if (typeof entry.url !== "string" || !(await hasStoredMcpSignIn(name, entry.url))) continue;
         const tokens = await readMcpGrantTokens(name, entry.url);
         for (const token of [tokens?.accessToken, tokens?.refreshToken]) if (token) seen.add(token);
       }

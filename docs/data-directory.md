@@ -117,12 +117,12 @@ What a Host started with [`createHost`](embedding-a-host.md) keeps when its disk
 | `a2a.yaml`, `owners/<digest>/a2a.yaml` | `stores.config` |
 | `channel-secrets.json`, `owners/<digest>/channel-secrets.json` | `secrets` (`channels` namespace) |
 | `.stageflow/channel-sends.json` | `stores.sends`, which also holds email submissions; mailbox progress is `stores.mailboxes` |
-| `agent/` | The Cursor key is in `secrets` (`cursor` namespace); `auth.json` and `models.json` are above. **MCP OAuth sign-ins (`agent/mcp-oauth-encrypted`) are excluded:** they need their own design, so sign in again on the new disk. Any other file here is not covered |
+| `agent/` | The Cursor key is in `secrets` (`cursor` namespace); `auth.json` and `models.json` are above. MCP OAuth sign-ins are `stores.mcpGrants`; without it `agent/mcp-oauth-encrypted` is lost with the disk, and you sign in again. Any other file here is not covered |
 | `agents/pi-sessions/` | None needed: a Host with `stores.agents` writes none |
 | `agents/author-sessions/` | `stores.authorSessions`, else `stores.drafts` |
 | `mcp/.mcp.json` | `stores.config` |
 | `secrets/mcp-secrets.json` | `secrets` (`mcp` namespace) |
-| `secrets/mcp-oauth.key` | Excluded with the MCP OAuth sign-ins it encrypts. `PI_MCP_ADAPTER_OAUTH_FILE_KEY` keeps a key, not the sign-ins |
+| `secrets/mcp-oauth.key` | Not used with `stores.mcpGrants`, whose key is in `secrets` (`mcp` namespace). Without it, the key goes with the sign-ins it encrypts: `PI_MCP_ADAPTER_OAUTH_FILE_KEY` keeps a key, not the sign-ins |
 | `workspace/` | `stores.catalog` with `pipelineDefinitions`, `taskDefinitions`, `triggerDefinitions` and `evalDefinitions` set to `"store"`, as for project roots. Only definition files are kept |
 | `artifacts/` | `blobs` (the bytes) and `stores.artifacts` (the index) |
 | `workshop/builds/`, `workshop/autosave/` | `stores.drafts` |
