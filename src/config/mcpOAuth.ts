@@ -24,6 +24,7 @@ import {
 } from "./mcpSignIns/shared.js";
 import { hostSecretSource } from "../secrets/hostSecretSource.js";
 import { McpGrantStoreError } from "./mcpGrantStore.js";
+import { mcpSignInSettings, withHostSignInSettings } from "./mcpSignInSettings.js";
 import { mcpGrantStore } from "./mcpGrantStoreSelection.js";
 import { McpGrantUnreadableError } from "./mcpSignIns/envelope.js";
 import {
@@ -84,7 +85,8 @@ export type McpOAuthErrorCode =
   | "secret_store_unavailable"
   | "config_store_unavailable"
   | "config_conflict"
-  | "local_owner_only";
+  | "local_owner_only"
+  | "client_required";
 
 /** HTTP status for each OAuth error code; the routes use this one table. */
 export const MCP_OAUTH_HTTP_STATUS: Record<McpOAuthErrorCode, number> = {
@@ -95,6 +97,7 @@ export const MCP_OAUTH_HTTP_STATUS: Record<McpOAuthErrorCode, number> = {
   blocked_url: 400,
   store_unavailable: 500,
   local_owner_only: 403,
+  client_required: 400,
   ...MCP_HOST_FAILURE_STATUS,
 };
 
@@ -122,10 +125,13 @@ function assertOwnsSignIns(): void {
 
 export class McpOAuthError extends Error {
   readonly code: McpOAuthErrorCode;
-  constructor(message: string, code: McpOAuthErrorCode) {
+  /** With `client_required`: the address to register with the provider. */
+  readonly returnAddress: string | undefined;
+  constructor(message: string, code: McpOAuthErrorCode, returnAddress?: string) {
     super(message);
     this.name = "McpOAuthError";
     this.code = code;
+    this.returnAddress = returnAddress;
   }
 }
 
@@ -299,6 +305,33 @@ const DEFAULT_CALLBACK_PORT = 19876;
 function callbackPort(): number {
   const port = Number(process.env.MCP_OAUTH_CALLBACK_PORT);
   return Number.isInteger(port) && port > 0 && port <= 65535 ? port : DEFAULT_CALLBACK_PORT;
+}
+
+/** Where a sign-in returns unless an entry says otherwise. */
+function mcpSignInReturnAddress(): string {
+  return mcpSignInSettings().returnAddress ?? `http://localhost:${callbackPort()}/callback`;
+}
+
+/** The server offers no way to register: a person has to bring a client id. */
+function cannotRegister(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (/does not support dynamic client registration/i.test(err.message)) return true;
+  const status = /Dynamic Client Registration rejected \(HTTP (\d+)\)/.exec(err.message)?.[1];
+  return status !== undefined && status.startsWith("4") && status !== "429";
+}
+
+function clientRequired(name: string, definition: Record<string, unknown>): McpOAuthError {
+  const oauth = (definition.oauth || {}) as { redirectUri?: unknown; grantType?: unknown };
+  const returnAddress = oauth.grantType === "client_credentials"
+    ? undefined
+    : typeof oauth.redirectUri === "string" ? oauth.redirectUri.replace("{port}", String(callbackPort())) : mcpSignInReturnAddress();
+  return new McpOAuthError(
+    `MCP server "${name}" does not register clients by itself. Register an app at its provider` +
+      `${returnAddress === undefined ? "" : ` with the return address ${returnAddress}`}, then save its client id and secret for "${name}" ` +
+      `(for a server from .mcp.json, set oauth.clientId and oauth.clientSecret in its entry).`,
+    "client_required",
+    returnAddress,
+  );
 }
 
 /** The sign-ins of `owner` in the grant store, or undefined when they are files. */
@@ -843,7 +876,8 @@ export async function revokeMcpOAuthGrant(name: string): Promise<void> {
   }
 }
 
-type RemoteServer = { url: string; definition: Record<string, unknown>; secrets: string[] };
+/** `ownDocument`: the entry itself names a client id metadata document. */
+type RemoteServer = { url: string; definition: Record<string, unknown>; secrets: string[]; ownDocument: boolean };
 
 async function consoleSecretValues(): Promise<string[]> {
   try {
@@ -917,10 +951,15 @@ async function remoteServer(projectRoot: string, name: string): Promise<RemoteSe
     throw err;
   }
   const definition: Record<string, unknown> = { ...oauthDefinition(entry), auth: "oauth" };
+  const ownDocument = typeof (definition.oauth as { clientMetadataUrl?: unknown } | undefined)?.clientMetadataUrl === "string";
   if (definition.oauth !== false) {
-    definition.oauth = { clientName: CLIENT_NAME, clientUri: CLIENT_URI, ...(definition.oauth as object | undefined) };
+    definition.oauth = {
+      clientName: CLIENT_NAME,
+      clientUri: CLIENT_URI,
+      ...(withHostSignInSettings(definition.oauth) as object | undefined),
+    };
   }
-  return { url, definition, secrets: collectSecretValues(entry) };
+  return { url, definition, secrets: collectSecretValues(entry), ownDocument };
 }
 
 async function wrapFlowError(err: unknown, extraSecrets: readonly string[] = []): Promise<never> {
@@ -983,6 +1022,7 @@ export async function startMcpOAuth(
     try {
       return await stored.start(signInServer(name, remote));
     } catch (err) {
+      if (cannotRegister(err)) throw clientRequired(name, remote.definition);
       return await wrapFlowError(err, remote.secrets);
     }
   }
@@ -1009,6 +1049,7 @@ export async function startMcpOAuth(
       return started;
     });
   } catch (err) {
+    if (cannotRegister(err)) throw clientRequired(name, definition);
     return await wrapFlowError(err, secrets);
   }
 }
@@ -1065,7 +1106,15 @@ export async function completeMcpOAuth(
   const definition: Record<string, unknown> = remote?.definition ?? {};
   const value = input.trim();
   if (!stored && URL.canParse(value) && new URL(value).searchParams.get("error") === "invalid_scope") await dropRejectedScope(name);
-  if (requiresCallbackIssuer((definition.oauth || {}) as Record<string, unknown>) && !(URL.canParse(value) && (new URL(value).searchParams.has("iss") || new URL(value).searchParams.has("error")))) {
+  let shared = (definition.oauth ?? withHostSignInSettings(undefined) ?? {}) as Record<string, unknown>;
+  // The Host's document is on every entry; only a server that was presented it shares that identity.
+  if (!remote?.ownDocument && typeof shared.clientMetadataUrl === "string") {
+    const presented = stored
+      ? await stored.pendingClientId(name).catch((err) => wrapFlowError(err, remote?.secrets))
+      : (await loadBundle()).getAuthEntry(name, STORAGE.authStorageOptions)?.clientInfo?.clientId;
+    if (presented !== undefined && presented !== shared.clientMetadataUrl) shared = { ...shared, clientMetadataUrl: undefined };
+  }
+  if (requiresCallbackIssuer(shared) && !(URL.canParse(value) && (new URL(value).searchParams.has("iss") || new URL(value).searchParams.has("error")))) {
     throw new McpOAuthError(
       `The sign-in to "${name}" returned no "iss", which is required because its client id or return address is shared ` +
         `with other servers. Paste the full return address. If it has no "iss", use a token in a header instead.`,

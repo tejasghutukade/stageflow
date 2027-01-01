@@ -23,6 +23,12 @@ export type FakeAuthBehaviour = {
   tokenEndpoint?: string;
   /** The revocation endpoint the metadata names, in place of this server's own. */
   revocationEndpoint?: string;
+  /** How dynamic registration goes. `none`: the metadata names no endpoint. */
+  registration?: "ok" | "none" | "rejected";
+  /** Whether the metadata says a client id metadata document is taken. */
+  clientMetadataDocuments?: boolean;
+  /** The token endpoint auth methods the metadata lists. Default: `none` only. */
+  authMethods?: string[];
 };
 
 export type FakeMcpServer = {
@@ -86,15 +92,17 @@ export async function fakeMcpServer(options: FakeMcpServerOptions): Promise<Fake
             issuer,
             authorization_endpoint: `${origin}/authorize`,
             token_endpoint: behaviour.tokenEndpoint ?? `${origin}/token`,
-            registration_endpoint: `${origin}/register`,
+            ...(behaviour.registration === "none" ? {} : { registration_endpoint: `${origin}/register` }),
+            ...(behaviour.clientMetadataDocuments ? { client_id_metadata_document_supported: true } : {}),
             ...(behaviour.revocation ? { revocation_endpoint: behaviour.revocationEndpoint ?? `${origin}/revoke` } : {}),
             response_types_supported: ["code"],
             grant_types_supported: ["authorization_code", "refresh_token"],
             code_challenge_methods_supported: ["S256"],
-            token_endpoint_auth_methods_supported: ["none"],
+            token_endpoint_auth_methods_supported: behaviour.authMethods ?? ["none"],
           });
         }
         if (url.pathname === "/register") {
+          if (behaviour.registration === "rejected") return json(403, { error: "access_denied" });
           return json(201, { ...JSON.parse(body), client_id: "fake-client" });
         }
         if (url.pathname === "/revoke") return json(200, {});

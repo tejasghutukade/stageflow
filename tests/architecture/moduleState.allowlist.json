@@ -89,6 +89,10 @@
     "cachedBundle": "module-import",
     "grantTails": "path-lock"
   },
+  "src/config/mcpSignInSettings.ts": {
+    "current": "host-constant",
+    "holders": "host-constant"
+  },
   "src/config/resolveStageMcpServers.ts": {
     "authored": "run-keyed"
   },

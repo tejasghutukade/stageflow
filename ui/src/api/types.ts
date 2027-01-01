@@ -1193,6 +1193,12 @@ export type ProjectMcpServerConfig = {
   /** Only `sse` is ever stored; streamable HTTP is the default and falls back to SSE by itself. */
   httpTransport?: "sse";
   cwd?: string;
+  /** A client registered with the provider. Other settings are kept as they are. */
+  oauth?: false | ({ clientId?: string; clientSecret?: string } & Record<string, unknown>);
+  includeTools?: string[];
+  excludeTools?: string[];
+  approveTools?: boolean | string[];
+  exposeResources?: boolean;
 };
 
 export type McpOAuthStatus = "authenticated" | "expired" | "not_authenticated" | "reconnect_needed";
@@ -1220,6 +1226,8 @@ export type ProjectMcpCatalogListStatus = "ok" | "missing_catalog" | "invalid_co
 export type ProjectMcpCatalogList = {
   status: ProjectMcpCatalogListStatus;
   servers: ProjectMcpCatalogEntry[];
+  /** The public address to register with a provider, when the Host has one. */
+  signInReturnAddress?: string;
 };
 
 export type ProjectMcpProbeStatus =

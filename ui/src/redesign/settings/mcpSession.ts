@@ -6,7 +6,7 @@ import type {
   ProjectMcpServerConfig,
 } from "../../api";
 import { projectMcpApi, type ProjectMcpApi } from "./mcpApi";
-import { deleteNotice, importOutcome, saveNotice, signedInNotice } from "./mcpForm";
+import { deleteNotice, importOutcome, saveNotice, signedInNotice, type McpSaveExtras } from "./mcpForm";
 
 export const PROJECT_MCP_SETTINGS_COPY =
   "Servers agents and stages can use: those you add here, plus the project's git-root .mcp.json. Check tests whether a server can connect. It does not start a run and does not attach tools to stages. YAML mcp: still allowlists what a stage receives.";
@@ -40,6 +40,8 @@ export type ProjectMcpSettingsState = {
   secrets: McpSecretsList | null;
   signingIn: string | null;
   secretDrafts: Record<string, string>;
+  /** The address to register with a provider that needs a client id. */
+  returnAddress?: string;
 };
 
 /** Result of a user action; the panel shows `error` in the failure style and `notice` as a status line. */
@@ -277,6 +279,7 @@ export function createProjectMcpSettingsSession(api: ProjectMcpApi = projectMcpA
     try {
       const listed = await api.list();
       if (disposed) return;
+      if (listed.signInReturnAddress !== undefined) set({ returnAddress: listed.signInReturnAddress });
       if (listed.status !== "ok") {
         set({ loading: false, catalogStatus: listed.status, servers: [], error: null });
         return;
@@ -361,10 +364,11 @@ export function createProjectMcpSettingsSession(api: ProjectMcpApi = projectMcpA
     await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
   };
 
-  const save = async (name: string, config: ProjectMcpServerConfig): Promise<ProjectMcpOutcome> => {
+  const save = async (name: string, config: ProjectMcpServerConfig, extras: McpSaveExtras = {}): Promise<ProjectMcpOutcome> => {
     cancel(name);
     try {
-      const res = await api.save(name, config);
+      const res = extras.tokenHeader !== undefined ? await api.save(name, config, extras.tokenHeader) : await api.save(name, config);
+      for (const secret of extras.replace ?? []) await api.setSecret(secret.name, secret.value);
       await refresh([name]);
       void refreshSecrets();
       return { ok: true, notice: saveNotice(res) };

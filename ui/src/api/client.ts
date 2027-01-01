@@ -113,9 +113,12 @@ import { authorizationHeaders, notifyControlTokenRequired } from "./controlToken
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
+  /** With `client_required`: the address to register with the provider. */
+  readonly returnAddress: string | undefined;
 
-  constructor(message: string, status: number, code: string | undefined) {
+  constructor(message: string, status: number, code: string | undefined, returnAddress?: string) {
     super(message);
+    this.returnAddress = returnAddress;
     this.name = "ApiError";
     this.status = status;
     this.code = code;
@@ -135,7 +138,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  const body = (await res.json().catch(() => ({}))) as T & { error?: string; code?: unknown };
+  const body = (await res.json().catch(() => ({}))) as T & { error?: string; code?: unknown; returnAddress?: unknown };
   if (res.status === 401) {
     notifyControlTokenRequired();
   }
@@ -144,6 +147,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       body.error ?? `Request failed (${res.status})`,
       res.status,
       typeof body.code === "string" ? body.code : undefined,
+      typeof body.returnAddress === "string" ? body.returnAddress : undefined,
     );
   }
   return body;
@@ -1162,10 +1166,12 @@ export function fetchProjectMcpServer(
 export function saveProjectMcpServer(
   name: string,
   config: ProjectMcpServerConfig,
+  /** A header whose value is a token, so that the Host keeps it as a secret. */
+  tokenHeader?: string,
 ): Promise<ProjectMcpSaveResult> {
   return api(`/api/project-mcp/${encodeURIComponent(name)}`, {
     method: "PUT",
-    body: JSON.stringify({ config }),
+    body: JSON.stringify({ config, tokenHeader }),
   });
 }
 

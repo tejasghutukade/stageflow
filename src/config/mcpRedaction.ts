@@ -19,6 +19,8 @@ export const SECRET_KEY =
 const TOKEN_PREFIX =
   /^(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|AIza|glpat-|npm_|pk_live_|sk_live_|ya29\.)/;
 const AUTH_PREFIX = /^(?:Bearer|Basic|Token)\s+/i;
+/** Any scheme word before a token, in a header known to hold one. */
+const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9_-]*\s+(?=\S)/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -116,6 +118,16 @@ function take(ex: Extractor, key: string, value: string): string {
   return `${prefix}\${${secretName}}`;
 }
 
+function takeWhole(ex: Extractor, key: string, value: string): string {
+  const secretName = ex.name(key, value, { ...ex.taken, ...ex.found });
+  ex.found[secretName] = value;
+  return `\${${secretName}}`;
+}
+
+/** A value that names where the secret is, instead of holding it. */
+const isReference = (value: string): boolean =>
+  value.includes("${") || value.includes("$env:") || value.includes("{env:") || value.startsWith("!");
+
 function extractUrl(url: string, ex: Extractor): string {
   if (url.includes("${") && !/[?@]/.test(url)) return url;
   const hashAt = url.indexOf("#");
@@ -199,6 +211,8 @@ export function extractSecrets(
   entry: Record<string, unknown>,
   name: SecretNamer,
   taken: Record<string, string> = {},
+  /** A header whose literal value is a secret whatever it looks like. There and in `Authorization`, a leading scheme word stays in the entry. */
+  tokenHeader?: string,
 ): { entry: Record<string, unknown>; secrets: Record<string, string> } {
   const ex: Extractor = { taken, found: {}, name };
   const out: Record<string, unknown> = { ...entry };
@@ -207,12 +221,22 @@ export function extractSecrets(
     if (!isPlainObject(bag)) continue;
     const copy: Record<string, unknown> = {};
     for (const [field, value] of Object.entries(bag)) {
+      const holdsToken = key === "headers" && (field === tokenHeader || field.toLowerCase() === "authorization");
+      if (typeof value === "string" && holdsToken && value !== "" && !value.includes("${")) {
+        const scheme = SCHEME_PREFIX.exec(value)?.[0] ?? "";
+        copy[field] = `${scheme}${takeWhole(ex, field, value.slice(scheme.length))}`;
+        continue;
+      }
       copy[field] =
         typeof value === "string" && literalLooksSecret(field, value)
           ? take(ex, field, value)
           : value;
     }
     out[key] = copy;
+  }
+  const secret = isPlainObject(entry.oauth) ? entry.oauth.clientSecret : undefined;
+  if (typeof secret === "string" && secret !== "" && !isReference(secret)) {
+    out.oauth = { ...(entry.oauth as object), clientSecret: takeWhole(ex, "clientSecret", secret) };
   }
   if (typeof entry.url === "string") out.url = extractUrl(entry.url, ex);
   if (Array.isArray(entry.args)) out.args = extractArgs(entry.args as string[], ex);
@@ -250,6 +274,9 @@ export function maskEntry(entry: Record<string, unknown>): Record<string, unknow
       }
     }
     out[key] = copy;
+  }
+  if (isPlainObject(entry.oauth) && typeof entry.oauth.clientSecret === "string" && !isReference(entry.oauth.clientSecret)) {
+    out.oauth = { ...entry.oauth, clientSecret: MASK };
   }
   if (typeof entry.url === "string") out.url = maskUrl(entry.url);
   if (Array.isArray(entry.args)) out.args = maskArgs(entry.args as string[]);

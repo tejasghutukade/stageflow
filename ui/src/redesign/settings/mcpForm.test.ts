@@ -220,3 +220,68 @@ describe("a dead sign-in", () => {
     expect(isSignedIn("reconnect_needed")).toBe(false);
   });
 });
+
+describe("token headers and registered clients", () => {
+  const url = "https://d.test/mcp";
+  const form = { ...emptyMcpForm(), name: "d", transport: "http" as const, url };
+
+  it("sends a token under a named header and scheme, and says which header holds it", () => {
+    const built = formToConfig({ ...form, authMode: "bearer", tokenHeader: "X-Api-Key", tokenScheme: "", bearerToken: "abc" });
+    expect(built).toMatchObject({ ok: true, tokenHeader: "X-Api-Key", config: { url, headers: { "X-Api-Key": "abc" } } });
+  });
+
+  it("replaces a stored token in its own secret", () => {
+    const stored = configToForm("d", { url, headers: { "X-Api-Key": "Key ${D_KEY}" } });
+    expect(stored).toMatchObject({ authMode: "bearer", tokenHeader: "X-Api-Key", tokenScheme: "Key", bearerRef: "D_KEY" });
+    expect(formToConfig({ ...stored, bearerToken: "next" })).toMatchObject({
+      config: { headers: { "X-Api-Key": "Key ${D_KEY}" } },
+      replace: [{ name: "D_KEY", value: "next" }],
+    });
+  });
+
+  it("reopens a token saved under any header name with no scheme as a token", () => {
+    for (const [header, ref] of [["X-Acme", "X_ACME"], ["X-Auth", "D_X_AUTH"], ["X-Auth", "D_X_AUTH_2"]] as const) {
+      const stored = configToForm("d", { url, headers: { [header]: `\${${ref}}` } });
+      expect(stored).toMatchObject({ authMode: "bearer", tokenHeader: header, tokenScheme: "", bearerRef: ref });
+      expect(formToConfig({ ...stored, bearerToken: "next" })).toMatchObject({
+        config: { headers: { [header]: `\${${ref}}` } },
+        replace: [{ name: ref, value: "next" }],
+      });
+    }
+  });
+
+  it("asks for a scheme that is one word, which is what is kept beside the token", () => {
+    for (const tokenScheme of ["key=", "Two Words"]) {
+      expect(formToConfig({ ...form, authMode: "bearer", tokenScheme, bearerToken: "abc" }).ok).toBe(false);
+    }
+  });
+
+  it("keeps a lone setting header as a custom header", () => {
+    expect(configToForm("d", { url, headers: { "X-Project": "${P}" } }).authMode).toBe("headers");
+  });
+
+  it("saves a typed client id and secret", () => {
+    const built = formToConfig({ ...form, clientId: "id-1", clientSecret: "secret-1" });
+    expect(built.ok && built.config.oauth).toEqual({ clientId: "id-1", clientSecret: "secret-1" });
+  });
+
+  it("keeps the stored client and the settings it does not show, through an edit", () => {
+    const config = {
+      url,
+      oauth: { clientId: "id-1", clientSecret: "${D_CLIENT_SECRET}", scope: "read" },
+      includeTools: ["a"],
+    };
+    const loaded = configToForm("d", config);
+    expect(formToConfig(loaded)).toEqual({ ok: true, name: "d", config });
+    expect(formToConfig({ ...loaded, clientSecret: "next" })).toMatchObject({
+      config,
+      replace: [{ name: "D_CLIENT_SECRET", value: "next" }],
+    });
+    const cleared = formToConfig({ ...loaded, clientId: "" });
+    expect(cleared.ok && cleared.config.oauth).toEqual({ scope: "read" });
+  });
+
+  it("asks for the client id that goes with a secret", () => {
+    expect(formToConfig({ ...form, clientSecret: "x" }).ok).toBe(false);
+  });
+});

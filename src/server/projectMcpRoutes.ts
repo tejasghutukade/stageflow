@@ -36,10 +36,12 @@ import {
   MCP_OAUTH_HTTP_STATUS,
   mcpOAuthStatus,
   McpOAuthError,
+  mcpSignInsInStore,
   removeMcpOAuth,
   signOutMcpGrant,
   startMcpOAuth,
 } from "../config/mcpOAuth.js";
+import { mcpSignInSettings } from "../config/mcpSignInSettings.js";
 import {
   listProjectMcpCatalog,
   loadMcpCatalog,
@@ -148,7 +150,7 @@ async function handleRoutes(
       json(res, 403, { error: hostOwnerOnlyMessage(name, reason), code: "host_owner_only" });
       return true;
     }
-    const field = unsupportedAuthField(entry);
+    const field = unsupportedAuthField(entry, mcpSignInsInStore());
     if (field === undefined) return false;
     json(res, 400, {
       error: `MCP server "${name}" uses "${field}", which this Host does not keep for your owner. Remove it and send the token in headers: {"Authorization": "Bearer <token>"}.`,
@@ -200,7 +202,11 @@ async function handleRoutes(
   const pathname = new URL(rawUrl, "http://localhost").pathname;
 
   if (method === "GET" && pathname === "/api/project-mcp") {
-    json(res, 200, await listProjectMcpCatalog(projectRoot));
+    const returnAddress = mcpSignInSettings().returnAddress;
+    json(res, 200, {
+      ...(await listProjectMcpCatalog(projectRoot)),
+      ...(returnAddress !== undefined ? { signInReturnAddress: returnAddress } : {}),
+    });
     return true;
   }
 
@@ -336,7 +342,11 @@ async function handleRoutes(
       }
     } catch (err) {
       if (err instanceof McpOAuthError) {
-        json(res, MCP_OAUTH_HTTP_STATUS[err.code] ?? 500, { error: err.message, code: err.code });
+        json(res, MCP_OAUTH_HTTP_STATUS[err.code] ?? 500, {
+          error: err.message,
+          code: err.code,
+          ...(err.returnAddress !== undefined ? { returnAddress: err.returnAddress } : {}),
+        });
         return true;
       }
       if (hostFailure(err)) return true;
@@ -368,7 +378,12 @@ async function handleRoutes(
     }
     try {
       if (refusedWithoutLocalTools(name, body.config) || refusedSave(name, body.config)) return true;
-      json(res, 200, await saveHostMcpServer(name, body.config, home, secretSource));
+      const tokenHeader = body.tokenHeader;
+      if (tokenHeader !== undefined && typeof tokenHeader !== "string") {
+        json(res, 400, { error: "tokenHeader must name a header", code: "invalid_body" });
+        return true;
+      }
+      json(res, 200, await saveHostMcpServer(name, body.config, home, secretSource, { tokenHeader }));
     } catch (err) {
       if (!hostFailure(err)) throw err;
     }

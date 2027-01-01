@@ -25,6 +25,7 @@ import { claimHostConfigStore, HOST_CONFIG_STORE_CONFLICT } from "../config/host
 import type { McpGrantStore } from "../config/mcpGrantStore.js";
 import { claimMcpGrantStore, MCP_GRANT_STORE_CONFLICT } from "../config/mcpGrantStoreSelection.js";
 import type { HostConfigStore } from "../config/hostConfigStore.js";
+import { claimMcpSignInSettings, readMcpSignInSettings, type McpSignInSettings } from "../config/mcpSignInSettings.js";
 import type { CatalogDefinitionStore } from "../catalog/definitionStore.js";
 import type { MailboxStore } from "../email/mailboxStore.js";
 import type { SendLedgerStore } from "../sends/sendLedgerStore.js";
@@ -52,6 +53,7 @@ import type { TimerStore } from "../timers/timerStore.js";
 export type { OwnerAnswer, OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
 export type { Actor, ControlScope } from "../owner/access.js";
 export type { HostProfile, HostProfileResolver } from "../server/hostProfile.js";
+export type { McpSignInSettings } from "../config/mcpSignInSettings.js";
 export { createPiStagePort, type PiStagePortOptions } from "../agent/resolveStagePort.js";
 export type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 
@@ -268,6 +270,13 @@ export type CreateHostOptions = {
    * picks them from the item's id without writing over anything. Reported as the `file_choice` capability.
    */
   fileChoice?: boolean;
+  /**
+   * What the Host tells the providers of MCP sign-ins: `returnAddress`, the public address sign-ins return to, and
+   * `clientMetadataUrl`, a client id metadata document to present as its client id. An entry's own `oauth.redirectUri`
+   * and `oauth.clientMetadataUrl` win. Each left out is `STAGEFLOW_MCP_RETURN_ADDRESS` or
+   * `STAGEFLOW_MCP_CLIENT_METADATA_URL`. With neither, sign-ins return to this computer's loopback address.
+   */
+  mcpSignIn?: McpSignInSettings;
   /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
   env?: NodeJS.ProcessEnv;
 };
@@ -386,9 +395,23 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
     if (error instanceof Error && error.message === MCP_GRANT_STORE_CONFLICT) throw new CreateHostError(error.message);
     throw error;
   }
+  let uninstallSignIn: () => void;
+  let mcpSignIn: McpSignInSettings;
+  try {
+    mcpSignIn = readMcpSignInSettings(env, options.mcpSignIn);
+    uninstallSignIn = claimMcpSignInSettings(mcpSignIn);
+  } catch (error) {
+    uninstallGrants();
+    uninstallSends();
+    uninstallConfig();
+    uninstallSecrets();
+    uninstallBlobs();
+    throw new CreateHostError(error instanceof Error ? error.message : String(error));
+  }
   const releaseWorker = workerBlocked ? claimStageWorkerUnavailable() : () => {};
   const uninstall = () => {
     releaseWorker();
+    uninstallSignIn();
     uninstallGrants();
     uninstallSends();
     uninstallConfig();
@@ -402,6 +425,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.builtinTools !== undefined ? { builtinTools: options.builtinTools } : {}),
       cwd,
       env,
+      mcpSignIn,
       host: options.listen?.host ?? "127.0.0.1",
       port: options.listen?.port ?? DEFAULT_PORT,
       ...(options.rootDir !== undefined ? { rootDir: options.rootDir } : {}),

@@ -23,6 +23,8 @@ import type { SecretSource } from "../../secrets/secretSource.js";
 import { isMcpGrantConflict, McpGrantStoreError, type McpGrantStore } from "../mcpGrantStore.js";
 import { originHeaderFetch } from "../mcpHttp.js";
 import { discoverMcpServer, type McpServerDiscovery } from "../mcpOAuthDiscovery.js";
+import { ownerClientSettings } from "../mcpRemoteOnly.js";
+import { withHostSignInSettings } from "../mcpSignInSettings.js";
 import { isBlockedMcpHost } from "../mcpRedaction.js";
 import { McpGrantUnreadableError, openMcpGrant, sealMcpGrant, type McpGrantRecord, type McpPendingSignIn } from "./envelope.js";
 import {
@@ -196,13 +198,17 @@ export function createStoredSignIns(options: StoredSignInsOptions) {
     });
 
   async function entry(server: McpSignInServer): Promise<{ config: ClientConfig; off: boolean }> {
-    // An entry's sign-in settings are the Host owner's only: they can name a command or a Host variable.
-    const declared = isConfinedOwner(owner) ? undefined : server.oauth;
+    // An entry's sign-in settings can name a command or a Host variable: another owner gets only a plain client id.
+    const declared = isConfinedOwner(owner) ? ownerClientSettings(server.oauth) : server.oauth;
     if (declared === false) return { config: {}, off: true };
     const { extractOAuthConfig } = await options.tools();
     return {
       config: extractOAuthConfig({
-        oauth: { clientName: options.clientName, clientUri: options.clientUri, ...(declared as object | undefined) },
+        oauth: {
+          clientName: options.clientName,
+          clientUri: options.clientUri,
+          ...(withHostSignInSettings(declared) as object | undefined),
+        },
       }),
       off: false,
     };
@@ -571,6 +577,11 @@ export function createStoredSignIns(options: StoredSignInsOptions) {
     return { authorizationUrl: live(written.record)!.authorizationUrl };
   }
 
+  /** The client id the waiting sign-in presented, when it is not the entry's own. */
+  async function pendingClientId(name: string): Promise<string | undefined> {
+    return (await readRecord(name))?.pending?.client?.clientId;
+  }
+
   /** `server` is absent when the caller names no project; the entry's own client settings are then not known. */
   async function complete(name: string, server: McpSignInServer | undefined, input: string): Promise<McpOAuthStatus> {
     const record = await readRecord(name);
@@ -671,6 +682,7 @@ export function createStoredSignIns(options: StoredSignInsOptions) {
     refresh,
     start: beginSignIn,
     complete,
+    pendingClientId,
 
     async status(name: string, url?: string): Promise<McpOAuthStatus | "unavailable"> {
       let opened: Read;
@@ -748,7 +760,8 @@ export function createStoredSignIns(options: StoredSignInsOptions) {
       if (endpoint === undefined || !canReceiveTokens(endpoint)) {
         return { revocation: "unsupported", message: `Signed out here. There is no address to revoke the sign-in at. ${atProvider}` };
       }
-      const declared = isConfinedOwner(owner) ? {} : ((server?.oauth || {}) as { clientId?: unknown; clientSecret?: unknown });
+      const declared = ((isConfinedOwner(owner) ? ownerClientSettings(server?.oauth) : server?.oauth) || {}) as
+        { clientId?: unknown; clientSecret?: unknown };
       // The entry may since name another provider, whose secret the old one must not get.
       const unchanged = server !== undefined && endpointsMatch(server.url, before.serverUrl) && declared.clientId === before.signIn?.clientId;
       const clientId = before.signIn?.clientId ?? before.client?.clientId;

@@ -1,4 +1,5 @@
 import { handleHostDataRoutes } from "./hostDataRoutes.js";
+import { claimMcpSignInSettings, readMcpSignInSettings, type McpSignInSettings } from "../config/mcpSignInSettings.js";
 import { handleRunReadRoutes } from "./runReadRoutes.js";
 import { handleProjectRoutes } from "./projectRoutes.js";
 import { handleRunControlRoutes } from "./runControlRoutes.js";
@@ -167,6 +168,8 @@ export type UiServerOptions = {
   modelAccess?: StageflowHostOptions["modelAccess"];
   builtinTools?: StageflowHostOptions["builtinTools"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
+  /** Where MCP sign-ins return and who they say the Host is; see `createHost`. Default: the environment. */
+  mcpSignIn?: McpSignInSettings;
   env?: NodeJS.ProcessEnv;
 };
 
@@ -1164,17 +1167,24 @@ export async function startUiServer(
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? DEFAULT_PORT;
   const uiDistDir = options.uiDistDir ?? defaultUiDistDir();
+  const releaseSignIn = claimMcpSignInSettings(readMcpSignInSettings(options.env ?? process.env, options.mcpSignIn));
   const boot = await runsGetCall(() =>
     bootstrapStageflowHost({
       ...(options as StageflowHostOptions),
       listen: { host, port },
     }),
-  );
+  ).catch((error: unknown) => {
+    releaseSignIn();
+    throw error;
+  });
   try {
-    return await runsGetCall(() =>
+    const handle = await runsGetCall(() =>
       launchUiServer(boot, options, host, port, uiDistDir),
     );
+    handle.server.on("close", releaseSignIn);
+    return handle;
   } catch (error) {
+    releaseSignIn();
     void boot.runtime?.dispose();
     boot.telemetry.dispose();
     uninstallHostTelemetry(boot.telemetry);

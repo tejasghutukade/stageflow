@@ -14,6 +14,7 @@ import {
   secretRowDetail,
   secretRows,
   type McpFormState,
+  type McpSaveExtras,
 } from "./mcpForm";
 import {
   PROJECT_MCP_SETTINGS_COPY,
@@ -79,13 +80,13 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
       fail(err);
     }
   };
-  const onSave = async (name: string, config: ProjectMcpServerConfig) => {
+  const onSave = async (name: string, config: ProjectMcpServerConfig, extras: McpSaveExtras) => {
     setBusy(true);
     setFormError(null);
     setNotice(null);
     try {
       const added = !state.servers.some((row) => row.name === name);
-      if (settle(await session()?.save(name, config))) {
+      if (settle(await session()?.save(name, config, extras))) {
         setForm(null);
         // A new server's tools are Ask until someone allows them, so offer that right away.
         if (added) setToolsFor(name);
@@ -164,6 +165,7 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
           editing={form.editing}
           busy={busy}
           error={formError}
+          returnAddress={state.returnAddress}
           onSave={onSave}
           onImport={onImport}
           onCancel={() => setForm(null)}
@@ -287,6 +289,7 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
               {signingIn === row.name ? (
                 <McpSignIn
                   name={row.name}
+                  origin={row.origin}
                   api={api}
                   onDone={() => void onSignedIn(row.name)}
                   onCancel={() => session()?.cancelSignIn()}

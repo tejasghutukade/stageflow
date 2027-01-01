@@ -42,3 +42,4 @@ request-scopes: none
 host-profile: none
 provider-errors: none
 mcp-tool-permissions: none
+mcp-sign-in-client-and-token-header: none
