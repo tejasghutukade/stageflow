@@ -5,7 +5,7 @@
  * the full body from the spill file instead. Only real files inside the OS
  * temp dir with the adapter's naming are accepted.
  */
-import { lstat, readFile, realpath, rmdir, unlink } from "node:fs/promises";
+import { lstat, readFile, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isInsideDir } from "../runstore/workspaceLayout.js";
@@ -81,6 +81,16 @@ export async function readAdapterSpill(
         ? guard.writeError
         : "the MCP adapter's full-output file was not available",
   };
+}
+
+/** Replaces a vetted spill file's text. A file that cannot be rewritten is removed. */
+export async function rewriteAdapterSpill(sourcePath: string, text: string): Promise<void> {
+  try {
+    await writeFile(sourcePath, text, "utf8");
+  } catch (error) {
+    await discardAdapterSpill(sourcePath);
+    throw error;
+  }
 }
 
 /** Removes a vetted spill file and its now-empty `pi-mcp-output-*` dir. */

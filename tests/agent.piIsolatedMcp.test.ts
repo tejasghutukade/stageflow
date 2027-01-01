@@ -91,7 +91,7 @@ describe("attachIsolatedMcp", () => {
         mcpServers: {
           github: expect.objectContaining({
             command: "npx",
-            lifecycle: "lazy",
+            lifecycle: "eager",
             directTools: true,
           }),
         },
@@ -146,13 +146,13 @@ describe("attachIsolatedMcp", () => {
             args: ["-y", "@modelcontextprotocol/server-github"],
             env: { GITHUB_TOKEN: "x" },
             cwd: "/tmp/github",
-            lifecycle: "lazy",
+            lifecycle: "eager",
             directTools: true,
           },
           docs: {
             url: "https://mcp.example.com/mcp",
             headers: { Authorization: "Bearer t" },
-            lifecycle: "lazy",
+            lifecycle: "eager",
             directTools: true,
           },
         },
@@ -198,7 +198,7 @@ describe("attachIsolatedMcp", () => {
       { name: "factory", url: "https://factory.example/mcp" },
     ]);
     try {
-      const attached = await attachIsolatedMcp(worker, { lifecycle: "eager", timeoutMs: 200 });
+      const attached = await attachIsolatedMcp(worker, { timeoutMs: 200 });
       const adapterOptions = createMcpAdapter.mock.calls[0]?.[0] as
         | { config?: { mcpServers?: Record<string, unknown>; settings?: Record<string, unknown> } }
         | undefined;
@@ -252,7 +252,7 @@ describe("attachIsolatedMcp", () => {
       command: "npx",
       args: [path.resolve(root, "examples/stage-mcp/echo-mcp.mjs")],
       cwd: path.resolve(root),
-      lifecycle: "lazy",
+      lifecycle: "eager",
       directTools: true,
     });
     emitIsolatedMcpStatus(attached.eventBus!, [{ name: "echo", status: "connected" }]);

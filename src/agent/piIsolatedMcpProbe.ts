@@ -347,7 +347,6 @@ export async function probeProjectMcpServer(
     attached = await probeAttempt(() =>
       piIsolatedMcp.attachIsolatedMcp(snapshot, {
       timeoutMs,
-      lifecycle: "eager",
     }),
     );
     const eventBus = attached.eventBus;
@@ -418,7 +417,6 @@ export async function warmIsolatedMcpMetadata(
 ): Promise<void> {
   const attached = await probeAttempt(() =>
     piIsolatedMcp.attachIsolatedMcp(snapshot, {
-    lifecycle: "eager",
     ...(options.owner !== undefined ? { owner: options.owner } : {}),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
   }),

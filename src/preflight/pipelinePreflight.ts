@@ -222,7 +222,11 @@ function checkStageMcpResolutionEffect(
         continue;
       }
       const resolution = resolutionResult.success;
-      const hostLogin = new Set(partitionHostLogin(resolution).hostLogin.map((server) => server.name));
+      const split = yield* Effect.tryPromise({
+        try: () => partitionHostLogin(resolution),
+        catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+      });
+      const hostLogin = new Set(split.hostLogin.map((server) => server.name));
       for (const server of allowlist) {
         if (!hostLogin.has(server)) {
           items.push({ kind: "mcp", status: "ok", server, stageId: stage.id });

@@ -299,6 +299,51 @@ export function collectSecretValues(entry: Record<string, unknown>): string[] {
   return [...values];
 }
 
+/** Shorter values are left in results: they are settings more often than secrets. */
+const MIN_RESULT_SECRET_LENGTH = 8;
+
+/** A path or a plain URL under a name like `TOKEN_FILE` is not the secret. */
+const PLAIN_SETTING = /^(?:\/|[A-Za-z]:\\|https?:\/\/[^@?]*$)/;
+
+function stringsOf(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(stringsOf);
+  return isPlainObject(value) ? Object.values(value).flatMap(stringsOf) : [];
+}
+
+/**
+ * What to remove from the results of a server's tools: the parts of its RESOLVED entry that are secrets. Unlike
+ * `collectSecretValues`, an ordinary env or header value stays, since a result may well contain it.
+ */
+export function mcpResultSecretValues(
+  entry: Record<string, unknown>,
+  consoleSecrets: readonly string[],
+): string[] {
+  const { env: _env, headers: _headers, bearerToken, ...rest } = entry;
+  const values = new Set<string>(collectSecretValues(rest));
+  const add = (value: string): void => {
+    const bare = value.replace(AUTH_PREFIX, "");
+    for (const v of [value, bare, encodeURIComponent(bare)]) values.add(v);
+  };
+  for (const key of ["env", "headers"] as const) {
+    const bag = entry[key];
+    if (!isPlainObject(bag)) continue;
+    for (const [field, value] of Object.entries(bag)) {
+      if (typeof value !== "string") continue;
+      const named = literalLooksSecret(field, value) || (key === "headers" && /cookie/i.test(field));
+      if (named && !PLAIN_SETTING.test(value)) add(value);
+    }
+  }
+  // The adapter fills `${NAME}` in a bearer token, and reads `bearerTokenEnv`, from the Host's environment.
+  if (typeof bearerToken === "string") {
+    add(bearerToken.replace(/\$\{(\w+)\}/g, (match, name: string) => process.env[name] ?? match));
+  }
+  if (typeof entry.bearerTokenEnv === "string") add(process.env[entry.bearerTokenEnv] ?? "");
+  const sent = stringsOf(entry);
+  for (const secret of consoleSecrets) if (sent.some((text) => text.includes(secret))) add(secret);
+  return [...values].filter((value) => value.length >= MIN_RESULT_SECRET_LENGTH);
+}
+
 /** Remove secret values from text. Values shorter than 6 chars are ignored on purpose. */
 export function scrubText(text: string, secrets: Iterable<string>): string {
   let out = text;

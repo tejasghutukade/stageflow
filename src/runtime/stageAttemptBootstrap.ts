@@ -395,7 +395,7 @@ async function resolveAttemptMcpServers(
       ...stageIdOpt,
       ...(options.pinnedSetups !== undefined ? { pinnedSetups: options.pinnedSetups } : {}),
     });
-    const split = partitionHostLogin(resolution, { bindingKind, workspaceSourced });
+    const split = await partitionHostLogin(resolution, { bindingKind, workspaceSourced });
     const catalogPath = mcpCatalogPath(projectRoot);
     return {
       servers: Object.keys(resolution.servers).length > 0 ? resolution.servers : undefined,

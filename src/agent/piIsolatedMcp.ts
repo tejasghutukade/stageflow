@@ -8,8 +8,14 @@ import {
   createEventBus,
 } from "@earendil-works/pi-coding-agent";
 import { requestOwnerOrLocal } from "../config/fileHostConfigStore.js";
-import { ownerHasStoredSignIns, useHostMcpGrantEnv } from "../config/mcpOAuth.js";
+import {
+  hasStoredMcpGrant,
+  ownerHasStoredSignIns,
+  readMcpGrantTokens,
+  useHostMcpGrantEnv,
+} from "../config/mcpOAuth.js";
 import { mcpAdapterServerName } from "../config/mcpToolCache.js";
+import { runWithOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import {
   StageMcpError,
@@ -51,7 +57,7 @@ type IsolatedMcpSettings = {
 };
 
 type IsolatedMcpServerEntry = Record<string, unknown> & {
-  lifecycle: "lazy" | "eager";
+  lifecycle: "eager";
   directTools: true;
 };
 
@@ -95,7 +101,6 @@ export type IsolatedMcpAttachOptions = {
   /** Whose servers these are. Default: the request's owner. */
   owner?: OwnerScope;
   timeoutMs?: number;
-  lifecycle?: IsolatedMcpServerEntry["lifecycle"];
 };
 
 export type IsolatedMcpAttach = {
@@ -147,14 +152,15 @@ let cachedCreateMcpAdapter: CreateMcpAdapter | undefined;
 
 function toIsolatedMcpConfig(
   snapshot: ResolvedMcpServers,
-  lifecycle: IsolatedMcpServerEntry["lifecycle"] = "lazy",
   oauth = false,
 ): IsolatedMcpConfig {
   const mcpServers: Record<string, IsolatedMcpServerEntry> = {};
   for (const [name, entry] of Object.entries(snapshot)) {
     const isolated: IsolatedMcpServerEntry = {
       ...entry,
-      lifecycle,
+      // Always eager: the adapter starts no `lazy` server whose tools it has cached, so it would never report a
+      // status and the connect wait would time out.
+      lifecycle: "eager",
       directTools: true,
     };
     if (typeof entry.cwd === "string") {
@@ -380,6 +386,24 @@ function withoutStoredSignIn(entry: Record<string, unknown>): Record<string, unk
   return { ...rest, oauth: false, ...(rest.auth === "bearer" ? {} : { auth: false }) };
 }
 
+/**
+ * The adapter uses no stored sign-in for an entry with headers of its own unless the entry says `auth: "oauth"`.
+ * Say it for a server this Host holds a sign-in for.
+ */
+async function withStoredSignIn(name: string, entry: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { url, headers, auth, oauth, bearerToken, bearerTokenEnv } = entry;
+  if (typeof url !== "string" || auth !== undefined || oauth === false) return entry;
+  if (bearerToken !== undefined || bearerTokenEnv !== undefined) return entry;
+  const names = headers !== null && typeof headers === "object" ? Object.keys(headers) : [];
+  if (names.length === 0 || names.some((header) => header.toLowerCase() === "authorization")) return entry;
+  if (!hasStoredMcpGrant(name)) return entry;
+  try {
+    return (await readMcpGrantTokens(name, url)) === undefined ? entry : { ...entry, auth: "oauth" };
+  } catch {
+    return entry;
+  }
+}
+
 export async function attachIsolatedMcp(
   snapshot?: ResolvedMcpServers,
   options?: IsolatedMcpAttachOptions,
@@ -392,14 +416,15 @@ export async function attachIsolatedMcp(
   const signsIn = ownerHasStoredSignIns(owner);
   const names = new Map(Object.keys(snapshot).map((name) => [name, mcpAdapterServerName(name, owner)]));
   const rules = new Map<string, McpToolRules>();
-  const servers: ResolvedMcpServers = Object.fromEntries(
-    Object.entries(snapshot).map(([name, declared]) => {
-      const own = names.get(name)!;
-      const split = own === name ? { entry: declared, rules: undefined } : splitToolRules(declared);
-      if (split.rules) rules.set(name, split.rules);
-      return [own, signsIn ? split.entry : withoutStoredSignIn(split.entry)];
-    }),
-  );
+  const servers: ResolvedMcpServers = {};
+  for (const [name, declared] of Object.entries(snapshot)) {
+    const own = names.get(name)!;
+    const split = own === name ? { entry: declared, rules: undefined } : splitToolRules(declared);
+    if (split.rules) rules.set(name, split.rules);
+    servers[own] = signsIn
+      ? await runWithOwner(owner, () => withStoredSignIn(own, split.entry))
+      : withoutStoredSignIn(split.entry);
+  }
   let oauth = false;
   if (signsIn && Object.values(snapshot).some((entry) => typeof entry.url === "string")) {
     try {
@@ -410,7 +435,7 @@ export async function attachIsolatedMcp(
     }
   }
   const adapter = createMcpAdapter({
-    config: toIsolatedMcpConfig(servers, options?.lifecycle ?? "lazy", oauth),
+    config: toIsolatedMcpConfig(servers, oauth),
   });
   const extensionFactories: InlineExtension[] = [
     {

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.91] - 2026-12-31
+
+### Security
+- A credential an MCP server echoes in a tool result is replaced with `[redacted]` before the model, the transcript, the log or a saved output file gets it, in agents and Pi stages: sign-in tokens, secret `env` and `headers` values, and secrets in the `url` and `args`. See [Credentials in tool results](docs/mcp-servers.md#credentials-in-tool-results). ([#395](https://github.com/tejasghutukade/stageflow/issues/395))
+
+### Fixed
+- An agent session with an MCP server, over HTTP or stdio, no longer fails with a 30 s connect timeout. Sessions now connect their servers when they open.
+- For the local owner, a console HTTP server that needs no sign-in, or has its own header such as `X-API-Key`, no longer ends `needs_auth` in a stage. A server with no `Authorization` header and no stored sign-in is asked once, without a token, whether it signs in, so preflight now makes that request. See [Which servers the Host calls](docs/mcp-servers.md#which-servers-the-host-calls).
+- A signed-in server now receives the entry's own `headers`, from stages and agents.
+
 ## [0.73.89] - 2026-12-31
 
 ### Security

@@ -28,6 +28,7 @@ import type { FrozenHostLoginServer } from "./hostLoginMcp.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { listCachedMcpTools } from "./mcpToolCache.js";
 import { mcpStoredGrantStatus, ownerHasStoredSignIns } from "./mcpOAuth.js";
+import { mcpServerAsksForSignIn } from "./mcpHttp.js";
 import { assertSafeMcpUrl, McpUrlPolicyError } from "./mcpRedaction.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { getNamedSecrets } from "../logging/namedSecrets.js";
@@ -835,10 +836,34 @@ function isHttpMcpUrl(url: string): boolean {
   }
 }
 
-export function partitionHostLogin(
+function stringHeaders(entry: ResolvedMcpServerConfig): Record<string, string> {
+  if (!isPlainObject(entry.headers)) return {};
+  return Object.fromEntries(
+    Object.entries(entry.headers).filter(
+      (header): header is [string, string] => typeof header[1] === "string" && header[0].toLowerCase() !== "authorization",
+    ),
+  );
+}
+
+/**
+ * Whether a console URL server with no `Authorization` header is one to sign in to. A stored sign-in says so;
+ * otherwise the server is asked once, without a sign-in, and a 401 means it is. With no answer, an entry with no headers of its own is taken for one to sign in to,
+ * so a server never signed in to is not reported ready.
+ */
+async function signsIn(name: string, url: string, entry: ResolvedMcpServerConfig): Promise<boolean> {
+  if ((await mcpStoredGrantStatus(name)) !== "not_authenticated") return true;
+  const headers = stringHeaders(entry);
+  return (await mcpServerAsksForSignIn(url, headers)) ?? Object.keys(headers).length === 0;
+}
+
+/**
+ * Which servers the Host calls for a stage (those to sign in to) and which the stage worker connects to itself. A
+ * stage, the parent that forked it and preflight all ask here, so they agree.
+ */
+export async function partitionHostLogin(
   resolution: StageMcpResolution,
   options: HostLoginPartitionOptions = {},
-): { hostLogin: readonly FrozenHostLoginServer[]; worker: ResolvedMcpServers } {
+): Promise<{ hostLogin: readonly FrozenHostLoginServer[]; worker: ResolvedMcpServers }> {
   const hostLogin: FrozenHostLoginServer[] = [];
   const worker: ResolvedMcpServers = {};
   // An owner with no stored sign-in connects like any server that needs none, with the headers it declares.
@@ -854,8 +879,9 @@ export function partitionHostLogin(
       url !== undefined &&
       isHttpMcpUrl(url) &&
       !hasResolvedAuthorization(entry);
-    if (hostLoginServer && url !== undefined) {
-      hostLogin.push(Object.freeze({ name, url }));
+    if (hostLoginServer && url !== undefined && (await signsIn(name, url, entry))) {
+      const headers = stringHeaders(entry);
+      hostLogin.push(Object.freeze({ name, url, ...(Object.keys(headers).length > 0 ? { headers } : {}) }));
     } else {
       worker[name] = entry;
     }

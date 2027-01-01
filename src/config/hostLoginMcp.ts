@@ -1,6 +1,11 @@
 import type { ResolvedMcpServers } from "./resolveStageMcpServers.js";
 
-export type FrozenHostLoginServer = { readonly name: string; readonly url: string };
+export type FrozenHostLoginServer = {
+  readonly name: string;
+  readonly url: string;
+  /** The entry's own headers, filled. Sent to the server's origin only; memory only. */
+  readonly headers?: Readonly<Record<string, string>>;
+};
 
 const EMPTY: readonly FrozenHostLoginServer[] = Object.freeze([]);
 
@@ -16,10 +21,11 @@ export function hostLoginAttemptKey(input: {
 
 export function freezeHostLoginServers(
   attemptKey: string,
-  servers: readonly { name: string; url: string }[],
+  servers: readonly FrozenHostLoginServer[],
 ): readonly FrozenHostLoginServer[] {
   const frozen = Object.freeze(
-    servers.map((server) => Object.freeze({ name: server.name, url: server.url })),
+    servers.map(({ name, url, headers }) =>
+      Object.freeze({ name, url, ...(headers ? { headers: Object.freeze({ ...headers }) } : {}) })),
   );
   byAttempt.set(attemptKey, frozen);
   return frozen;
