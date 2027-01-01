@@ -1,3 +1,4 @@
+import type { ProviderErrorDetail } from "../types/providerError.js";
 import type { StageLogLine } from "../agent/activity.js";
 import type { ConfigOriginRecord } from "../config/configOrigin.js";
 import type { RunSubmission, RunSubmissionRecord } from "./submission.js";
@@ -465,6 +466,8 @@ export type RunSummary = {
   waiting_questions?: string[];
   failed_stage_id?: string;
   failed_reason?: string;
+  /** Set when `failed_stage_id` failed on a provider error. */
+  failed_provider_error?: ProviderErrorDetail;
   /** The operator whose action failed `failed_stage_id`, and when. */
   failed_by?: OperatorActor & { at?: string };
   /** The active loop, when a run is currently replaying or awaiting a decision. */

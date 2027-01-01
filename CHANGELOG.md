@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.84] - 2026-12-31
+
+### Added
+- A stage that fails on a provider error now says why. The `failed` event carries `provider_error` (class, HTTP status, code, network cause codes, request id, provider, model, retries used, whether usage was zero), the run summary carries `failed_provider_error`, and the next engine's `AttemptFailed` event carries `providerError`. The console, `get_run`, `sf runs show` and the debug bundle show it. ([#206](https://github.com/tejasghutukade/stageflow/issues/206), [docs/providers.md](docs/providers.md#provider-errors))
+- A model ref that is matched to a different model id is recorded as a `model_remapped` stage event and shown on the stage in the console. When that model is not found, the reason names both ids.
+
+### Changed
+- The failure reason is now `provider error: <class>: <short text>`. The short text no longer carries the provider's response body.
+- Retries are set explicitly and go by error class: up to 3, only for `network_reset`, `network_timeout`, `rate_limit`, `provider_5xx` and a `stream_interrupted` turn that used no tokens. Retries inside one request by the provider SDK are off.
+
+### Fixed
+- The request after a dropped connection is sent over a new connection, not another pooled one that may be stale.
+
 ## [0.73.83] - 2026-12-31
 
 ### Added

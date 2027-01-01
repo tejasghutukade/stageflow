@@ -1,3 +1,4 @@
+import type { ProviderErrorDetail } from "../types/providerError.js";
 import type { OperatorActor } from "../types/operatorActor.js";
 /**
  * Pi-agnostic stage activity events.
@@ -121,6 +122,8 @@ export type StageActivityEvent =
    * `start`: the session held no messages, so the attempt starts again.
    */
   | { event: "turn_retried_after_restart"; from: "last_message" | "tool_call" | "start" }
+  /** The authored model ref was matched to a different model id. */
+  | { event: "model_remapped"; authored: string; resolved: string }
   | {
       event: "operator_prompt";
       prompt: AskOperatorPrompt;
@@ -150,7 +153,7 @@ export type StageLifecycleEvent = {
   | { event: "waiting_for_input" }
   | { event: "resumed" }
   | { event: "succeeded"; usage?: StageUsage }
-  | { event: "failed"; reason: string; usage?: StageUsage }
+  | { event: "failed"; reason: string; usage?: StageUsage; provider_error?: ProviderErrorDetail }
   | { event: "interrupted"; reason: string }
   | { event: "skipped" }
   /** A previously skipped stage is runnable again (parent succeeded). */

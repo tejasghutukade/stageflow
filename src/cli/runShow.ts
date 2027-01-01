@@ -1,3 +1,4 @@
+import { providerErrorSummary } from "../types/providerError.js";
 import { operatorActionText } from "../types/operatorActor.js";
 import { redactString } from "../logging/redact.js";
 import type { RunDetail, RunSummary } from "../runstore/port.js";
@@ -156,7 +157,7 @@ function withFailureReason(detail: RunDetail, lines: ProgressLine[]): ProgressLi
   const stageId = detail.failed_stage_id;
   if (!reason || !stageId) return lines;
   const shown = lines.some((line) => line.stageId === stageId && line.role === "detail");
-  if (shown && !detail.failed_by) return lines;
+  if (shown && !detail.failed_by && !detail.failed_provider_error) return lines;
   const detailLine: ProgressLine = {
     stageId,
     tone: "failed",
@@ -167,6 +168,10 @@ function withFailureReason(detail: RunDetail, lines: ProgressLine[]): ProgressLi
     stable: `${RAIL}${reason}`,
   };
   const added: ProgressLine[] = shown ? [] : [detailLine];
+  if (detail.failed_provider_error) {
+    const what = `${RAIL}${oneLine(providerErrorSummary(detail.failed_provider_error))}`;
+    added.push({ ...detailLine, lead: what, text: what, stable: what });
+  }
   if (detail.failed_by) {
     const who = `${RAIL}${oneLine(operatorActionText(detail.failed_reason, detail.failed_by, detail.failed_by.at))}`;
     added.push({ ...detailLine, lead: who, text: who, stable: who });

@@ -1,3 +1,4 @@
+import type { ProviderErrorDetail } from "../types/providerError.js";
 import { Cause, Effect, Exit } from "effect";
 import type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 import { runEffect } from "../effect/runEffect.js";
@@ -140,6 +141,8 @@ export type StageRunInput = {
     stageId: string;
     model: string;
     thinkingLevel?: string;
+    /** Set when the authored ref was matched to a different model id. */
+    remapped?: { authored: string; resolved: string };
   }) => void | Promise<void>;
 };
 
@@ -149,7 +152,14 @@ export function runtimeStageId(input: Pick<StageRunInput, "stage" | "stageId">):
 
 export type StageRunResult =
   | { ok: true; envelope: StageEnvelope; usage?: StageUsage }
-  | { ok: false; reason: string; envelope?: StageEnvelope; usage?: StageUsage };
+  | {
+      ok: false;
+      reason: string;
+      envelope?: StageEnvelope;
+      usage?: StageUsage;
+      /** Set when the attempt ended on a provider error. */
+      providerError?: ProviderErrorDetail;
+    };
 
 /** Opaque wait-request blob; T2 owns concrete prompt shapes later. */
 export type OpaqueWaitRequest = unknown;

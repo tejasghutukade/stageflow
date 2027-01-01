@@ -95,6 +95,8 @@ export function formatActivityLabel(event: StageLogEvent): string {
       if (event.from === "start") return "Attempt restarted after Host restart";
       if (event.from === "tool_call") return "Open tool call closed after Host restart";
       return "Turn retried after Host restart";
+    case "model_remapped":
+      return "Model remapped";
     case "operator_prompt":
       return "Operator prompt";
     case "operator_answer":
@@ -136,6 +138,7 @@ export function formatActivityDescription(event: StageLogEvent): string | undefi
   }
   if (event.event === "interrupted" && event.reason) return event.reason;
   if (event.event === "turn_start" && event.reason) return event.reason;
+  if (event.event === "model_remapped") return `${event.authored} → ${event.resolved}`;
   if (event.event === "context_compacted") return describeContextCompacted(event);
   if (event.event === "operator_prompt") return describeOperatorPrompt(event);
   if (event.event === "operator_answer") return describeOperatorAnswer(event);

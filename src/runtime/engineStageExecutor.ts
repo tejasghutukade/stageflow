@@ -1,3 +1,4 @@
+import type { ProviderErrorDetail } from "../types/providerError.js";
 import type { OperatorActor } from "../types/operatorActor.js";
 import type { SchedulingHalt } from "./workGate.js";
 import type { MemoryStorePort } from "../memory/store.js";
@@ -67,7 +68,7 @@ export type EngineStageExecutorDeps = {
 
 type Captured =
   | { kind: "success"; envelope: StageEnvelope }
-  | { kind: "failure"; reason: string; envelope?: StageEnvelope };
+  | { kind: "failure"; reason: string; envelope?: StageEnvelope; providerError?: ProviderErrorDetail };
 
 export function createEngineStageExecutor(deps: EngineStageExecutorDeps): StageExecutorPort {
   const parked = new Map<string, StageHandle>();
@@ -155,8 +156,8 @@ async function runCaptured(
     onStageSuccess: async (_stageId, envelope) => {
       captured = { kind: "success", envelope };
     },
-    onStageFailure: async (_stageId, reason, envelope) => {
-      captured = { kind: "failure", reason, envelope };
+    onStageFailure: async (_stageId, reason, envelope, providerError) => {
+      captured = { kind: "failure", reason, envelope, providerError };
     },
     handlePostSuccessError: async (_stageId, reason) => {
       captured = { kind: "failure", reason };
@@ -244,6 +245,7 @@ async function resumeCaptured(
         kind: "failure",
         reason: result.reason ?? "stage failed",
         envelope: result.envelope,
+        providerError: result.providerError,
       });
     }
     if (result.envelope === undefined) return { status: "failed", reason: "stage produced no envelope" };
@@ -336,6 +338,7 @@ async function resumeCaptured(
         kind: "failure",
         reason: result.reason ?? "stage failed",
         envelope: result.envelope,
+        providerError: result.providerError,
       });
     }
     if (result.envelope === undefined) {
@@ -404,6 +407,7 @@ async function resumeProcess(
   return toOutcome(deps, input.stageInstanceId, input.attempt, {
     kind: "failure",
     reason: launchResult.reason,
+    providerError: launchResult.providerError,
   });
 }
 
@@ -467,6 +471,7 @@ async function toOutcome(
   return {
     status: "failed",
     reason,
+    ...(captured.providerError !== undefined ? { providerError: captured.providerError } : {}),
     ...(isStageTimeoutReason(reason) ? { code: "STAGE_TIMEOUT" } : {}),
   };
 }

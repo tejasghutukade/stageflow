@@ -1,4 +1,4 @@
-import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+import { Agent, type Dispatcher, EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { stripUrlUserinfo } from "../logging/redact.js";
 
 export type ProxyInstallResult = {
@@ -72,6 +72,14 @@ export function installProxyDispatcher(
     httpsProxyHost: parseProxyHost(env.HTTPS_PROXY ?? env.https_proxy),
     noProxy,
   };
+}
+
+/**
+ * A dispatcher with no pooled connection, for the request after a dropped one. It takes the same proxy
+ * route as the global dispatcher. The caller closes it.
+ */
+export function createFreshDispatcher(env: NodeJS.ProcessEnv = process.env): Dispatcher {
+  return installed ? new EnvHttpProxyAgent({ noProxy: env.NO_PROXY ?? env.no_proxy ?? "" }) : new Agent();
 }
 
 export function resetProxyDispatcherForTests(): void {

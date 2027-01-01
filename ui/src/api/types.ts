@@ -1,3 +1,4 @@
+import type { ProviderErrorDetail } from "../../../src/types/providerError.ts";
 import type { OperatorActor } from "../../../src/types/operatorActor.ts";
 export type RunStatus =
   | "created"
@@ -19,6 +20,9 @@ export type StageLogEvent = {
   isError?: boolean;
   role?: string;
   text?: string;
+  provider_error?: ProviderErrorDetail;
+  authored?: string;
+  resolved?: string;
   [key: string]: unknown;
 };
 
@@ -216,6 +220,7 @@ export type RunSummary = {
   waiting_questions?: string[];
   failed_stage_id?: string;
   failed_reason?: string;
+  failed_provider_error?: ProviderErrorDetail;
   failed_by?: OperatorActor & { at?: string };
   active_feedback_loop?: FeedbackLoopRecord;
   total_cost_usd?: number;

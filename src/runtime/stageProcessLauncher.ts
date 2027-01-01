@@ -1,3 +1,4 @@
+import type { ProviderErrorDetail } from "../types/providerError.js";
 import * as childProcess from "node:child_process";
 import type { MemoryStorePort } from "../memory/store.js";
 import type { ChildProcess } from "node:child_process";
@@ -109,7 +110,7 @@ export type StageLaunchInput = {
 
 export type StageLaunchResult =
   | { type: "succeeded" }
-  | { type: "failed"; reason: string }
+  | { type: "failed"; reason: string; providerError?: ProviderErrorDetail }
   | { type: "waiting" };
 
 export type ActiveStageProcess = {
@@ -267,7 +268,11 @@ function resultFromWorkerMessage(msg: StageWorkerResult): StageLaunchResult {
   if (msg.type === "waiting") {
     return { type: "waiting" };
   }
-  return { type: "failed", reason: msg.reason };
+  return {
+    type: "failed",
+    reason: msg.reason,
+    ...(msg.providerError !== undefined ? { providerError: msg.providerError } : {}),
+  };
 }
 
 const DEFAULT_KILL_AFTER_MS = 5000;

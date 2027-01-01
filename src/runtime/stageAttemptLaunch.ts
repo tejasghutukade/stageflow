@@ -1,3 +1,4 @@
+import type { ProviderErrorDetail } from "../types/providerError.js";
 import { runWithOwner } from "../owner/context.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import type { StageHandle, StagePort } from "../agent/port.js";
@@ -84,7 +85,12 @@ export type StageAttemptLaunchInput = {
   /** In-process runs return when the stage opens a gate, instead of blocking on the operator. */
   workerMode?: boolean;
   onHandle?: (handle: StageHandle) => void;
-  onStageFailure: (stageId: string, reason: string, envelope?: StageEnvelope) => Promise<void>;
+  onStageFailure: (
+    stageId: string,
+    reason: string,
+    envelope?: StageEnvelope,
+    providerError?: ProviderErrorDetail,
+  ) => Promise<void>;
   onStageSuccess: (stageId: string, envelope: StageEnvelope) => Promise<void>;
   handlePostSuccessError: (stageId: string, reason: string) => Promise<void>;
   noteLoginCompleted: (stage: LoadedStageConfig, stageId: string) => Promise<void>;
@@ -347,7 +353,11 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
           owner,
           run.runId,
           stageId,
-          { event: "failed", reason: failureReason },
+          {
+            event: "failed",
+            reason: failureReason,
+            ...(launchResult.providerError !== undefined ? { provider_error: launchResult.providerError } : {}),
+          },
           { attempt },
         );
       }
@@ -359,7 +369,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
       );
       if (await input.retryBlockedStage(stageId, blocked)) return;
     }
-    await input.onStageFailure(stageId, failureReason);
+    await input.onStageFailure(stageId, failureReason, undefined, launchResult.providerError);
     return;
   }
 
@@ -452,6 +462,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
       stageId,
       optionsHalt?.abandoned?.get(stageId)?.reason ?? result.reason ?? "stage failed",
       result.envelope,
+      result.providerError,
     );
     return;
   }

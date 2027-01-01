@@ -371,6 +371,7 @@ export async function reconstructTimedOutAndContinue(
               {
                 event: "failed",
                 reason: stopped?.reason ?? launchResult.reason,
+                ...(launchResult.providerError !== undefined ? { provider_error: launchResult.providerError } : {}),
                 ...(stopped?.actor ? { actor: stopped.actor } : {}),
               },
               attemptOpt,

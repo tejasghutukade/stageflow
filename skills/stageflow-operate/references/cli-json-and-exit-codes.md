@@ -51,7 +51,7 @@ Read verbs start a Host only when the store needs a migration. Mutating verbs al
 | Command | Success document | Exit |
 |---|---|---|
 | `list` | `{ "runs": [ RunSummary, ... ] }` | 0 |
-| `show` | One run projection: `run_id`, `status`, `stages` (each with `stage_id`, `status`, `envelope`, `cost_usd`?), `waiting_*`, `failed_stage_id`, `failed_reason`, `total_cost_usd`?, `feedback_loops` | 0 |
+| `show` | One run projection: `run_id`, `status`, `stages` (each with `stage_id`, `status`, `envelope`, `cost_usd`?), `waiting_*`, `failed_stage_id`, `failed_reason`, `failed_provider_error`?, `total_cost_usd`?, `feedback_loops` | 0 |
 | `verify` | The stage's verification history (`attempts[]` with `attempt`, `status`, `checks`) | 0 |
 | `waiting` | `{ "waiting": [ ... ] }` | 0 |
 | `wait` | `{ "ok": true, "reason", "elapsed_ms", "until", "run" }` | 0, including `reason: "timeout"` |

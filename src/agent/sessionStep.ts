@@ -28,6 +28,7 @@ import {
 } from "./openRouterOutputCap.js";
 import { attachIsolatedMcp, type IsolatedMcpAttach, type IsolatedMcpAttachOptions } from "./piIsolatedMcp.js";
 import { assemblePiSessionLoader, createPiSessionContext } from "./piSessionAssembly.js";
+import { attachProviderProbe, type ProviderProbe } from "./providerProbe.js";
 import { createPiAgentSession } from "./piSessionFactory.js";
 import { createStageFileTools, type MissingFileHint } from "./stageFileTools.js";
 import type { WorkingTreeWorkspaceLabel } from "./sandboxPiTools.js";
@@ -70,6 +71,30 @@ export type SessionToolsContext = {
   mcpAttached: boolean;
 };
 
+export type ResolvedSessionModel = {
+  model: string;
+  ref?: string;
+  thinkingLevel?: string;
+  /** Set when Pi matched the authored ref to a different model id. */
+  remapped?: ModelRemap;
+};
+
+export type ModelRemap = { authored: string; resolved: string };
+
+/** The remap, when `resolved` is another model than the ref names beyond its `provider/` prefix and level. */
+export function modelRemap(
+  authored: string,
+  resolved: { provider: string; id: string },
+  thinkingLevel?: string,
+): ModelRemap | undefined {
+  const suffix = thinkingLevel !== undefined ? `:${thinkingLevel}` : "";
+  const ref = suffix && authored.endsWith(suffix) ? authored.slice(0, -suffix.length) : authored;
+  const wanted = ref.toLowerCase();
+  const id = resolved.id.toLowerCase();
+  if (wanted === id || wanted === `${resolved.provider.toLowerCase()}/${id}`) return undefined;
+  return { authored, resolved: resolved.id };
+}
+
 export type SessionStepInput = {
   owner: OwnerScope;
   purpose: ModelPurpose;
@@ -98,7 +123,7 @@ export type SessionStepInput = {
   onModelRuntime?: (runtime: ModelRuntime) => Promise<void> | void;
   /** Called after the session exists and before extensions bind. */
   onSessionCreated?: (session: AgentSession) => void;
-  onResolvedModel?: (resolved: { model: string; ref?: string; thinkingLevel?: string }) => Promise<void> | void;
+  onResolvedModel?: (resolved: ResolvedSessionModel) => Promise<void> | void;
   /** Thinking level when the model ref names none. */
   defaultThinkingLevel?: Parameters<AgentSession["setThinkingLevel"]>[0];
   /**
@@ -136,6 +161,8 @@ export type SessionStep = {
   toolNames: string[];
   /** Everything the session has used so far, compaction included. */
   usage: StageUsage;
+  /** Why the last model turn failed; undefined when it did not end on a provider error. */
+  providerFailure: ProviderProbe["lastFailure"];
   /**
    * Switch the session to another model ref of the same runtime before the next run. Uses the ref's thinking level,
    * or `defaultThinkingLevel`. Throws when the ref does not resolve.
@@ -306,6 +333,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
     });
     const live = created.session;
     session = live;
+    const probe = attachProviderProbe(live);
     input.onSessionCreated?.(live);
 
     const usage = input.usage ?? emptyStageUsage();
@@ -336,9 +364,19 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       if (resolved.error || !resolved.model) {
         return { ok: false as const, message: resolved.error ?? `Model not found: ${modelRef}` };
       }
-      return { ok: true as const, model: resolved.model, thinkingLevel: resolved.thinkingLevel };
+      const remapped = modelRemap(modelRef, resolved.model, resolved.thinkingLevel);
+      return {
+        ok: true as const,
+        model: resolved.model,
+        thinkingLevel: resolved.thinkingLevel,
+        ...(remapped !== undefined ? { remapped } : {}),
+      };
     };
-    const applyModel = async (resolved: { model: NonNullable<AgentSession["model"]>; thinkingLevel?: string }) => {
+    const applyModel = async (resolved: {
+      model: NonNullable<AgentSession["model"]>;
+      thinkingLevel?: string;
+      remapped?: ModelRemap;
+    }) => {
       const cap = input.openRouterMaxTokens ?? readOpenRouterMaxTokens(process.env);
       // Pi stores models.json on the private ModelRuntime.config field; a rename would drop an override above the cap.
       const overridden = openRouterOverrideMaxTokens(
@@ -356,6 +394,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
         model: resolved.model.id,
         ref: `${resolved.model.provider}/${resolved.model.id}`,
         ...(thinkingLevel ? { thinkingLevel } : {}),
+        ...(resolved.remapped !== undefined ? { remapped: resolved.remapped } : {}),
       };
     };
     const resolved = resolveModel(input.modelRef);
@@ -379,6 +418,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       modelRuntime,
       toolNames,
       usage,
+      providerFailure: () => probe.lastFailure(),
       async selectModel(modelRef) {
         const next = resolveModel(modelRef);
         if (!next.ok) throw new Error(next.message);
