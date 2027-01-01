@@ -61,6 +61,7 @@ See also [CLI reference — Storage locations](cli-reference.md#storage-location
 | `service.log` | disposable | Detached Host autostart log (stays at the root) |
 | `workshop/builds/` | **keep** | Untitled Workshop drafts. One `{id}.json` per build (the draft package). Always under `$STAGEFLOW_HOME`. |
 | `workshop/sessions/` | **keep** | Workshop Author chat sessions (History / New): per-id directory with `session.json` (title, timestamps, transcript, `piSessionId`, optional `activeBuildId`) and optional `pi-session.jsonl`. The session points at a build; it does not embed the draft. Always under `$STAGEFLOW_HOME`. |
+| `guide/threads/` | **keep** | Guide chats: one folder per thread with `thread.json` (title, timestamps, messages and the chosen model). Always under `$STAGEFLOW_HOME`. **Not included in `sf backup` or [`sf archive`](cli-reference.md#sf-archive).** |
 | `workshop/autosave/` | disposable | Older Workshop WIP slots (draft package + chat messages). The studio uses builds. For git catalog projects this usually lives under `<git-root>/.stageflow/workshop/autosave/`; otherwise under `$STAGEFLOW_HOME/workshop/autosave/`. |
 
 An embedded Host started with `createHost({ secrets })` reads and writes none of `channel-secrets.json`, `identity-secrets.json`, `owners/<digest>/*-secrets.json`, `secrets/mcp-secrets.json` and `agent/cursor-api-key`: those secrets live in its own source ([Embedding a Host](embedding-a-host.md#secrets)). `sf archive --include-secrets` copies only files, so it does not include them.
@@ -96,6 +97,38 @@ Stage workers do **not** use `$STAGEFLOW_HOME/agent/` as their Pi agent director
 **Temp dir:** Host boot still requires a writable temp directory. If `TMPDIR` / `TMP` / `TEMP` are unset or whitespace-empty, Stageflow soft-defaults to `$STAGEFLOW_HOME/tmp` (creates it), then asserts writability. An explicit unwritable `TMPDIR` still fails with `tmpdir_unusable`.
 
 Stage agents' Pi `read`, `write`, and `edit` tools deny paths whose real path is inside the durable root and outside that run's workspace (`stageflow_path_denied`). On repository- or path-bound runs, `checkoutRoot` (the Host worktree or checkout path) is **allowlisted** for those file tools so the agent can edit the bound tree; other durable-root paths (`state.db`, `agent/`, sibling worktrees) stay denied. That is defence in depth, not a sandbox — `bash` is not path-restricted.
+
+## An embedded Host on a replaced disk
+
+What a Host started with [`createHost`](embedding-a-host.md) keeps when its disk is replaced, for each **keep** row above. Anything kept outside the disk must be passed in: left out, it is a file under `$STAGEFLOW_HOME` or a project root, SQLite, or memory. Saved definitions, send records and email accounts are kept by absolute path, so mount the new disk at the same `$STAGEFLOW_HOME` and project paths.
+
+| Keep row | What replaces it |
+|----------|------------------|
+| `state.db` | `stores.run` (runs, the projects registry, trigger state, evals, functions and A2A tasks), `stores.runEvents`, `stores.revisions`, `stores.timers`, `stores.inboundEvents`, `stores.artifacts` and `stores.agents`. Pass each one: with `stores.run` injected, several of the others default to memory, and without `stores.agents` there are no agents |
+| `settings.json` | **Not covered.** No store holds it, so what was saved there (concurrency, the Workshop model, the update check choice) is lost. Set concurrency with `STAGEFLOW_MAX_CONCURRENT_RUNS` and the update check with `STAGEFLOW_UPDATE_CHECK` |
+| `agent/auth.json` | Excluded: provider credentials are not one of the `secrets` namespaces. Pass `modelAccess`, which then owns the Host's model credentials |
+| `agent/models.json` | Excluded for the same reason: with `modelAccess`, model routing is what its runtimes resolve |
+| `telemetry.json` | Excluded: consent and the Install ID belong to one machine, so a Host on a new disk starts without them. `STAGEFLOW_TELEMETRY=0` keeps telemetry off |
+| `connections.yaml`, `owners/<digest>/connections.yaml` | `stores.config`. The secrets they name are in `secrets` |
+| `memories/<id>/` | `stores.memories` |
+| `identity/`, `owners/<digest>/identity/` | `stores.identity` (the database and the settings) |
+| `identity-secrets.json`, `owners/<digest>/identity-secrets.json` | `secrets` (`identity` namespace) |
+| `a2a.yaml`, `owners/<digest>/a2a.yaml` | `stores.config` |
+| `channel-secrets.json`, `owners/<digest>/channel-secrets.json` | `secrets` (`channels` namespace) |
+| `.stageflow/channel-sends.json` | `stores.sends`, which also holds email submissions; mailbox progress is `stores.mailboxes` |
+| `agent/` | The Cursor key is in `secrets` (`cursor` namespace); `auth.json` and `models.json` are above. **MCP OAuth sign-ins (`agent/mcp-oauth-encrypted`) are excluded:** they need their own design, so sign in again on the new disk. Any other file here is not covered |
+| `agents/pi-sessions/` | None needed: a Host with `stores.agents` writes none |
+| `agents/author-sessions/` | `stores.authorSessions` |
+| `mcp/.mcp.json` | `stores.config` |
+| `secrets/mcp-secrets.json` | `secrets` (`mcp` namespace) |
+| `secrets/mcp-oauth.key` | Excluded with the MCP OAuth sign-ins it encrypts. `PI_MCP_ADAPTER_OAUTH_FILE_KEY` keeps a key, not the sign-ins |
+| `workspace/` | `stores.catalog` with `pipelineDefinitions`, `taskDefinitions`, `triggerDefinitions` and `evalDefinitions` set to `"store"`, as for project roots. Only definition files are kept |
+| `artifacts/` | `blobs` (the bytes) and `stores.artifacts` (the index) |
+| `workshop/builds/` | **Not covered.** No store holds Workshop builds, so unsaved drafts are lost |
+| `workshop/sessions/` | **Not covered.** No store holds Workshop chats |
+| `guide/threads/` | **Not covered.** No store holds Guide chats |
+
+Email trigger rules, which have no row above, are `stores.emailTriggers`.
 
 ## Container image user and volumes
 

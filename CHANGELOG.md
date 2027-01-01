@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.87] - 2026-12-31
+
+### Changed
+- [The data directory page](docs/data-directory.md#an-embedded-host-on-a-replaced-disk) says, for every **keep** row, which `createHost` option keeps it when the disk is replaced, or that it is not covered: `settings.json`, Workshop builds and chats and Guide chats have no store. It now lists `guide/threads/`, which `sf archive` does not include. ([#357](https://github.com/tejasghutukade/stageflow/issues/357))
+
 ## [0.73.84] - 2026-12-31
 
 ### Added

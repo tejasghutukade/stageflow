@@ -1,7 +1,8 @@
 import { createHmac } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
 import { MemoryCatalogDefinitionStore } from "../src/catalog/memoryDefinitionStore.js";
 import type { StageHandle, StagePort, StageRunInput } from "../src/agent/port.js";
@@ -9,13 +10,15 @@ import { runStageViaOpen } from "../src/agent/port.js";
 import { ownerA2aBasePath } from "../src/a2a/ownerEndpoints.js";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { channelProviders, registerChannelProvider } from "../src/channels/providers.js";
-import { ownerConnectionsFile } from "../src/channels/registry.js";
 import { createTelegramProvider } from "../src/channels/providers/telegram.js";
 import { MemoryHostConfigStore } from "../src/config/memoryHostConfigStore.js";
 import { MemoryMailboxStore } from "../src/email/memoryMailboxStore.js";
 import { type CreateHostOptions, type StageflowHost } from "../src/host/index.js";
+import { MemoryIdentitySettingsStore } from "../src/identity/runtime.js";
+import { MemoryIdentityStore } from "../src/identity/memoryStore.js";
 import { LOCAL_OWNER, type OwnerScope } from "../src/owner/ownerScope.js";
-import { globalStageflowHome } from "../src/project/globalHome.js";
+import { globalStageflowHome, resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
+import { workspaceCatalogPath } from "../src/project/workspaceCatalog.js";
 import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
 import { MemorySendLedgerStore } from "../src/sends/memorySendLedgerStore.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
@@ -36,6 +39,7 @@ import {
   startHost,
 } from "./helpers/multiOwnerHost.js";
 import { okEnvelope } from "./helpers/envelopes.js";
+import { startOrderApiFixture } from "./helpers/orderApiFixture.js";
 import { withEnv } from "./helpers/withEnv.js";
 import { mailServer } from "./fixtures/mailServers.js";
 
@@ -43,9 +47,32 @@ import { mailServer } from "./fixtures/mailServers.js";
 const realTelegram = channelProviders().find((provider) => provider.id === "telegram")!;
 const fakeTelegram: typeof fetch = async () => Response.json({ ok: true, result: { id: 1, username: "test_bot" } });
 
+/**
+ * The Host's data and credential directory in these tests, and the only one `replaceDisk` empties: made here, so a
+ * developer's own Stageflow home is never touched.
+ */
+let home: string;
+const HOME_ENV = ["STAGEFLOW_HOME", "STAGEFLOW_CREDENTIAL_HOME", "PI_CODING_AGENT_DIR"] as const;
+let priorEnv: Array<[string, string | undefined]> = [];
+
+beforeEach(async () => {
+  home = await realpath(await mkdtemp(path.join(tmpdir(), "sf-disk-home-")));
+  priorEnv = HOME_ENV.map((name) => [name, process.env[name]]);
+  process.env.STAGEFLOW_HOME = home;
+  process.env.STAGEFLOW_CREDENTIAL_HOME = home;
+  process.env.PI_CODING_AGENT_DIR = path.join(home, "agent");
+  resetGlobalStageflowHomeForTests();
+});
+
 afterEach(async () => {
   await runCleanups();
   registerChannelProvider(realTelegram);
+  for (const [name, value] of priorEnv) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  resetGlobalStageflowHomeForTests();
+  await rm(home, { recursive: true, force: true });
 });
 
 const ALL = {
@@ -57,6 +84,9 @@ const ALL = {
 const EVERY_SECOND = { cron: "* * * * * *" };
 const at = (root: string) => `?project_root=${encodeURIComponent(root)}`;
 const CASES = [{ id: "one", input: { text: "hello" } }];
+const pipelineYaml = (id: string) =>
+  `id: ${id}\nmodel: faux-embedded/agent-model\nstages:\n  - id: s\n    system_prompt: Say hello.\n` +
+  "    io:\n      input:\n        schema:\n          type: object\n      output:\n        schema:\n          type: object\n";
 
 function evalDefinition(id = "smoke"): Record<string, unknown> {
   return {
@@ -106,9 +136,7 @@ async function saveAll(host: StageflowHost, owner: OwnerScope, root: string): Pr
     project_root: root,
     path: "pipelines/hello.pipeline.yaml",
     create: true,
-    content:
-      "id: hello\nmodel: faux-embedded/agent-model\nstages:\n  - id: s\n    system_prompt: Say hello.\n" +
-      "    io:\n      input:\n        schema:\n          type: object\n      output:\n        schema:\n          type: object\n",
+    content: pipelineYaml("hello"),
   }));
   await saved(call("POST", "/api/tasks", { project_root: root, directory: "tasks", id: "work", goal: "Do the work." }));
   await saved(call("POST", "/api/triggers", {
@@ -118,9 +146,13 @@ async function saveAll(host: StageflowHost, owner: OwnerScope, root: string): Pr
   await saved(call("POST", "/api/evals", { project_root: root, definition: evalDefinition() }));
 }
 
-async function replaceDisk(root: string): Promise<void> {
-  await rm(root, { recursive: true, force: true });
-  await mkdir(root, { recursive: true });
+/** Empties the test's Stageflow home and these project roots, as a new disk mounted at the same paths. */
+async function replaceDisk(...roots: string[]): Promise<void> {
+  expect(globalStageflowHome()).toBe(home);
+  for (const dir of [home, ...roots]) {
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir, { recursive: true });
+  }
 }
 
 async function listed(host: StageflowHost, owner: OwnerScope, root: string) {
@@ -150,6 +182,10 @@ describe("a Host started on the same stores with an empty disk", () => {
       const first = await start();
       const root = await emptyProject(first, ALICE);
       await saveAll(first, ALICE, root);
+      // The workspace catalog is under $STAGEFLOW_HOME and belongs to the Host owner.
+      await saved(caller(first, HOST_OWNER)("PUT", "/api/catalog/file", {
+        project_root: workspaceCatalogPath(), path: "shared.pipeline.yaml", create: true, content: pipelineYaml("shared"),
+      }));
       await first.close();
       await replaceDisk(root);
 
@@ -163,6 +199,8 @@ describe("a Host started on the same stores with an empty disk", () => {
       expect(await listed(second, ALICE, root)).toEqual({
         pipelines: ["hello"], tasks: ["work"], triggers: ["tick"], evals: ["smoke"], dataset: 200,
       });
+      const workspace = await caller(second, HOST_OWNER)("GET", `/api/pipelines${at(workspaceCatalogPath())}`);
+      expect(workspace.body.pipelines.map((row: { id: string }) => row.id)).toContain("shared");
     });
   });
 
@@ -192,11 +230,16 @@ describe("a Host started on the same stores with an empty disk", () => {
 });
 
 describe("a Host with a config store, started again on an empty disk", () => {
-  it("has each owner's connection, A2A caller, MCP server and email account, and writes none of them to disk", async () => {
-    await withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
+  it("has each owner's connection, A2A caller, MCP server, email account and their secrets, and writes none of them to disk", async () => {
+    const env = { STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0", STAGEFLOW_IDENTITY_ALLOW_LOOPBACK: "1", STAGEFLOW_WORKSPACE_ID: "w" };
+    await withEnv(env, async () => {
       registerChannelProvider(createTelegramProvider({ fetch: fakeTelegram }));
       const config = new MemoryHostConfigStore();
-      const { start } = await durable({ stores: { config }, secrets: new MemorySecretSource() });
+      const secrets = new MemorySecretSource();
+      const identity = { store: new MemoryIdentityStore(), settings: new MemoryIdentitySettingsStore() };
+      const { start } = await durable({ stores: { config, identity }, secrets });
+      const orders = await startOrderApiFixture({ credential: "alice-order-credential" });
+      onCleanup(() => orders.close());
       // The same path across restarts, as a redeployed container has: email accounts are kept per project path.
       const hostRoot = await project("sf-disk-config-host-");
       const first = await start(hostRoot);
@@ -205,14 +248,22 @@ describe("a Host with a config store, started again on an empty disk", () => {
       await saved(alice("POST", "/api/connections", { provider: "telegram", id: "tg", secrets: { botToken: "1:alice-bot-token-value", inboundSecret: "alice-inbound-value" } }));
       await saved(alice("POST", "/api/a2a/enable", { public_url: new URL(first.url).origin }));
       const { token } = await saved(alice("POST", "/api/a2a/callers", { id: "acme" }));
-      await saved(alice("PUT", "/api/project-mcp/crm", { config: { url: "https://crm.example/mcp" } }));
+      await saved(alice("PUT", "/api/project-mcp/crm", { config: { url: "https://crm.example/mcp", headers: { Authorization: "Bearer ${CRM_TOKEN}" } } }));
+      await saved(alice("PUT", "/api/mcp-secrets/CRM_TOKEN", { value: "alice-crm-token-value" }));
+      await saved(alice("POST", "/api/identity/setup/enable", {}));
+      const { orders: configured } = await saved(alice("POST", "/api/identity/setup/orders", { endpoint: orders.url, audience: "orders-api", credential: "alice-order-credential" }));
       const connection = { host: "mail.example.com", port: 993, username: "agent@example.com", auth: { type: "password", secretRef: "env:MAIL_PASSWORD" } };
       const account = await saved(caller(first, HOST_OWNER)("POST", "/api/email/accounts", {
         displayName: "Inbox", address: "agent@example.com", enabled: false, imap: connection, smtp: connection,
       }));
       await first.close();
-      await replaceDisk(root);
-      await replaceDisk(hostRoot);
+      const onDisk = async () => {
+        const written = await readdir(home, { recursive: true });
+        expect(written.filter((file) => /(connections\.yaml|a2a\.yaml|\.mcp\.json|email-accounts\.json|-secrets\.json)$/.test(file))).toEqual([]);
+        await expect(readFile(path.join(hostRoot, ".stageflow", "email-accounts.json"), "utf8")).rejects.toThrow();
+      };
+      await onDisk();
+      await replaceDisk(root, hostRoot);
 
       const second = await start(hostRoot);
       const again = caller(second, ALICE);
@@ -224,9 +275,11 @@ describe("a Host with a config store, started again on an empty disk", () => {
       expect((await caller(second, HOST_OWNER)("GET", "/api/email/accounts")).body.accounts).toEqual([account]);
       expect((await caller(second, BOB)("GET", "/api/connections")).body.connections).toEqual([]);
 
-      const written = await readdir(globalStageflowHome(), { recursive: true }).catch(() => [] as string[]);
-      expect(written.filter((file) => /(connections\.yaml|a2a\.yaml|\.mcp\.json|email-accounts\.json)$/.test(file))).toEqual([]);
-      await expect(readFile(path.join(hostRoot, ".stageflow", "email-accounts.json"), "utf8")).rejects.toThrow();
+      expect((await again("GET", "/api/mcp-secrets")).body.secrets).toEqual([{ name: "CRM_TOKEN", usedBy: ["crm"] }]);
+      expect(await secrets.get(ALICE, "mcp", "CRM_TOKEN")).toBe("alice-crm-token-value");
+      expect((await again("GET", "/api/identity/setup")).body.orders).toMatchObject({ hasCredential: true, signingKey: configured.signingKey });
+      expect((await again("POST", "/api/identity/setup/orders/test", { orderId: "order-a" })).body).toMatchObject({ ok: true, signingVerified: true });
+      await onDisk();
     });
   });
 
@@ -348,10 +401,7 @@ async function channelSending(hang: boolean): Promise<Sending> {
     delivered: () => delivered,
     start: async () => {
       if (root !== undefined) {
-        await replaceDisk(root);
-        await replaceDisk(hostRoot);
-        // ALICE's channel sends are a file beside her connections.
-        await replaceDisk(path.join(path.dirname(ownerConnectionsFile(ALICE)), ".stageflow"));
+        await replaceDisk(root, hostRoot);
       }
       const host = await start(hostRoot);
       // Registered after the Host's own cleanup, so it runs first and the Host can close.
