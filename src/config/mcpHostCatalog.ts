@@ -7,7 +7,16 @@ import { hostConfigStore, hostConfigStoreInjected } from "./hostConfigSelection.
 import { isHostConfigConflict } from "./hostConfigStore.js";
 import { KeyedMutex } from "../effect/keyedMutex.js";
 import { runEffect } from "../effect/runEffect.js";
-import { getRequestOwner } from "../owner/context.js";
+import {
+  bindUnrecordedSecrets,
+  clearUnrecordedSecrets,
+  isBoundToServerName,
+  mcpEntryOrigin,
+  mcpSecretReferences,
+  originsNaming,
+  type McpSecretOrigins,
+} from "./mcpSecretOrigins.js";
+import { getRequestOwner, isConfinedOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
@@ -26,7 +35,8 @@ import {
 /**
  * Host-level MCP state:
  * - console servers, one list per owner (the `mcp` key of the Host's configuration; by default the local owner's
- *   `$STAGEFLOW_HOME/mcp/.mcp.json`), merged over the project `.mcp.json`
+ *   `$STAGEFLOW_HOME/mcp/.mcp.json`), merged over the project `.mcp.json`. The same file records the origin each
+ *   secret belongs to (`secretOrigins`, see `mcpSecretOrigins.ts`)
  * - the MCP secrets file under `secrets/` (via the secret source) — write-only values that fill `${VAR}` in those configs
  */
 
@@ -159,7 +169,11 @@ async function changeMcpSecrets<T>(
   return change(mcpSecrets(home, source, owner));
 }
 
-type HostMcpCatalog = { text: string | undefined; servers: Record<string, Record<string, unknown>> };
+type HostMcpCatalog = {
+  text: string | undefined;
+  servers: Record<string, Record<string, unknown>>;
+  secretOrigins: McpSecretOrigins;
+};
 
 const configOf = (home: string) => hostConfigStore({ cwd: home, home });
 
@@ -172,7 +186,7 @@ async function readCatalog(home: string, owner: OwnerScope): Promise<HostMcpCata
     if (hostConfigStoreInjected()) throw new McpConfigStoreError("config_store_unavailable");
     throw new McpHostStateError(file, `could not be read (${(err as NodeJS.ErrnoException).code ?? "error"})`);
   }
-  if (text === undefined) return { text, servers: {} };
+  if (text === undefined) return { text, servers: {}, secretOrigins: {} };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text) as unknown;
@@ -190,7 +204,11 @@ async function readCatalog(home: string, owner: OwnerScope): Promise<HostMcpCata
     }
     out[name] = entry;
   }
-  return { text, servers: out };
+  const records = parsed.secretOrigins ?? {};
+  if (!isPlainObject(records) || Object.values(records).some((v) => v !== null && typeof v !== "string")) {
+    throw new McpHostStateError(file, "has a secretOrigins that is not a map of secret names to origins");
+  }
+  return { text, servers: out, secretOrigins: { ...records } as McpSecretOrigins };
 }
 
 /** Servers the console saved for `owner` (default: the request's). None = empty; a corrupt list throws McpHostStateError. */
@@ -203,18 +221,19 @@ export async function readHostMcpServers(
 
 /**
  * Reads the list, applies `change` and saves it over what was read. A list that changed in between is read again, so
- * a save and a removal that cross do not undo each other. `change` returns false to leave the list alone.
+ * a save and a removal that cross do not undo each other. `change` returns false to leave the file alone.
  */
 async function changeHostMcpServers(
   home: string,
   owner: OwnerScope,
-  change: (servers: Record<string, Record<string, unknown>>) => boolean,
+  change: (servers: Record<string, Record<string, unknown>>, secretOrigins: McpSecretOrigins) => boolean,
 ): Promise<boolean> {
   for (let attempt = 1; ; attempt += 1) {
-    const { text, servers } = await readCatalog(home, owner);
-    if (!change(servers)) return false;
+    const { text, servers, secretOrigins } = await readCatalog(home, owner);
+    if (!change(servers, secretOrigins)) return false;
+    const body = { mcpServers: servers, ...(Object.keys(secretOrigins).length > 0 ? { secretOrigins } : {}) };
     try {
-      await configOf(home).put(owner, "mcp", `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`, { expected: text });
+      await configOf(home).put(owner, "mcp", `${JSON.stringify(body, null, 2)}\n`, { expected: text });
       return true;
     } catch (err) {
       if (isHostConfigConflict(err)) {
@@ -225,6 +244,37 @@ async function changeHostMcpServers(
       throw err;
     }
   }
+}
+
+/**
+ * The origin each console secret of `owner` belongs to. A secret without a record (one saved before origins were
+ * recorded, or set before its server was saved) is bound here, on first use, to the console entries that name it.
+ * `env` fills the url variables that are not secrets.
+ */
+export async function bindMcpSecretOrigins(
+  secrets: Readonly<Record<string, string>>,
+  env: NodeJS.ProcessEnv,
+  home: string = globalStageflowHome(),
+): Promise<McpSecretOrigins> {
+  return withCatalogLock(home, async (owner) => {
+    let { secretOrigins } = await readCatalog(home, owner);
+    await changeHostMcpServers(home, owner, (servers, records) => {
+      secretOrigins = records;
+      return bindUnrecordedSecrets(servers, records, secrets, env);
+    });
+    return secretOrigins;
+  });
+}
+
+/** The recorded origins as they are; binds nothing. */
+export async function readMcpSecretOrigins(home: string = globalStageflowHome()): Promise<McpSecretOrigins> {
+  return (await readCatalog(home, getRequestOwner())).secretOrigins;
+}
+
+/** What fills the url variables of an entry at save time: only what the Host owner's agents could read. */
+function bindingEnv(owner: OwnerScope): NodeJS.ProcessEnv {
+  if (isConfinedOwner(owner)) return {};
+  return Object.fromEntries(mcpEnvAllowNames().map((name) => [name, process.env[name]]));
 }
 
 /** Host env names an owner explicitly lets agents and probes use to fill `${NAME}`. */
@@ -405,11 +455,14 @@ function secretNameFor(
       ? `${serverPart}_TOKEN`
       : key.toUpperCase().replace(/[^A-Z0-9_]/g, "_").replace(/^(\d)/, "_$1") || "SECRET";
   const prefixed = `${server.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${base}`;
+  const free = (candidate: string): boolean => existing[candidate] === undefined || existing[candidate] === value;
   for (const candidate of [base, prefixed]) {
     if (isForeverDeniedSecret(candidate) || isProviderOrCloudName(candidate)) continue;
-    if (existing[candidate] === undefined || existing[candidate] === value) return candidate;
+    if (free(candidate)) return candidate;
   }
-  return `${prefixed}_2`;
+  let n = 2;
+  while (!free(`${prefixed}_${n}`)) n += 1;
+  return `${prefixed}_${n}`;
 }
 
 /** Placeholders (`${NAME}`) without a `:-default`, in the order they appear. */
@@ -464,17 +517,50 @@ async function saveServerLocked(
   owner: OwnerScope,
 ): Promise<SaveServerResult> {
   const secrets = await readMcpSecrets(home, source, owner);
+  const env = bindingEnv(owner);
+  /** Records what was saved before, then unbinds what this save moves to another origin. */
+  const rebind = (servers: Record<string, Record<string, unknown>>, records: McpSecretOrigins, entry: Record<string, unknown>) => {
+    bindUnrecordedSecrets(servers, records, secrets, env);
+    const previous = servers[name];
+    if (previous === undefined) return;
+    const before = mcpEntryOrigin(name, previous, secrets, env);
+    if (before === undefined) {
+      // Saved again with the same url, what it still names can be bound once that url can be told.
+      const kept = entry.url === previous.url ? mcpSecretReferences(entry) : new Set<string>();
+      clearUnrecordedSecrets([...mcpSecretReferences(previous)].filter((n) => !kept.has(n)), records, secrets);
+      return;
+    }
+    if (before === mcpEntryOrigin(name, entry, secrets, env)) return;
+    const others = Object.fromEntries(Object.entries(servers).filter(([other]) => other !== name));
+    for (const secretName of mcpSecretReferences(previous)) {
+      if (records[secretName] !== before || originsNaming(secretName, others, secrets, env).has(before)) continue;
+      records[secretName] = null;
+    }
+  };
   // Fails before anything is written when the catalog is corrupt.
-  await readCatalog(home, owner);
+  const current = await readCatalog(home, owner);
+  rebind(current.servers, current.secretOrigins, validated);
+  const origin = mcpEntryOrigin(name, validated, secrets, env);
+  // A name that belongs to another origin is taken, even for the same value.
+  const taken = { ...secrets };
+  for (const [secretName, record] of Object.entries(current.secretOrigins)) {
+    if (record !== null && record !== origin && Object.hasOwn(secrets, secretName)) taken[secretName] = "";
+  }
   const { entry: stored, secrets: pending } = extractSecrets(
     validated,
-    (key, value, taken) => secretNameFor(key, name, value, taken),
-    secrets,
+    (key, value, used) => secretNameFor(key, name, value, used),
+    taken,
   );
   for (const secretName of Object.keys(pending)) assertUsableSecret(secretName, pending[secretName]!);
   // Read again right before writing: a server removed while the secrets were stored stays removed.
-  const writeServer = () => changeHostMcpServers(home, owner, (servers) => {
+  const writeServer = () => changeHostMcpServers(home, owner, (servers, records) => {
+    rebind(servers, records, stored);
     servers[name] = stored;
+    // A literal value was entered for this server.
+    const bound = mcpEntryOrigin(name, stored, { ...secrets, ...pending }, env);
+    for (const secretName of Object.keys(pending)) {
+      if (bound !== undefined) records[secretName] = bound;
+    }
     return true;
   });
   const names = Object.keys(pending);
@@ -523,9 +609,18 @@ export async function removeHostMcpServer(
   name: string,
   home: string = globalStageflowHome(),
 ): Promise<boolean> {
-  return changeHostMcpServers(home, getRequestOwner(), (servers) => {
+  const owner = getRequestOwner();
+  // Bound before the entry goes, so a server saved later cannot take its secrets over. An unreadable secret
+  // source fails the removal: nothing could be bound.
+  const secrets = await readMcpSecrets(home, undefined, owner);
+  return changeHostMcpServers(home, owner, (servers, records) => {
     if (!Object.hasOwn(servers, name)) return false;
+    bindUnrecordedSecrets(servers, records, secrets, bindingEnv(owner));
+    clearUnrecordedSecrets(mcpSecretReferences(servers[name]!), records, secrets);
     delete servers[name];
+    for (const [secretName, record] of Object.entries(records)) {
+      if (record !== null && isBoundToServerName(record, name)) records[secretName] = null;
+    }
     return true;
   });
 }
@@ -589,9 +684,64 @@ export async function setMcpSecret(
   source?: SecretSource,
 ): Promise<void> {
   assertUsableSecret(name, value);
-  await withCatalogLock(home, (owner) =>
-    changeMcpSecrets(home, ({ secrets }) => secrets.set(owner, "mcp", name, value), source, owner),
+  await withCatalogLock(home, async (owner) => {
+    await bindBeforeSecretChange(home, owner, source);
+    await changeMcpSecrets(home, ({ secrets }) => secrets.set(owner, "mcp", name, value), source, owner);
+    const secrets = await readMcpSecrets(home, source, owner);
+    const env = bindingEnv(owner);
+    await changeHostMcpServers(home, owner, (servers, records) => {
+      const entered = enterSecretAgain(name, servers, records, secrets, env);
+      const cleared = clearMovedUrlBindings(name, servers, records, secrets, env);
+      return entered || cleared;
+    });
+  });
+}
+
+/** A secret may be a server's url: what is not bound yet is bound to where its server is before the value changes. */
+async function bindBeforeSecretChange(home: string, owner: OwnerScope, source: SecretSource | undefined): Promise<void> {
+  const secrets = await readMcpSecrets(home, source, owner);
+  await changeHostMcpServers(home, owner, (servers, records) =>
+    bindUnrecordedSecrets(servers, records, secrets, bindingEnv(owner)),
   );
+}
+
+/** The new value of `name` may be a url on another origin: the other secrets bound through it must be entered again. */
+function clearMovedUrlBindings(
+  name: string,
+  servers: Record<string, Record<string, unknown>>,
+  records: McpSecretOrigins,
+  secrets: Record<string, string>,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  let changed = false;
+  for (const [other, record] of Object.entries(records)) {
+    if (other === name || !record?.startsWith("url:")) continue;
+    if (originsNaming(other, servers, secrets, env).has(record)) continue;
+    records[other] = null;
+    changed = true;
+  }
+  return changed;
+}
+
+/** A value was entered by hand: bind it to the entries that name it now, keeping a binding one of them still has. */
+function enterSecretAgain(
+  name: string,
+  servers: Record<string, Record<string, unknown>>,
+  records: McpSecretOrigins,
+  secrets: Record<string, string>,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  const record = records[name];
+  const naming = originsNaming(name, servers, secrets, env);
+  if (typeof record === "string" && (naming.size === 0 || naming.has(record))) return false;
+  const [origin, ...others] = naming;
+  // Servers that disagree: it stays to be entered again, once only one origin names it.
+  if (others.length > 0) records[name] = null;
+  else if (origin !== undefined) records[name] = origin;
+  // No server names it: one did, so it does not become a plain stage secret.
+  else if (record === null && naming.size > 0) delete records[name];
+  else return false;
+  return true;
 }
 
 export async function deleteMcpSecret(
@@ -599,8 +749,9 @@ export async function deleteMcpSecret(
   home: string = globalStageflowHome(),
   source?: SecretSource,
 ): Promise<boolean> {
-  return withCatalogLock(home, (owner) =>
-    changeMcpSecrets(
+  return withCatalogLock(home, async (owner) => {
+    await bindBeforeSecretChange(home, owner, source);
+    const deleted = await changeMcpSecrets(
       home,
       async ({ secrets }) => {
         if (!(await secrets.has(owner, "mcp", name))) return false;
@@ -609,8 +760,16 @@ export async function deleteMcpSecret(
       },
       source,
       owner,
-    ),
-  );
+    );
+    if (deleted) {
+      await changeHostMcpServers(home, owner, (_servers, records) => {
+        if (!Object.hasOwn(records, name)) return false;
+        delete records[name];
+        return true;
+      });
+    }
+    return deleted;
+  });
 }
 
 /** Secret names only; values never leave the store through the API. */
