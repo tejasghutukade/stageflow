@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `MemoryArtifactStore` no longer matches the owner key (`stage:`, `agent:`) in a `substring` owner filter.
 - An `owner` filter typed with a capital letter outside ASCII (`Équipe`) now matches that owner in the SQLite store.
+- A search for a capital letter outside ASCII (`Équipe`) now finds an expired row, and every row while the full-text index is unavailable.
+- `MemoryArtifactStore` splits and folds non-ASCII words as the SQLite full-text index does (`ё`, Hangul, Greek final sigma, `µ`, Indic vowel signs).
 
 ## [0.73.84] - 2026-12-31
 

@@ -342,11 +342,13 @@ export interface ArtifactStorePort {
    * word of the row's title, description, tags, summary, owner search text (`ownerSearchText`) or the
    * body its last write gave (`ArtifactSearchFields.body`); the last term also matches a word it is a
    * prefix of (`rep` matches `report`). The id is not searched, and neither is the middle of a word.
-   * Words are runs of letters, marks and digits (`_` separates them); a term of several words matches
-   * them next to each other in one field. Case and Latin accents are ignored (`cafe` matches `Café`).
+   * Words are runs of letters and digits, split and folded as FTS5 `unicode61 remove_diacritics 2`
+   * does: `_` and most marks, such as Indic vowel signs, separate them. A term of several words
+   * matches them next to each other in one field. Case and Latin accents are ignored (`cafe` matches
+   * `Café`); the accents of other scripts are not (`е` does not match `ё`).
    * Core's SQLite store is looser for expired rows, and for every row while its full-text index is
    * unavailable: a term then matches anywhere in those fields (no body) or in the id, ignoring the
-   * case of A to Z only.
+   * case of A to Z only: accents and the case of other letters count.
    *
    * Filters are the same as `listPage`. `total` counts every match; `rows` is the page at `offset`.
    *
