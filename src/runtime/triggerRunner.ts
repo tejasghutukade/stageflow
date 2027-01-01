@@ -12,6 +12,7 @@ import {
   findCatalogTrigger,
   triggerStoreId,
 } from "../config/triggerCatalog.js";
+import { capabilityDisabledBody, disabledTriggerCapability } from "../server/hostCapabilities.js";
 
 /**
  * Resolves a trigger id to its `*.trigger.yaml` catalog definition, resolves its
@@ -52,6 +53,12 @@ export async function fireTrigger(
   }
   const { match } = located;
   const trigger = match.definition;
+
+  const off = disabledTriggerCapability(trigger);
+  if (off !== undefined) {
+    const body = capabilityDisabledBody(off);
+    return { ok: false, reason: body.error, status: 403, code: body.code, capability: off };
+  }
 
   if (!trigger.enabled) {
     return { ok: false, reason: `Trigger is disabled: ${triggerId}`, status: 409 };

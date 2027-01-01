@@ -88,7 +88,9 @@ export class PipelinePreflightError extends Error {
         ? channelFailureSummary(preflight.checks)
         : code === "missing_tool"
           ? missingToolSummary(preflight.checks)
-          : undefined;
+          : code === "capability_disabled"
+            ? "this Host does not offer channel_connections"
+            : undefined;
     super(`Pipeline preflight failed: ${code}${detail ? `: ${detail}` : ""}`);
     this.name = "PipelinePreflightError";
     this.code = code;

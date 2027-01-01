@@ -923,13 +923,16 @@ async function bootstrapAsHost(
     (sqliteConnection ? new SqliteInboundEventStore(sqliteConnection) : new MemoryInboundEventStore());
   const launcherSlot: { current?: StageProcessLauncher } = {};
   // Each owner has its own connections and secrets; the Host owner keeps today's file and environment.
-  const channels = new OwnerChannelServices({
-    hostOwner,
-    cwd,
-    secretSource,
-    onReload: () => launcherSlot.current?.reloadChannelHosts(),
-    onStop: async () => { await launcherSlot.current?.stopChannelHosts(); },
-  });
+  // With `channel_connections` off the Host reads no connection: nothing is health-checked, sent or listened on.
+  const channels = isCapabilityDisabledByHost("channel_connections", env)
+    ? undefined
+    : new OwnerChannelServices({
+        hostOwner,
+        cwd,
+        secretSource,
+        onReload: () => launcherSlot.current?.reloadChannelHosts(),
+        onStop: async () => { await launcherSlot.current?.stopChannelHosts(); },
+      });
   const manager = new RunManager({
     agent: options.agent,
     cwd,
@@ -949,7 +952,7 @@ async function bootstrapAsHost(
             ...(options.builtinTools !== undefined ? { builtinTools: options.builtinTools } : {}),
             ...(options.memoryStore ? { memories: options.memoryStore } : {}),
             ...(functionInvoker ? { functionInvoker } : {}),
-            channelHost: (owner) => channels.hostFor(owner),
+            ...(channels ? { channelHost: (owner: OwnerScope) => channels.hostFor(owner) } : {}),
           })),
         }),
     maxConcurrent:
@@ -972,7 +975,7 @@ async function bootstrapAsHost(
     artifacts,
     ...(options.memoryStore ? { memories: options.memoryStore } : {}),
     emailHost,
-    channelHost: (owner) => channels.hostFor(owner),
+    ...(channels ? { channelHost: (owner: OwnerScope) => channels.hostFor(owner) } : {}),
     inboundEvents: () => inboundEvents,
     ...(catalogDefinitions?.enabled
       ? { syncCatalog: (owner: OwnerScope, projectRoot: string) => catalogDefinitions.sync(owner, projectRoot) }
@@ -1142,7 +1145,10 @@ async function bootstrapAsHost(
         logError: (message) => bootLog.error("trigger.github_poll_source_failed", message),
       }),
   });
-  await hostBootCall(() => githubPollSource.start(onTriggerFire));
+  // With GitHub polling switched off the Host polls no saved trigger; the triggers stay on disk.
+  if (!isCapabilityDisabledByHost("github_polling", env)) {
+    await hostBootCall(() => githubPollSource.start(onTriggerFire));
+  }
   stopGithubPollSource = () => {
     void githubPollSource.stop();
   };
@@ -1238,7 +1244,10 @@ async function bootstrapAsHost(
     );
   }
   // Managed consumer identity, one per owner. A `consumerAuthorization` given in its place serves the Host owner only.
-  const consumerIdentity = options.consumerAuthorization
+  // With `consumer_identity` off neither is used, so anything that needs a verified person is refused.
+  const identityOn = !isCapabilityDisabledByHost("consumer_identity", env);
+  const injectedAuthorization = identityOn ? options.consumerAuthorization : undefined;
+  const consumerIdentity = !identityOn || options.consumerAuthorization
     ? undefined
     : new OwnerConsumerIdentities({
         hostOwner,
@@ -1268,15 +1277,14 @@ async function bootstrapAsHost(
           // An injected agent store holds every conversation: no transcript file is kept on the Host's disk.
           ...(options.agentStore !== undefined ? { piSessionFiles: false } : {}),
           sandboxAdvertised,
-          ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
+          ...(injectedAuthorization ? { consumerAuthorization: injectedAuthorization } : {}),
           ...(consumerIdentity ? { consumerAuthorizationSource: (owner: OwnerScope) => consumerIdentity.current(owner) } : {}),
           cwd,
           agentDir,
           agentStore,
           ...(options.memoryStore ? { memoryStore: options.memoryStore } : {}),
           functions: functionInvoker,
-          channels,
-          channelHostFor: (owner) => channels.hostFor(owner),
+          ...(channels ? { channels, channelHostFor: (owner: OwnerScope) => channels.hostFor(owner) } : {}),
           revisions: store.revisions,
           inboundEvents,
           modelCatalog,
@@ -1294,7 +1302,7 @@ async function bootstrapAsHost(
             ownerRoots,
             agentDir,
             projectRoot: rootDir,
-            channels,
+            ...(channels ? { channels } : {}),
             memories: hostMemories,
             evalRunManager,
             ...(providerAuthContext ? { providerAuthContext } : {}),
@@ -1311,7 +1319,7 @@ async function bootstrapAsHost(
     void agentHost?.stop();
     void emailSource.stop();
     void stopAccountEmail();
-    void channels.stop();
+    void channels?.stop();
   };
   startup.add(() => stopEmailSource());
   if (agentHost) void evalRunManager.sweepAgentSessions(recoveredEvalRuns);
@@ -1351,7 +1359,7 @@ async function bootstrapAsHost(
       ownerRoots,
       projectRoot: rootDir,
       evalRunManager,
-      channels,
+      ...(channels ? { channels } : {}),
       memories: hostMemories,
       modelCatalog,
       ...(agentHost
@@ -1370,52 +1378,55 @@ async function bootstrapAsHost(
     },
     { mcpStateless },
   );
-  const a2aSecrets = new ChannelSecretStore(secretSource, hostOwner);
-  const a2aConfig = a2aConfigDocument({
-    owner: hostOwner,
-    hostOwner,
-    rootDir,
-    file: () => resolveA2aConfigPath(rootDir),
-  });
-  const a2a = await hostBootCall(() =>
-    createA2aHost(
-      {
-        manager,
-        runStore: store,
-        rootDir: storeRootDir,
-        a2aStore,
-        ownerResolver,
-      },
-      a2aConfig,
-      process.env,
-      a2aSecrets,
-    ),
-  );
-  const a2aManagement = new A2aManagement({
-    host: a2a,
-    secrets: a2aSecrets,
-    store,
-    owner: hostOwner,
-    env: process.env,
-    config: a2aConfig,
-  });
-  // Every other owner serves its own A2A endpoint, at /a2a-owners/<key>/, from its own configuration and secrets.
-  const a2aEndpoints = new OwnerA2aEndpoints({
-    hostOwner,
-    hostEndpoint: { host: a2a, management: a2aManagement },
-    homeDir: ctx.globalHome,
-    rootDir,
-    runtime: { manager, runStore: store, rootDir: storeRootDir, ...(a2aStore ? { a2aStore } : {}) },
-    store,
-    secretSource,
-    env: process.env,
-    owners: () => ownerRoots.owners(),
-  });
-  await hostBootCall(() => a2aEndpoints.start());
+  // With `a2a` off no endpoint is opened and no configuration is read; the saved one is left as it is.
+  const openA2a = async () => {
+    const a2aSecrets = new ChannelSecretStore(secretSource, hostOwner);
+    const a2aConfig = a2aConfigDocument({
+      owner: hostOwner,
+      hostOwner,
+      rootDir,
+      file: () => resolveA2aConfigPath(rootDir),
+    });
+    const a2a = await hostBootCall(() =>
+      createA2aHost(
+        {
+          manager,
+          runStore: store,
+          rootDir: storeRootDir,
+          a2aStore,
+          ownerResolver,
+        },
+        a2aConfig,
+        process.env,
+        a2aSecrets,
+      ),
+    );
+    const a2aManagement = new A2aManagement({
+      host: a2a,
+      secrets: a2aSecrets,
+      store,
+      owner: hostOwner,
+      env: process.env,
+      config: a2aConfig,
+    });
+    // Every other owner serves its own A2A endpoint, at /a2a-owners/<key>/, from its own configuration and secrets.
+    const a2aEndpoints = new OwnerA2aEndpoints({
+      hostOwner,
+      hostEndpoint: { host: a2a, management: a2aManagement },
+      homeDir: ctx.globalHome,
+      rootDir,
+      runtime: { manager, runStore: store, rootDir: storeRootDir, ...(a2aStore ? { a2aStore } : {}) },
+      store,
+      secretSource,
+      env: process.env,
+      owners: () => ownerRoots.owners(),
+    });
+    await hostBootCall(() => a2aEndpoints.start());
+    return { a2a, a2aManagement, a2aEndpoints };
+  };
+  const a2aHosts = isCapabilityDisabledByHost("a2a", env) ? undefined : await openA2a();
   const started = {
-    a2a,
-    a2aManagement,
-    a2aEndpoints,
+    ...a2aHosts,
     cwd,
     agentDir,
     rootDir,
@@ -1441,7 +1452,7 @@ async function bootstrapAsHost(
     timers: hostTimers,
     stopEmailSource,
     email: { ...emailHost, triggers: emailTriggers, stop: stopAccountEmail },
-    channels,
+    ...(channels ? { channels } : {}),
     secretSource,
     // Trigger routes read and write the secrets of the request's owner (a webhook, those of the trigger's owner).
     secrets: new ChannelSecretStore(secretSource, () => requestOwnerOr(hostOwner)),

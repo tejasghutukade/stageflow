@@ -9,6 +9,7 @@ export function adapterStatusLabel(
     if (trigger.kind === "manual") return "—";
     return "—";
   }
+  if (status.state === "inactive") return "Inactive";
   const adapter = status.adapter.toLowerCase();
   if (adapter.includes("github")) {
     if (status.state === "polling" || status.state === "active") return "Polling";

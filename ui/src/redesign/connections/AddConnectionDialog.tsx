@@ -6,8 +6,9 @@ import {
   type ChannelConnectionListing, type ChannelHealth, type ChannelMeta, type ChannelProviderField,
 } from "../../api";
 import { errorReason, useChannelMeta } from "./channelMeta";
-import { apiErrorMessage, buildNewConnection, fixHint, missingFields, type FormValues } from "./connectionsModel";
+import { offeredFields, apiErrorMessage, buildNewConnection, fixHint, missingFields, type FormValues } from "./connectionsModel";
 import { providerIcon } from "./providerIcons";
+import { useCapability } from "../../hostInfo";
 
 const MONO = "[font-family:'Geist_Mono',_monospace]";
 const NOWRAP = "[white-space-collapse:collapse] [text-wrap-mode:nowrap]";
@@ -87,6 +88,7 @@ export function AddConnectionDialog({
   onSaved: (id: string) => void;
 }) {
   const { meta, failed: metaFailed } = useChannelMeta();
+  const inboundOffered = useCapability("public_inbound");
   const [selected, setSelected] = useState<string>(initial);
   const [values, setValues] = useState<FormValues>({});
   const [useSaved, setUseSaved] = useState(true);
@@ -180,7 +182,7 @@ export function AddConnectionDialog({
               {metaFailed ? "Could not load provider details from the host." : "Loading providers…"}
             </p>
           ) : null}
-          {provider?.fields.filter((field) => !(reuse && field.target === "credential")).map((field) => (
+          {offeredFields(provider?.fields ?? [], inboundOffered).filter((field) => !(reuse && field.target === "credential")).map((field) => (
             <FieldInput key={field.key} field={field} value={values[field.key] ?? ""} onChange={(value) => setValues((current) => ({ ...current, [field.key]: value }))} />
           ))}
           {provider?.note ? <p className="text-xs leading-[1.5] text-[#8b8f98]">{provider.note}</p> : null}

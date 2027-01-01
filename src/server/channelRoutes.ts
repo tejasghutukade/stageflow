@@ -4,6 +4,7 @@ import { ChannelError } from "../channels/errors.js";
 import { channelErrorStatus } from "../channels/errorInfo.js";
 import type { ChannelService } from "../channels/service.js";
 import { runEffect } from "../effect/runEffect.js";
+import { CapabilityDisabledError, capabilityDisabledBody } from "./hostCapabilities.js";
 import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
@@ -92,6 +93,7 @@ export async function handleChannelRoutes(
       }
     }
   } catch (error) {
+    if (error instanceof CapabilityDisabledError) { json(res, 403, capabilityDisabledBody(error.capability)); return true; }
     const code = error instanceof ChannelError ? error.code : "CHANNEL_STORAGE_FAILED";
     json(res, channelErrorStatus(code), { code });
     return true;

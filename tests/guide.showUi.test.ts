@@ -3,7 +3,7 @@ import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect } from "vitest";
+import { afterEach, describe, expect, vi } from "vitest";
 import { it } from "./helpers/localOwnerIt.js";
 import { AgentError } from "../src/agents/errors.js";
 import type { AgentService } from "../src/agents/service.js";
@@ -286,6 +286,24 @@ describe("show_ui", () => {
       ok: false,
       error: "guide.ui_not_found",
     });
+  });
+
+  it("refuses eval and connection cards, reading nothing, while their capability is off", async () => {
+    const list = vi.fn();
+    // A store that throws on any use: the refusal comes before a read.
+    const deps = baseDeps(process.cwd(), { channels: { list } as unknown as ChannelService });
+    const refusedCard = { ok: false, error: "capability_disabled" };
+    vi.stubEnv("STAGEFLOW_DISABLED_CAPABILITIES", "evals,channel_connections");
+    try {
+      expect(await buildGuideUi(deps, { component: "eval_report", eval_run_id: "r" })).toMatchObject(refusedCard);
+      expect(await buildGuideUi(deps, { component: "resource", kind: "eval", id: "e" })).toMatchObject(refusedCard);
+      expect(await buildGuideUi(deps, { component: "resource", kind: "connection", id: "c" })).toMatchObject(refusedCard);
+      // With connections off the Host wires no channel service at all.
+      expect(await buildGuideUi(baseDeps(process.cwd()), { component: "resource", kind: "connection", id: "c" })).toMatchObject(refusedCard);
+      expect(list).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("shows a task by path and refuses an unsupported kind", async () => {

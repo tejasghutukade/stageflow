@@ -13,7 +13,13 @@ export type HostCapabilityId =
   | "host_settings"
   | "host_maintenance"
   | "usage_data"
-  | "skill_install";
+  | "skill_install"
+  | "channel_connections"
+  | "evals"
+  | "consumer_identity"
+  | "a2a"
+  | "public_inbound"
+  | "github_polling";
 
 export type HostCapability = {
   id: HostCapabilityId;
@@ -179,6 +185,34 @@ export function useHostInfo(): HostInfo {
     getHostInfo,
     getHostInfo,
   );
+}
+
+/** Console pages that go with a capability, by nav item id and route name. */
+const PAGE_CAPABILITIES: Readonly<Record<string, HostCapabilityId>> = {
+  connections: "channel_connections",
+  connection: "channel_connections",
+  identity: "consumer_identity",
+  a2a: "a2a",
+  evals: "evals",
+  "evals-new": "evals",
+  evalNew: "evals",
+  evalDetail: "evals",
+  evalEdit: "evals",
+  evalRun: "evals",
+  evalCase: "evals",
+  evalCompare: "evals",
+  datasets: "evals",
+  datasetDetail: "evals",
+};
+
+/** The capability whose absence takes `page` out of the console, if it is off. */
+export function pageOff(info: Pick<HostInfo, "capabilities">, page: string): HostCapabilityId | undefined {
+  const id = PAGE_CAPABILITIES[page];
+  return id !== undefined && !capabilityAvailable(info, id) ? id : undefined;
+}
+
+export function useCapability(id: HostCapabilityId): boolean {
+  return capabilityAvailable(useHostInfo(), id);
 }
 
 /** Slot counts go with `host_settings`, and `/api/health` stops reporting them with `host_maintenance` off. */

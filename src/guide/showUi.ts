@@ -13,6 +13,7 @@ import { buildRunDetail } from "../evals/read/runs.js";
 import { evalScope } from "../evals/storePort.js";
 import { getRequestOwner } from "../owner/context.js";
 import { isConfinedOwner } from "../owner/context.js";
+import { CapabilityDisabledError, isCapabilityDisabledByHost, type HostCapabilityId } from "../server/hostCapabilities.js";
 import { implicitReadRoot, resolveReadRoot } from "../mcp/writeTarget.js";
 import type { OperatorAgentTool, OperatorAgentToolResult } from "../operatorAgent/types.js";
 import {
@@ -114,6 +115,11 @@ class GuideUiError extends Error {
 
 function fail(code: string): OperatorAgentToolResult {
   return { ok: false, content: { ok: false, error: code }, error: code };
+}
+
+/** `show_ui` is not a Host MCP tool, so nothing else refuses the cards that read a switched-off capability. */
+function assertOffered(capability: HostCapabilityId): void {
+  if (isCapabilityDisabledByHost(capability)) throw new CapabilityDisabledError(capability);
 }
 
 function parseArgs<S extends z.ZodType>(schema: S, args: Record<string, unknown>): z.output<S> {
@@ -284,6 +290,7 @@ async function evalResource(
   id: string,
   projectRoot: string | undefined,
 ): Promise<Omit<ResourceUi, "component" | "title">> {
+  assertOffered("evals");
   const located = await locateEval({ store: deps.store, bootCwd: deps.cwd }, projectRoot, id);
   const detail = await buildEvalDetail({
     store: evalScope(deps.store, getRequestOwner()),
@@ -310,6 +317,7 @@ async function evalResource(
 }
 
 async function connectionResource(deps: McpToolDeps, id: string): Promise<Omit<ResourceUi, "component" | "title">> {
+  assertOffered("channel_connections");
   if (!deps.channels) throw new GuideUiError("guide.ui_unavailable");
   const listing = await deps.channels.list();
   const connection = listing.connections.find((item) => item.id === id);
@@ -408,6 +416,7 @@ async function resourceUi(deps: McpToolDeps, args: Record<string, unknown>): Pro
 }
 
 async function evalReportUi(deps: McpToolDeps, args: Record<string, unknown>): Promise<GuideUi> {
+  assertOffered("evals");
   const input = parseArgs(evalReportArgs, args);
   const scope = evalScope(deps.store, getRequestOwner());
   const row = await runByIdOr404(scope, input.eval_run_id);
@@ -500,6 +509,7 @@ function plainUi(args: Record<string, unknown>, component: string): GuideUi {
 }
 
 function errorCode(err: unknown): string {
+  if (err instanceof CapabilityDisabledError) return "capability_disabled";
   if (err instanceof GuideUiError || err instanceof GuideCardError) return err.code;
   if (err instanceof EvalApiError) return err.status === 404 ? "guide.ui_not_found" : err.status === 409 ? "guide.ui_ambiguous" : "guide.ui_read_failed";
   if (isAgentError(err) || err instanceof MemoryError) return /not_found/i.test(err.code) ? "guide.ui_not_found" : "guide.ui_read_failed";

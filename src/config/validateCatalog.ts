@@ -884,7 +884,7 @@ async function findingsForHostCapabilities(
   loaded: LoadedPipeline,
   projectRoot: string,
 ): Promise<ValidationFinding[]> {
-  if (isCapabilityEnabled("agent_backend:claude") && isCapabilityEnabled("model_provider:cursor") && !isCapabilityDisabledByHost("browser_sessions")) return [];
+  if (isCapabilityEnabled("agent_backend:claude") && isCapabilityEnabled("model_provider:cursor") && !isCapabilityDisabledByHost("browser_sessions") && !isCapabilityDisabledByHost("channel_connections")) return [];
   const manifest = await loadStageflowManifestOutcome(projectRoot).catch(() => undefined);
   const global = manifest?.ok === true ? asAgentBackendId(manifest.value.manifest.agent) : undefined;
   const findings: ValidationFinding[] = [];
@@ -894,7 +894,7 @@ async function findingsForHostCapabilities(
       pipeline: asAgentBackendId(loaded.pipeline.agent),
       stage: asAgentBackendId(stage.agent),
     });
-    const capability = unavailableStageCapability({ model: stage.model, backend, browser: stage.browser });
+    const capability = unavailableStageCapability({ model: stage.model, backend, browser: stage.browser, channels: stage.channels });
     if (capability === undefined) continue;
     findings.push(
       findingStageError(

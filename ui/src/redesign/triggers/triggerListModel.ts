@@ -112,7 +112,7 @@ export function triggerSummaryLine(trigger: TriggerListItem): TriggerSummaryLine
     };
   }
   if (trigger.kind === "manual") return { text: "Fired by hand", warning: false };
-  if (trigger.adapter_status?.state === "error" && trigger.adapter_status.detail) {
+  if ((trigger.adapter_status?.state === "error" || trigger.adapter_status?.state === "inactive") && trigger.adapter_status.detail) {
     return { text: trigger.adapter_status.detail, warning: true };
   }
   const source = trigger.event?.source ?? "";
@@ -163,6 +163,7 @@ export type TriggerNextCell = { label: string; dot: boolean; muted: boolean };
 
 export function triggerNextCell(trigger: TriggerListItem, now: Date): TriggerNextCell {
   const dash = { label: "—", dot: false, muted: true };
+  if (trigger.adapter_status?.state === "inactive") return { label: "inactive", dot: false, muted: true };
   if (!trigger.enabled) return dash;
   if (trigger.kind === "schedule") {
     if (!trigger.task) return dash;
@@ -190,6 +191,7 @@ export function triggerNextCell(trigger: TriggerListItem, now: Date): TriggerNex
 export type TriggerFireState = { enabled: boolean; title?: string };
 
 export function triggerFireState(trigger: TriggerListItem): TriggerFireState {
+  if (trigger.adapter_status?.state === "inactive") return { enabled: false, title: trigger.adapter_status.detail };
   if (!trigger.enabled) return { enabled: false, title: "Trigger is disabled" };
   if (!trigger.task) return { enabled: false, title: "needs a task payload" };
   return { enabled: true };

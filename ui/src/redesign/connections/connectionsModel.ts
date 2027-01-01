@@ -167,3 +167,8 @@ export function apiErrorMessage(code: string, meta: ChannelMeta | null | undefin
 }
 
 export { errorReason };
+
+/** The webhook secret only serves inbound messages, so it goes with `public_inbound`. */
+export function offeredFields<F extends { key: string }>(fields: readonly F[], inboundOffered: boolean): F[] {
+  return fields.filter((field) => inboundOffered || field.key !== "inboundSecret");
+}

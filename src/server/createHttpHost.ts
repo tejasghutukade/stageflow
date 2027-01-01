@@ -43,6 +43,7 @@ import {
 import { advertisedHost } from "./listenHost.js";
 import { handleLivez, handleReadyz } from "./healthSurfaces.js";
 import { a2aStatusView } from "../a2a/errorText.js";
+import { capabilityDisabledBody, disabledRouteCapability } from "./hostCapabilities.js";
 
 export const DEFAULT_PORT = 3847;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
@@ -245,6 +246,10 @@ export async function createHttpHost(
       }
       const a2aAuth = enforceBearerAuth(controlTokens, req, res, "read");
       if (!a2aAuth.ok) return;
+      if (disabledRouteCapability(method, pathname) !== undefined) {
+        json(res, 403, capabilityDisabledBody("a2a"));
+        return;
+      }
       json(res, 200, boot.a2a ? a2aStatusView(boot.a2a.status) : { state: "disabled" });
       return;
     }
@@ -263,6 +268,12 @@ export async function createHttpHost(
         });
         return;
       }
+    }
+    // A2A's own endpoints sit outside `/api`: refused here, before the protocol handlers.
+    if (!pathname.startsWith("/api/") && disabledRouteCapability(method, pathname) === "a2a") {
+      if (!assertAllowedHttpAccess(allowedHosts, req, res)) return;
+      json(res, 403, capabilityDisabledBody("a2a"));
+      return;
     }
     if (boot.a2a && (await hostHttpCall(() => boot.a2a!.handle(req, res, pathname)))) return;
     // Another owner's endpoint authenticates its callers itself and runs as that owner.

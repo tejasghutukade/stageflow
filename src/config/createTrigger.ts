@@ -21,6 +21,7 @@ import {
   triggerDirectoryRejected,
 } from "./ensureCatalogScanRoot.js";
 import type { TriggerListItem } from "./triggerCatalog.js";
+import { assertTriggerOffered } from "../server/hostCapabilities.js";
 import type { ValidationFinding } from "./validateCatalog.js";
 
 export type CreateTriggerInput = {
@@ -241,6 +242,7 @@ export async function createTrigger(
   rawProjectRoot: string,
   input: CreateTriggerInput,
 ): Promise<CreateTriggerResult> {
+  assertTriggerOffered(input);
   const idError = validateTriggerId(input.id);
   if (idError) {
     return { ok: false, status: 400, error: idError };

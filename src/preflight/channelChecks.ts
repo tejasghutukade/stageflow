@@ -5,6 +5,7 @@ import { ChannelError, type ChannelErrorCode } from "../channels/errors.js";
 import { ChannelRegistry } from "../channels/registry.js";
 import { channelErrorReason } from "../channels/errorInfo.js";
 import { channelTarget } from "../channels/stageChannels.js";
+import { isCapabilityDisabledByHost } from "../server/hostCapabilities.js";
 import type { AnyChannelProvider, ConnectionHealth } from "../channels/types.js";
 import type { LoadedPipeline } from "../types/pipeline.js";
 import type { PreflightItem } from "./pipelinePreflight.js";
@@ -88,6 +89,13 @@ export function checkStageChannelsEffect(
       }
     }
     if (targetsByConnection.size === 0) return [];
+    // No connection or secret is read and no provider is called.
+    if (isCapabilityDisabledByHost("channel_connections")) {
+      return [...targetsByConnection.keys()].map((connection): PreflightItem => ({
+        kind: "channel", status: "capability_disabled", connection,
+        message: `connection "${connection}": this Host does not offer channel_connections`,
+      }));
+    }
 
     const owner = options.owner ?? getRequestOwner();
     const opened = yield* Effect.promise(async () => {

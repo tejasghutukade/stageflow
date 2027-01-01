@@ -252,6 +252,8 @@ export type StartRunResult =
       freeBytes?: number;
       minFreeBytes?: number;
       stderr?: string;
+      /** With `capability_disabled`: the switched-off capability. */
+      capability?: string;
     };
 
 export const PROJECT_ROOT_UNAVAILABLE_REASON = "project_root_unavailable";
@@ -3553,6 +3555,8 @@ export class RunManager {
             reason: squashed.message,
             status: 400,
             code: squashed.code as StartFailureCode,
+            // Only the channel check reports it.
+            ...(squashed.code === "capability_disabled" ? { capability: "channel_connections" } : {}),
           };
         }
         if (squashed instanceof Error) {

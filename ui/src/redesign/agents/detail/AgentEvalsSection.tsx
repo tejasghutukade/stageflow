@@ -13,11 +13,12 @@ import { useMay } from "../../../access";
 
 export type AgentEvalsState = { status: "loading" } | { status: "error" } | { status: "ok"; model: AgentEvalsModel };
 
-export function useAgentEvals(agentId: string): AgentEvalsState {
+export function useAgentEvals(agentId: string, offered = true): AgentEvalsState {
   const [state, setState] = useState<AgentEvalsState>({ status: "loading" });
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
+    if (!offered) return;
     fetchEvals({ agent: agentId }).then(
       (res) => {
         if (!cancelled) setState({ status: "ok", model: buildAgentEvalsModel(agentId, res.items, Date.now()) });
@@ -29,7 +30,7 @@ export function useAgentEvals(agentId: string): AgentEvalsState {
     return () => {
       cancelled = true;
     };
-  }, [agentId]);
+  }, [agentId, offered]);
   return state;
 }
 

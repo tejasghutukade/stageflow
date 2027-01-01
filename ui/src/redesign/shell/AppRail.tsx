@@ -22,7 +22,7 @@ import {
   LuSettings,
 } from "react-icons/lu";
 import { useMay } from "../../access";
-import { useSlotsShown } from "../../hostInfo";
+import { pageOff, useHostInfo, useSlotsShown } from "../../hostInfo";
 
 export type AppRailProps = {
   activeId: string;
@@ -57,6 +57,7 @@ export function AppRail({
 }: AppRailProps) {
   const mayDrive = useMay("drive");
   const slotsShown = useSlotsShown();
+  const hostInfo = useHostInfo();
   const mayManage = useMay("manage");
   const pins = usePinnedPipelines();
   const providers = useProviderSummary();
@@ -145,7 +146,7 @@ export function AppRail({
             ) : groupIndex > 0 ? (
               <div className="h-2" />
             ) : null}
-            {group.items.filter((item) => mayManage || item.id !== "connections").map((item) => {
+            {group.items.filter((item) => (mayManage || item.id !== "connections") && !pageOff(hostInfo, item.id)).map((item) => {
               const active = activeId === item.id;
               const Icon = item.icon;
               return (

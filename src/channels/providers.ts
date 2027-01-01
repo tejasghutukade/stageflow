@@ -13,6 +13,9 @@ const providers = new Map<string, AnyChannelProvider>([
   ["whatsapp", createPhotonWhatsappProvider() as AnyChannelProvider],
 ]);
 
+/** Providers that push messages to `/api/agent-inbound/*`, verified with the connection's `inboundSecret`. */
+export const WEBHOOK_CHANNEL_PROVIDERS: ReadonlySet<string> = new Set(["slack", "telegram"]);
+
 /** Built-in providers are listed in the initial map as they are implemented. */
 export function channelProviders(): AnyChannelProvider[] {
   return [...providers.values()];

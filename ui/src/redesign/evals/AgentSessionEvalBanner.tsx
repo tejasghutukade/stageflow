@@ -3,11 +3,13 @@ import { LuFlaskConical } from "react-icons/lu";
 import { fetchEvalRuns } from "../../api";
 import { navigate } from "../../routes";
 import { agentSessionBannerModel, type AgentSessionBannerModel } from "./agentSessionBannerModel";
+import { useCapability } from "../../hostInfo";
 
 /** Shown only for sessions an eval created; normal sessions render nothing and make no request. */
 export function AgentSessionEvalBanner({ sessionId, source }: { sessionId: string; source: string | undefined }) {
   const [banner, setBanner] = useState<AgentSessionBannerModel | null>(null);
-  const isEval = source === "eval";
+  const evalsOn = useCapability("evals");
+  const isEval = source === "eval" && evalsOn;
 
   useEffect(() => {
     setBanner(null);

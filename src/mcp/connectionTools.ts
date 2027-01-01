@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { ChannelError } from "../channels/errors.js";
 import { runEffect } from "../effect/runEffect.js";
+import { CapabilityDisabledError } from "../server/hostCapabilities.js";
 import type { ChannelService } from "../channels/service.js";
 import {
   getConnectionFlatSchema,
@@ -41,6 +42,8 @@ export function registerConnectionTools(server: McpServer, deps: McpToolDeps): v
     try {
       return textResult(await connectionDep(() => Promise.resolve(work(channels))));
     } catch (error) {
+      // `withToolCapability` answers it.
+      if (error instanceof CapabilityDisabledError) throw error;
       const code = error instanceof ChannelError ? error.code : "CHANNEL_STORAGE_FAILED";
       return textResult({ error: code }, true);
     }
@@ -80,6 +83,7 @@ export function registerConnectionTools(server: McpServer, deps: McpToolDeps): v
         try {
           return textResult(await connectionDep(() => channels.create(jsonBody(body.data))));
         } catch (error) {
+          if (error instanceof CapabilityDisabledError) throw error;
           if (error instanceof ChannelError) {
             if (error.code === "CHANNEL_OPERATION_CONFLICT") {
               return textResult({ error: "connection_EXISTS", code: "connection_EXISTS" }, true);

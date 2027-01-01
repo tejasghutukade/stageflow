@@ -24,6 +24,7 @@ import { AgentEvalsSection, agentEvaluateTarget, useAgentEvals } from "./AgentEv
 import { useMay } from "../../../access";
 import { Button, KeyValue, PageFooter, SelectField, Tabs } from "../ui"
 import { PageHeader } from "../../shell/PageHeader";;
+import { useCapability } from "../../../hostInfo";
 
 const SESSION_GRID = "grid grid-cols-[minmax(0,1fr)_96px_130px_50px_70px_70px_96px] items-center gap-4 px-7 min-w-[880px]";
 const PAGE_SIZE = 25;
@@ -92,10 +93,11 @@ function WebChatCard({ detail }: { detail: AgentDetail }) {
 }
 
 function SummaryAside({ detail }: { detail: AgentDetail }) {
+  const webChatOn = useCapability("public_inbound");
   const { agent, definition } = detail;
   return (
     <aside className="flex w-[300px] shrink-0 flex-col gap-7 border-l border-l-[var(--sf-hairline)] p-6">
-      <WebChatCard detail={detail} />
+      {webChatOn ? <WebChatCard detail={detail} /> : null}
       <section className="flex flex-col gap-4">
         <h2 className="text-base font-semibold leading-normal text-[var(--sf-text-1)]">Configuration</h2>
         <div className="flex flex-col gap-4">
@@ -324,7 +326,9 @@ export function AgentDetailPage({ agentId }: { agentId: string }) {
   const [busy, setBusy] = useState(false);
   const [confirmDisable, setConfirmDisable] = useState(false);
   const options = useEditorOptions();
-  const evals = useAgentEvals(agentId);
+  const evalsOn = useCapability("evals");
+  const webChatOn = useCapability("public_inbound");
+  const evals = useAgentEvals(agentId, evalsOn);
 
   if (!detail) return <AgentLoadError loading={loading} error={error} missing={missing} />;
   if (!detail.definition) return <AgentLoadError loading={false} error={null} invalid={detail} />;
@@ -364,7 +368,7 @@ export function AgentDetailPage({ agentId }: { agentId: string }) {
                     Disable agent
                   </Button>
                 ) : null}
-                <Button onClick={() => navigate(evalsHref)}>Evaluate</Button>
+                {evalsOn ? <Button onClick={() => navigate(evalsHref)}>Evaluate</Button> : null}
                 {mayDrive ? (
                   <Button onClick={() => navigate(agentPath(agent.id, "edit"))}>Edit agent</Button>
                 ) : null}
@@ -376,7 +380,7 @@ export function AgentDetailPage({ agentId }: { agentId: string }) {
               </>
             ) : (
               <>
-                <Button onClick={() => navigate(evalsHref)}>Evaluate</Button>
+                {evalsOn ? <Button onClick={() => navigate(evalsHref)}>Evaluate</Button> : null}
                 {mayDrive ? (
                   <Button onClick={() => navigate(agentPath(agent.id, "edit"))}>Edit agent</Button>
                 ) : null}
@@ -393,7 +397,7 @@ export function AgentDetailPage({ agentId }: { agentId: string }) {
       <Tabs<DetailTab>
         tabs={[
           { id: "sessions", label: "Sessions" },
-          { id: "evals", label: evals.status === "ok" ? `Evals ${evals.model.total}` : "Evals" },
+          ...(evalsOn ? [{ id: "evals" as const, label: evals.status === "ok" ? `Evals ${evals.model.total}` : "Evals" }] : []),
           { id: "configuration", label: "Configuration" },
         ]}
         value={tab}
@@ -408,7 +412,7 @@ export function AgentDetailPage({ agentId }: { agentId: string }) {
           </span>
         </div>
       ) : null}
-      {agent.issues.length === 0 && agent.webChatNote ? (
+      {webChatOn && agent.issues.length === 0 && agent.webChatNote ? (
         <div className="flex shrink-0 items-start gap-3 border-b border-b-[var(--sf-hairline)] bg-[#f5b5440a] px-7 py-3 text-xs leading-[1.5]" role="status" data-testid="web-chat-blocked">
           <LuTriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-[var(--sf-needs)]" />
           <span className="text-[var(--sf-text-1)]">

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -103,6 +103,21 @@ describe("preflight and start_run with channels", () => {
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.payload)).toContain("not defined in connections.yaml");
     expect(provider.checkCalls).toBe(0);
+  });
+
+  it("reads no connection and calls no provider with channel_connections off", async () => {
+    vi.stubEnv("STAGEFLOW_DISABLED_CAPABILITIES", "channel_connections");
+    try {
+      const result = await mcpCall(base, "validate", { kind: "pipeline", preflight: true, pipeline: inline() });
+      expect(result.payload.ok).toBe(false);
+      expect(result.payload.code).toBe("capability_disabled");
+      expect(result.payload.checks.filter((c: { kind: string }) => c.kind === "channel")).toEqual([
+        expect.objectContaining({ status: "capability_disabled", connection: "ops" }),
+      ]);
+      expect(provider.checkCalls).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("accepts pipeline-level channels on an inline pipeline", async () => {

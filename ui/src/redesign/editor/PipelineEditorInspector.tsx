@@ -47,6 +47,7 @@ import {
 import { stageUsedByCount } from "./pipelineEditorModel";
 import type { FunctionSummary } from "../../api/functions";
 import { FunctionAttachmentPanel } from "../functions/FunctionAttachmentPanel";
+import { useCapability } from "../../hostInfo";
 
 const LABEL =
   "w-fit text-[11px] font-medium uppercase leading-normal tracking-[0.88px] text-[#8b8f98]";
@@ -107,6 +108,7 @@ export function PipelineEditorInspector({
   const [connectionsFailed, setConnectionsFailed] = useState(false);
   const [channelLimit, setChannelLimit] = useState(1);
   const { meta: channelMeta } = useChannelMeta();
+  const channelsOn = useCapability("channel_connections");
 
   useEffect(() => {
     let cancelled = false;
@@ -286,14 +288,16 @@ export function PipelineEditorInspector({
             onChange={(next) => onDraftChange(setStageModel(draft, form.id, next))}
           />
         </div>
-        <StageChannelsSection
-          entries={readStageChannels(draft, form.id)}
-          connections={connections}
-          meta={channelMeta}
-          loadFailed={connectionsFailed}
-          limit={channelLimit}
-          onChange={(next) => onDraftChange(writeStageChannels(draft, form.id, next))}
-        />
+        {channelsOn ? (
+          <StageChannelsSection
+            entries={readStageChannels(draft, form.id)}
+            connections={connections}
+            meta={channelMeta}
+            loadFailed={connectionsFailed}
+            limit={channelLimit}
+            onChange={(next) => onDraftChange(writeStageChannels(draft, form.id, next))}
+          />
+        ) : null}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center">
             <div className={`${LABEL} flex-1`}>system_prompt</div>

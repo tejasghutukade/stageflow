@@ -33,6 +33,7 @@ import { AgentSessionEvalBanner } from "../../evals/AgentSessionEvalBanner";
 import { AddSessionCaseDialog } from "./AddSessionCaseDialog";
 import { addAsCaseDisabledReason, canOfferAddAsCase } from "./sessionCaseModel";
 import { useMay } from "../../../access";
+import { useCapability } from "../../../hostInfo";
 
 const POLL_MS = 3000;
 
@@ -343,6 +344,7 @@ function SessionView({ agent, sessionId }: { agent: AgentDetail; sessionId: stri
   const [openedId, setOpenedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "errors" | "waiting">("all");
   const [addCase, setAddCase] = useState(false);
+  const evalsOn = useCapability("evals");
   const [now, setNow] = useState(Date.now());
   const abort = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -526,7 +528,7 @@ function SessionView({ agent, sessionId }: { agent: AgentDetail; sessionId: stri
                 <span className={`text-xs font-medium leading-[1.33333] text-[var(--sf-needs)] ${NOWRAP}`}>Run #{pendingRun.turn.seq} waiting on you</span>
               </span>
             ) : null}
-            {session && canOfferAddAsCase(detail) && detail ? (
+            {evalsOn && session && canOfferAddAsCase(detail) && detail ? (
               <span className="ml-2">
                 {mayDrive ? (
                   <Button onClick={() => setAddCase(true)} disabled={addCaseReason !== null} title={addCaseReason ?? undefined}>

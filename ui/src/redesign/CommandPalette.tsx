@@ -42,6 +42,7 @@ import {
 } from "react-icons/lu";
 import { artifactDetailPath } from "../routes";
 import { useMay } from "../access";
+import { pageOff, useHostInfo } from "../hostInfo";
 
 export type CommandPaletteProps = {
   open: boolean;
@@ -100,6 +101,7 @@ export function CommandPalette({
   onOpenStartRun,
 }: CommandPaletteProps) {
   const mayDrive = useMay("drive");
+  const hostInfo = useHostInfo();
   const { snapshot } = useRunCatalog();
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -202,6 +204,7 @@ export function CommandPalette({
         pipelines,
         query,
         artifactHits,
+        hiddenNav: (id) => pageOff(hostInfo, id) !== undefined,
         ctx: {
           firstWaitingRunId: waiting[0]?.run_id,
           firstBrokenRunId: broken[0]?.run_id,
@@ -226,7 +229,7 @@ export function CommandPalette({
       onClose,
       onNavigate,
       onOpenStartRun,
-    ],
+    , hostInfo],
   );
 
   const visibleItems = useMemo(

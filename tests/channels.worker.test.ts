@@ -1,6 +1,6 @@
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,6 +87,30 @@ describe("worker IPC", () => {
     const launcher = new StageProcessLauncher({ cliEntry: worker, env: { CHANNEL_TEST_INPUT: "{}", MODEL_TEST_SECRET: "preserved" } });
     expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "notify", runId: "run-3", stage: bad })).toEqual({ type: "failed", reason: "CHANNEL_NOT_FOUND" });
     expect(provider.sent).toHaveLength(0);
+  });
+
+  it("with channel_connections off, runs a stage with no channels whatever connections.yaml holds and still strips its variables", async () => {
+    vi.stubEnv("STAGEFLOW_DISABLED_CAPABILITIES", "channel_connections");
+    try {
+      const plain = { id: "write", system_prompt: "write", model: "model" } as never;
+      const launch = async (root: string) => {
+        const script = path.join(root, "worker.mjs");
+        await writeFile(script, "process.send(process.env.CH_TEST_TOKEN ? { type: 'failed', reason: 'exposed' } : { type: 'succeeded' }, () => process.exit(0));\n");
+        const env = root.endsWith("stripped") ? { CH_TEST_TOKEN: "super-secret-token-value" } : {};
+        return new StageProcessLauncher({ cliEntry: script, env }).launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "write", runId: "run-off", stage: plain });
+      };
+      const broken = await workspace();
+      await writeFile(path.join(broken, "connections.yaml"), "version: 1\nconnections: nonsense\n");
+      delete process.env.CH_TEST_TOKEN;
+      expect(await launch(broken)).toEqual({ type: "succeeded" });
+
+      const named = path.join(await workspace(), "stripped");
+      await mkdir(named);
+      await writeFile(path.join(named, "connections.yaml"), await readFile(path.join(named, "..", "connections.yaml"), "utf8"));
+      expect(await launch(named)).toEqual({ type: "succeeded" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("reports an unknown outcome to a worker that disconnects mid-send", async () => {

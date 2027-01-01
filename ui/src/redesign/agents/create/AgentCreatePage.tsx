@@ -16,6 +16,7 @@ import { AgentAuthorChatColumn, authorMessagesFromTranscript } from "./AgentAuth
 import { planAuthorCreateDiscard } from "./authorCreateDiscard";
 import { createAuthorCreateClaim, mergeAuthorTurnIntoForm } from "./authorCreateSession";
 import { createAgentHandlingIdCollision } from "./createCollision";
+import { useCapability } from "../../../hostInfo";
 
 export function AgentCreatePage({ authorSessionId }: { authorSessionId?: string }) {
   const fileChoice = useFileChoice();
@@ -45,6 +46,7 @@ export function AgentCreatePage({ authorSessionId }: { authorSessionId?: string 
   const options = useEditorOptions();
   const validation = useDefinitionValidation(definition);
   const spy = useSectionSpy(CREATE_SECTIONS);
+  const webChatOn = useCapability("public_inbound");
 
   useEffect(() => {
     const id = openedWith.current;
@@ -250,7 +252,7 @@ export function AgentCreatePage({ authorSessionId }: { authorSessionId?: string 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex h-11 shrink-0 items-center justify-between gap-4 border-b border-b-[var(--sf-hairline)] px-7">
             <nav className="flex items-center gap-4 overflow-x-auto" aria-label="Config sections">
-              {CREATE_SECTIONS.map((section) => (
+              {CREATE_SECTIONS.filter((section) => webChatOn || section.id !== "webchat").map((section) => (
                 <button
                   key={section.id}
                   type="button"

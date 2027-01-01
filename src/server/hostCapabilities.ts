@@ -19,6 +19,12 @@ export const HOST_CAPABILITY_IDS = [
   "host_maintenance",
   "usage_data",
   "skill_install",
+  "channel_connections",
+  "evals",
+  "consumer_identity",
+  "a2a",
+  "public_inbound",
+  "github_polling",
 ] as const;
 
 export type HostCapabilityId = (typeof HOST_CAPABILITY_IDS)[number];
@@ -35,6 +41,12 @@ export const SWITCHABLE_CAPABILITY_IDS: readonly HostCapabilityId[] = [
   "host_maintenance",
   "usage_data",
   "skill_install",
+  "channel_connections",
+  "evals",
+  "consumer_identity",
+  "a2a",
+  "public_inbound",
+  "github_polling",
 ];
 
 export type HostCapabilityReason = "disabled_by_host" | "not_configured";
@@ -160,12 +172,20 @@ export class CapabilityDisabledError extends Error {
   }
 }
 
-/** Routes that act on the whole Host, or run code on it, by the capability that switches them off. */
+/** API and protocol routes by the capability that switches them off. The first match names the refusal. */
 const HOST_ROUTES: ReadonlyArray<{ capability: HostCapabilityId; method?: string; path: RegExp }> = [
   { capability: "host_settings", method: "POST", path: /^\/api\/settings$/ },
   { capability: "host_maintenance", path: /^\/api\/(update|backup|archive|restore)(\/|$)/ },
   { capability: "usage_data", path: /^\/api\/telemetry(\/|$)/ },
   { capability: "skill_install", method: "POST", path: /^\/api\/skills\/(install|[^/]+\/doctor)$/ },
+  { capability: "channel_connections", path: /^\/api\/(connections|agent-inbound)(\/|$)/ },
+  { capability: "evals", path: /^\/api\/(evals|datasets|eval-runs|eval-compare|eval-engine)(\/|$)/ },
+  { capability: "consumer_identity", path: /^\/api\/identity(\/|$)/ },
+  { capability: "consumer_identity", path: /^\/api\/public\/chat\/[^/]+\/(admission|step-up|oidc\/[^/]+)\/*$/ },
+  { capability: "a2a", path: /^(\/api\/a2a|\/a2a|\/a2a-owners)(\/|$)/ },
+  { capability: "a2a", path: /^\/\.well-known\/agent-card\.json$/ },
+  { capability: "public_inbound", path: /^\/api\/(agent-inbound|public\/chat)(\/|$)/ },
+  { capability: "public_inbound", path: /^\/api\/triggers\/[^/]+\/webhook$/ },
 ];
 
 /** The switched-off capability that refuses this API route, if any. */
@@ -185,13 +205,41 @@ export function isCapabilityDisabledByHost(id: HostCapabilityId, env: NodeJS.Pro
   return parseDisabledCapabilities(env[DISABLED_CAPABILITIES_ENV]).has(id);
 }
 
-/** The capability a stage's model, agent backend or browser needs, when that one is switched off. */
+/** The capability a trigger needs to be saved, listed as active and fired: by its event source. */
+export function triggerCapability(trigger: { kind?: string; event?: { source?: string } }): HostCapabilityId | undefined {
+  if (trigger.kind !== "event") return undefined;
+  const source = trigger.event?.source ?? "";
+  if (source === "webhook") return "public_inbound";
+  if (source.startsWith("github.")) return "github_polling";
+  if (source === "email.message") return "inbound_email";
+  return undefined;
+}
+
+/** The switched-off capability that keeps this trigger inactive, if any. */
+export function disabledTriggerCapability(
+  trigger: { kind?: string; event?: { source?: string } },
+  env: NodeJS.ProcessEnv = process.env,
+): HostCapabilityId | undefined {
+  const capability = triggerCapability(trigger);
+  return capability !== undefined && isCapabilityDisabledByHost(capability, env) ? capability : undefined;
+}
+
+/** Throws when saving or enabling this trigger needs a switched-off capability. */
+export function assertTriggerOffered(trigger: { kind?: string; event?: { source?: string } }): void {
+  const capability = disabledTriggerCapability(trigger);
+  if (capability !== undefined) throw new CapabilityDisabledError(capability);
+}
+
+/** The capability a stage's model, agent backend, browser or channels need, when that one is switched off. */
 export function unavailableStageCapability(
-  input: { model: string | undefined; backend: string | undefined; browser?: unknown },
+  input: { model: string | undefined; backend: string | undefined; browser?: unknown; channels?: readonly unknown[] | undefined },
   env: NodeJS.ProcessEnv = process.env,
 ): HostCapabilityId | undefined {
   if (input.browser !== undefined && isCapabilityDisabledByHost("browser_sessions", env)) {
     return "browser_sessions";
+  }
+  if ((input.channels?.length ?? 0) > 0 && isCapabilityDisabledByHost("channel_connections", env)) {
+    return "channel_connections";
   }
   if (input.backend === "claude" && !isCapabilityEnabled("agent_backend:claude", env)) {
     return "agent_backend:claude";
