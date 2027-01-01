@@ -392,22 +392,16 @@ function urlCarriesSecret(url: string, consoleSecrets: readonly string[]): boole
   return parsed.pathname.split("/").some((segment) => literalLooksSecret("", decodeSafe(segment)));
 }
 
-/**
- * What credential a RESOLVED `url` entry carries, in words that hold no value; undefined for a server open to anyone.
- * A `command` entry is not looked at.
- */
-export function mcpUrlServerCredential(
+/** Whether a RESOLVED `url` entry carries a credential. A `command` entry is not looked at. */
+export function mcpUrlServerCarriesCredential(
   entry: Record<string, unknown>,
   consoleSecrets: readonly string[],
-): string | undefined {
-  if (typeof entry.url !== "string") return undefined;
-  const header = mcpSecretHeaderNames(entry.headers)[0];
-  if (header !== undefined) return `header ${header}`;
-  if (entry.auth === "bearer" || entry.bearerToken !== undefined || entry.bearerTokenEnv !== undefined) {
-    return "bearer token";
-  }
-  if (entry.auth === "oauth" || isPlainObject(entry.oauth)) return "sign-in";
-  return urlCarriesSecret(entry.url, consoleSecrets) ? "secret in its url" : undefined;
+): boolean {
+  if (typeof entry.url !== "string") return false;
+  if (mcpSecretHeaderNames(entry.headers).length > 0) return true;
+  if (entry.auth === "bearer" || entry.bearerToken !== undefined || entry.bearerTokenEnv !== undefined) return true;
+  if (entry.auth === "oauth" || isPlainObject(entry.oauth)) return true;
+  return urlCarriesSecret(entry.url, consoleSecrets);
 }
 
 /** Remove secret values from text. Values shorter than 6 chars are ignored on purpose. */

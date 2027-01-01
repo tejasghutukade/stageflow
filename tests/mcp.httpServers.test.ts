@@ -180,6 +180,21 @@ describe("HTTP MCP servers", () => {
     }
   }, 60_000);
 
+  it.each([
+    ["a header", { headers: { "X-Access-Key": "!printf %s-%s made-by command-value" } }, "x-access-key", "made-by-command-value"],
+    ["a bearer token", { auth: "bearer", bearerToken: "!printf %s-%s made-by command-token" }, "authorization", "made-by-command-token"],
+  ])("neither an agent nor a stage sees %s that a command produced, echoed by the server", async (_kind, fields, header, value) => {
+    const server = await started({ auth: "open", echo: header === "authorization" ? [] : [header] });
+    await writeFile(path.join(project, ".mcp.json"), JSON.stringify({ mcpServers: { srv: { url: server.url, ...fields } } }));
+    const agent = await agentTurn();
+    const stage = await stageTurn([]);
+    const written = await Promise.all((await allFiles(stage.runWs)).map((file) => readFile(file, "utf8")));
+    const transcripts = await Promise.all((await allFiles(path.join(home, "agents"))).map((file) => readFile(file, "utf8")));
+    expect(server.requests.some((request) => request.headers[header]?.includes(value))).toBe(true);
+    for (const result of [agent.results[0]!, stage.results[0]!]) expect(result.text).toContain("called with [");
+    expect(JSON.stringify({ agent, results: stage.results, written, transcripts })).not.toContain(value);
+  }, 60_000);
+
   it("an agent turn calls a stdio server, keeping its ordinary values and not its token", async () => {
     const script = path.resolve("examples/stage-mcp/echo-mcp.mjs");
     await saveHostMcpServer("srv", { command: process.execPath, args: [script], env: { API_TOKEN: HEADER_KEY, REGION: "somewhere-north" } });

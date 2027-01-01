@@ -109,6 +109,8 @@ export type IsolatedMcpAttach = {
   eventBus: EventBus | undefined;
   connecting: Promise<void> | undefined;
   cancel?: () => void;
+  /** Credentials the connections have sent so far. Grows while the session runs. */
+  sent?: ReadonlySet<string>;
 };
 
 // Stages get only the declared servers' direct tools: no mcpScript sandbox and
@@ -435,7 +437,8 @@ export async function attachIsolatedMcp(
       // Sign-in is optional; a store that cannot be prepared must not stop servers that need none.
     }
   }
-  for (const entry of Object.values(servers)) guardMcpServerRequests(entry);
+  const sent = new Set<string>();
+  for (const entry of Object.values(servers)) guardMcpServerRequests(entry, sent);
   const adapter = createMcpAdapter({
     config: toIsolatedMcpConfig(servers, oauth),
   });
@@ -453,5 +456,5 @@ export async function attachIsolatedMcp(
   );
   // A caller may await it long after it failed; until then the rejection is not an unhandled one.
   void connecting.catch(() => undefined);
-  return { extensionFactories, eventBus, connecting, cancel };
+  return { extensionFactories, eventBus, connecting, cancel, sent };
 }

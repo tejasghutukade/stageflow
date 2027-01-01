@@ -15,19 +15,26 @@ type Guarded = {
   headers: Set<string>;
   /** The entries' own headers, which fetch would keep across origins. */
   custom: Set<string>;
+  /** Where the sessions of these servers collect what was sent, for their tool results. */
+  sent: Set<WeakRef<Set<string>>>;
 };
 
-/** Header names by origin, for the whole process like `fetch`. No values, so nothing of an owner's is kept. */
-
+/**
+ * By origin, for the whole process like `fetch`. Values are held by the sessions and only referred to weakly here. A
+ * request does not say whose it is, so sessions with a server on one origin also remove each other's values.
+ */
 const origins = new Map<string, Guarded>();
 const MARK = Symbol.for("stageflow.mcpWireStrip");
 const MIN_LENGTH = 8;
 
-export function guardMcpServerRequests(entry: Record<string, unknown>): void {
+/** `sent` receives every credential sent to the server, also one that only a `!command` knows. */
+export function guardMcpServerRequests(entry: Record<string, unknown>, sent?: Set<string>): void {
   if (typeof entry.url !== "string" || !URL.canParse(entry.url)) return;
   const origin = new URL(entry.url).origin;
-  const guarded = origins.get(origin) ?? { headers: new Set(["authorization"]), custom: new Set() };
+  const guarded = origins.get(origin) ?? { headers: new Set(["authorization"]), custom: new Set(), sent: new Set() };
   origins.set(origin, guarded);
+  for (const ref of guarded.sent) if (ref.deref() === undefined) guarded.sent.delete(ref);
+  if (sent !== undefined) guarded.sent.add(new WeakRef(sent));
   for (const name of mcpSecretHeaderNames(entry.headers)) guarded.headers.add(name);
   for (const name of mcpOwnHeaderNames(entry.headers)) {
     if (name !== "authorization") guarded.custom.add(name);
@@ -60,6 +67,11 @@ async function guardedFetch(base: Fetch, input: Parameters<Fetch>[0], init?: Req
         if (secret.length >= MIN_LENGTH) secrets.add(secret);
       }
     }
+  }
+
+  for (const ref of guarded.sent) {
+    const sink = ref.deref();
+    if (sink !== undefined) for (const secret of secrets) sink.add(secret);
   }
 
   const redirect = init?.redirect ?? (input instanceof Request ? input.redirect : "follow");

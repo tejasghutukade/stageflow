@@ -29,7 +29,7 @@ import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { listCachedMcpTools } from "./mcpToolCache.js";
 import { mcpStoredGrantStatus, ownerHasStoredSignIns } from "./mcpOAuth.js";
 import { mcpServerAsksForSignIn } from "./mcpHttp.js";
-import { assertSafeMcpUrl, McpUrlPolicyError } from "./mcpRedaction.js";
+import { assertSafeMcpUrl, McpUrlPolicyError, mcpUrlServerCarriesCredential } from "./mcpRedaction.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { getNamedSecrets } from "../logging/namedSecrets.js";
 import { redact } from "../logging/redact.js";
@@ -856,6 +856,16 @@ async function signsIn(name: string, url: string, entry: ResolvedMcpServerConfig
   return (await mcpServerAsksForSignIn(url, headers)) ?? Object.keys(headers).length === 0;
 }
 
+export type HostLoginPartition = {
+  hostLogin: readonly FrozenHostLoginServer[];
+  worker: ResolvedMcpServers;
+  /**
+   * Worker servers with a credential that would be the Host's to call if they signed in. The Claude backend cannot
+   * remove that credential from tool results, so it refuses them.
+   */
+  claudeRefused: readonly string[];
+};
+
 /**
  * Which servers the Host calls for a stage (those to sign in to) and which the stage worker connects to itself. A
  * stage, the parent that forked it and preflight all ask here, so they agree.
@@ -863,7 +873,8 @@ async function signsIn(name: string, url: string, entry: ResolvedMcpServerConfig
 export async function partitionHostLogin(
   resolution: StageMcpResolution,
   options: HostLoginPartitionOptions = {},
-): Promise<{ hostLogin: readonly FrozenHostLoginServer[]; worker: ResolvedMcpServers }> {
+): Promise<HostLoginPartition> {
+  const claudeRefused: string[] = [];
   const hostLogin: FrozenHostLoginServer[] = [];
   const worker: ResolvedMcpServers = {};
   // An owner with no stored sign-in connects like any server that needs none, with the headers it declares.
@@ -884,7 +895,10 @@ export async function partitionHostLogin(
       hostLogin.push(Object.freeze({ name, url, ...(Object.keys(headers).length > 0 ? { headers } : {}) }));
     } else {
       worker[name] = entry;
+      if (hostLoginServer && mcpUrlServerCarriesCredential(entry, Object.values(await hostSecretsOrThrow()))) {
+        claudeRefused.push(name);
+      }
     }
   }
-  return { hostLogin: Object.freeze(hostLogin), worker };
+  return { hostLogin: Object.freeze(hostLogin), worker, claudeRefused: Object.freeze(claudeRefused) };
 }

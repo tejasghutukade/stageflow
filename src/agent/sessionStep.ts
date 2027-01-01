@@ -270,7 +270,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
           name: "stageflow-mcp-result-strip",
           factory: createMcpResultStripExtension({
             isMcpTool: (name) => mcpLoader !== undefined && mcpExtensionTools(mcpLoader).includes(name),
-            secrets: mcpSessionSecrets(servers, input.owner),
+            secrets: mcpSessionSecrets(servers, input.owner, attached.sent),
           }),
         }]
       : [];

@@ -25,7 +25,7 @@ Two sources, merged by name. A console-saved server wins when the name clashes.
 
 MCP tools on the Host act on the Host's own project (the directory `sf ui` or `sf mcp` was started in). A server saved from the console is host-level and is visible to agents in the projects that Host serves. A `.mcp.json` edit is the file in the project you have open.
 
-Agent sessions, probes and pipeline stages all connect their servers at the start. Credentials a server echoes are replaced with `[redacted]` in its tool results. A URL server gets the Host OAuth credential store when that store can be prepared (`$STAGEFLOW_HOME/secrets/mcp-oauth.key`). Sign-in itself is the REST or console flow below.
+Agent sessions, probes and pipeline stages all connect their servers at the start. In agents and Pi stages, credentials a server echoes are replaced with `[redacted]` in its tool results. Claude stages do not redact MCP tool results. A URL server gets the Host OAuth credential store when that store can be prepared (`$STAGEFLOW_HOME/secrets/mcp-oauth.key`). Sign-in itself is the REST or console flow below.
 
 ## There is no CLI and no MCP write
 

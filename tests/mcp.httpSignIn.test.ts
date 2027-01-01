@@ -10,7 +10,7 @@ import { it } from "./helpers/localOwnerIt.js";
 import { createMcpResultStripExtension, mcpSessionSecrets } from "../src/agent/mcpResultStripExtension.js";
 import { mcpServerAsksForSignIn, originHeaderFetch } from "../src/config/mcpHttp.js";
 import { saveHostMcpServer } from "../src/config/mcpHostCatalog.js";
-import { mcpResultSecretValues, mcpUrlServerCredential } from "../src/config/mcpRedaction.js";
+import { mcpResultSecretValues, mcpUrlServerCarriesCredential } from "../src/config/mcpRedaction.js";
 import { OAUTH_FILE_KEY_ENV, useHostMcpGrantEnv } from "../src/config/mcpOAuth.js";
 import { partitionHostLogin, resolveStageMcpServersDetailed } from "../src/config/resolveStageMcpServers.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
@@ -206,7 +206,7 @@ describe("stripping tool results", () => {
       "X-Base-Url": "https://boards.example/api",
     };
     expect(mcpResultSecretValues({ url: "https://boards.example/mcp", headers: settings }, [])).toEqual([]);
-    expect(mcpUrlServerCredential({ url: "https://boards.example/mcp", headers: settings }, [])).toBeUndefined();
+    expect(mcpUrlServerCarriesCredential({ url: "https://boards.example/mcp", headers: settings }, [])).toBe(false);
   });
 
   it.each([

@@ -17,7 +17,11 @@ const WITHHELD = "[Tool output withheld: it could not be checked for the server'
  * The secrets of a session's servers. Sign-in tokens are read on every call, since they are refreshed under a running
  * session; earlier ones are kept, so a result that holds a replaced token is still stripped.
  */
-export function mcpSessionSecrets(servers: ResolvedMcpServers, owner: OwnerScope): () => Promise<string[]> {
+export function mcpSessionSecrets(
+  servers: ResolvedMcpServers,
+  owner: OwnerScope,
+  sent: ReadonlySet<string> = new Set(),
+): () => Promise<string[]> {
   const seen = new Set<string>();
   return () =>
     runWithOwner(owner, async () => {
@@ -28,6 +32,7 @@ export function mcpSessionSecrets(servers: ResolvedMcpServers, owner: OwnerScope
         const tokens = await readMcpGrantTokens(name, entry.url);
         for (const token of [tokens?.accessToken, tokens?.refreshToken]) if (token) seen.add(token);
       }
+      for (const value of sent) seen.add(value);
       return [...seen];
     });
 }
