@@ -201,6 +201,7 @@ type AdapterBundle = {
     serverUrl: string,
     options?: { credentialStore?: "encrypted-file" },
   ) => { tokens?: McpGrantTokens } | undefined;
+  resolveOAuthHeaders: (values: Record<string, string>) => Headers;
   McpOAuthProvider: new (
     serverName: string,
     serverUrl: string,
@@ -225,10 +226,11 @@ async function loadBundle(): Promise<AdapterBundle> {
     const jiti = createJiti(import.meta.url, {
       fsCache: path.join(globalStageflowHome(), "cache", "jiti"),
     });
-    const [flow, auth, provider] = await Promise.all([
+    const [flow, auth, provider, authFetch] = await Promise.all([
       jiti.import(path.join(pkgDir, "mcp-auth-flow.ts")) as Promise<AuthFlowModule>,
       jiti.import(path.join(pkgDir, "mcp-auth.ts")) as Promise<Pick<AdapterBundle, "beginOAuthRevocation" | "getAuthEntry" | "getAuthForUrl" | "updateTokens">>,
       jiti.import(path.join(pkgDir, "mcp-oauth-provider.ts")) as Promise<Pick<AdapterBundle, "McpOAuthProvider">>,
+      jiti.import(path.join(pkgDir, "mcp-auth-fetch.ts")) as Promise<Pick<AdapterBundle, "resolveOAuthHeaders">>,
     ]);
     return {
       flow,
@@ -237,6 +239,7 @@ async function loadBundle(): Promise<AdapterBundle> {
       getAuthForUrl: auth.getAuthForUrl,
       updateTokens: auth.updateTokens,
       McpOAuthProvider: provider.McpOAuthProvider,
+      resolveOAuthHeaders: authFetch.resolveOAuthHeaders,
     };
   })();
   try {
@@ -294,6 +297,11 @@ function widerScopePath(name: string): string {
   return path.join(grantLockRoot(name), "scope");
 }
 
+/** Digests of the refresh tokens a grant has had since its sign-in. */
+function priorTokensPath(name: string): string {
+  return path.join(grantLockRoot(name), "prior-tokens");
+}
+
 function writeGrantNote(file: string, text: string): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, text, { mode: 0o600 });
@@ -326,17 +334,63 @@ export function markMcpReconnectNeeded(name: string): void {
 
 const words = (scope: string | undefined): string[] => (scope ?? "").split(/\s+/).filter(Boolean);
 
+/** Sign-in attempts that may ask for a noted scope before it is given up, in case the authorization server rejects it. */
+const WIDER_SCOPE_ATTEMPTS = 3;
+
+type WiderScope = { url: string; scope: string; asked: number };
+
+/** The note for the server at `url`. One written for another address is no longer wanted. */
+function readWiderScope(name: string, url: string): WiderScope | undefined {
+  try {
+    const note = JSON.parse(readIfPresent(widerScopePath(name))) as Partial<WiderScope>;
+    if (typeof note.url !== "string" || typeof note.scope !== "string" || !endpointsMatch(note.url, url)) return undefined;
+    return { url, scope: note.scope, asked: Number(note.asked) || 0 };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Remember what a `403 insufficient_scope` asked for, beside what the grant already has. */
-export async function noteMcpInsufficientScope(name: string, required: string | undefined): Promise<void> {
+export async function noteMcpInsufficientScope(name: string, url: string, required: string | undefined): Promise<void> {
   if (words(required).length === 0) return;
   let granted: string | undefined;
   try {
-    granted = (await loadBundle()).getAuthEntry(name, STORAGE.authStorageOptions)?.tokens?.scope;
+    const entry = (await loadBundle()).getAuthEntry(name, STORAGE.authStorageOptions);
+    if (entry?.serverUrl !== undefined && endpointsMatch(entry.serverUrl, url)) granted = entry.tokens?.scope;
   } catch {
     granted = undefined;
   }
-  const scope = new Set([...words(readIfPresent(widerScopePath(name))), ...words(granted), ...words(required)]);
-  writeGrantNote(widerScopePath(name), [...scope].join(" "));
+  const scope = new Set([...words(readWiderScope(name, url)?.scope), ...words(granted), ...words(required)]);
+  writeGrantNote(widerScopePath(name), JSON.stringify({ url, scope: [...scope].join(" "), asked: 0 }));
+}
+
+/** The noted scope for one more sign-in attempt. */
+function takeWiderScope(name: string, url: string): string[] {
+  const note = readWiderScope(name, url);
+  if (note === undefined || note.asked >= WIDER_SCOPE_ATTEMPTS) {
+    removeIfPresent(widerScopePath(name));
+    return [];
+  }
+  writeGrantNote(widerScopePath(name), JSON.stringify({ ...note, asked: note.asked + 1 }));
+  return words(note.scope);
+}
+
+const tokenDigest = (token: string): string => createHash("sha256").update(token, "utf8").digest("hex");
+
+function priorTokenDigests(name: string): string[] {
+  return readIfPresent(priorTokensPath(name)).split("\n").filter(Boolean);
+}
+
+/**
+ * Record the refresh token a grant holds, before a request that may replace it: a caller that read it earlier is then
+ * still known to be this grant's. Call under the grant lock.
+ */
+export async function rememberMcpRefreshToken(name: string, url: string): Promise<void> {
+  const token = (await readMcpGrantTokens(name, url))?.refreshToken;
+  if (token === undefined) return;
+  const digest = tokenDigest(token);
+  const prior = priorTokenDigests(name).filter((item) => item !== digest);
+  writeGrantNote(priorTokensPath(name), [...prior, digest].slice(-5).join("\n"));
 }
 
 function pidAlive(pid: number): boolean {
@@ -413,6 +467,7 @@ function unlinkGrantFilesSafe(name: string): void {
   }
   removeIfPresent(signInBindingPath(name));
   removeIfPresent(reconnectPath(name));
+  removeIfPresent(priorTokensPath(name));
 }
 
 function bumpGrantEpoch(name: string): void {
@@ -487,6 +542,8 @@ export async function mcpStoredGrantStatus(name: string): Promise<McpOAuthStatus
 type SignInBinding = McpAuthorization & {
   /** The configured metadata address the sign-in used. */
   metadataUrl?: string;
+  /** The configured `oauth.clientId` the sign-in used. */
+  clientId?: string;
 };
 
 function readSignInBinding(name: string): SignInBinding | undefined {
@@ -561,7 +618,12 @@ export async function mcpGrantRefreshAllowed(
   return "ok";
 }
 
-async function rememberMcpGrantSignIn(name: string, url: string, options: McpDiscoveryOptions): Promise<boolean> {
+async function rememberMcpGrantSignIn(
+  name: string,
+  url: string,
+  options: McpDiscoveryOptions,
+  clientId: string | undefined,
+): Promise<boolean> {
   return withMcpGrantLock(name, async () => {
     if (!existsSync(grantCredentialsPath(name))) return false;
     let discovered: McpAuthorization | undefined;
@@ -574,8 +636,13 @@ async function rememberMcpGrantSignIn(name: string, url: string, options: McpDis
     const { scopes: _scopes, ...bound } = discovered;
     writeGrantNote(
       signInBindingPath(name),
-      JSON.stringify({ ...bound, ...(options.metadataUrl ? { metadataUrl: options.metadataUrl } : {}) }),
+      JSON.stringify({
+        ...bound,
+        ...(options.metadataUrl ? { metadataUrl: options.metadataUrl } : {}),
+        ...(clientId !== undefined ? { clientId } : {}),
+      }),
     );
+    removeIfPresent(priorTokensPath(name));
     removeIfPresent(reconnectPath(name));
     removeIfPresent(widerScopePath(name));
     return true;
@@ -628,13 +695,17 @@ export async function refreshMcpGrantOnce(
     const bundle = await loadMcpOAuthAdapter();
     const epoch = readMcpGrantEpoch(name);
     const current = bundle.getAuthForUrl(name, url, STORAGE.authStorageOptions)?.tokens;
-    if (current?.refreshToken !== undefined && current.refreshToken !== posted) return mcpTokenResponse(current);
+    if (current?.refreshToken !== undefined && current.refreshToken !== posted) {
+      // A token this grant never had gets the server's own answer, and nothing is stored.
+      return priorTokenDigests(name).includes(tokenDigest(posted)) ? mcpTokenResponse(current) : send();
+    }
     if (isMcpReconnectNeeded(name)) {
       return new Response(JSON.stringify({ error: "invalid_grant" }), {
         status: 400,
         headers: { "content-type": "application/json" },
       });
     }
+    await rememberMcpRefreshToken(name, url);
     const response = await send();
     await noteMcpRefreshResponse(name, url, posted, response);
     if (response.ok && current !== undefined && readMcpGrantEpoch(name) === epoch) {
@@ -660,22 +731,24 @@ export async function refreshMcpGrantOnce(
   });
 }
 
-/** The grant among `servers` that a refresh request is for, going by where it is posted and what it carries. */
+/**
+ * The grant among `servers` that a refresh request is for: the one that holds, or held, the posted refresh token. Where
+ * the request goes and what else it says are the server's own choice, so neither picks a grant. A request to another
+ * token endpoint than the one the grant was signed in with is not that grant's.
+ */
 export async function findMcpGrantForRefresh(
   servers: readonly { name: string; url: string }[],
   endpoint: string,
   form: URLSearchParams,
 ): Promise<{ name: string; url: string } | undefined> {
-  const bound = servers.filter((server) => {
-    const binding = readSignInBinding(server.name);
-    return binding !== undefined && endpointsMatch(binding.tokenEndpoint, endpoint);
-  });
-  if (bound.length === 1) return bound[0];
-  const resource = form.get("resource");
-  const named = bound.filter((server) => resource !== null && endpointsMatch(server.url, resource));
-  if (named.length === 1) return named[0];
+  const posted = form.get("refresh_token");
+  if (posted === null) return undefined;
   for (const server of servers) {
-    if ((await readMcpGrantTokens(server.name, server.url))?.refreshToken === form.get("refresh_token")) return server;
+    const current = (await readMcpGrantTokens(server.name, server.url))?.refreshToken;
+    if (current === undefined) continue;
+    if (current !== posted && !priorTokenDigests(server.name).includes(tokenDigest(posted))) continue;
+    const binding = readSignInBinding(server.name);
+    if (binding === undefined || endpointsMatch(binding.tokenEndpoint, endpoint)) return server;
   }
   return undefined;
 }
@@ -793,10 +866,20 @@ async function wrapFlowError(err: unknown, extraSecrets: readonly string[] = [])
   throw new McpOAuthError(message, "flow_failed");
 }
 
+/** The headers as the adapter sends them: a `!command` value is run. One that cannot be made is left out. */
+async function resolvedHeaders(headers: Record<string, string>): Promise<Record<string, string>> {
+  try {
+    return Object.fromEntries((await loadBundle()).resolveOAuthHeaders(headers));
+  } catch {
+    return Object.fromEntries(Object.entries(headers).filter(([, value]) => !value.startsWith("!")));
+  }
+}
+
 /** Where the entry says its sign-in is looked up. */
-function discoveryOptions(definition: Record<string, unknown>): McpDiscoveryOptions {
+async function discoveryOptions(definition: Record<string, unknown>): Promise<McpDiscoveryOptions> {
   const oauth = (definition.oauth || {}) as { authServerMetadataUrl?: unknown };
-  const headers = definition.headers as Record<string, string> | undefined;
+  const configured = definition.headers as Record<string, string> | undefined;
+  const headers = configured === undefined ? undefined : await resolvedHeaders(configured);
   return {
     ...(headers ? { headers } : {}),
     ...(typeof oauth.authServerMetadataUrl === "string" ? { metadataUrl: oauth.authServerMetadataUrl } : {}),
@@ -823,17 +906,21 @@ export async function startMcpOAuth(
   prepare();
   const { url, definition, secrets } = await remoteServer(projectRoot, name);
   const oauth = (definition.oauth || {}) as Record<string, unknown>;
-  const wider = words(readIfPresent(widerScopePath(name)));
-  if (wider.length > 0 && definition.oauth !== false) {
+  const wider = definition.oauth === false ? [] : takeWiderScope(name, url);
+  if (wider.length > 0) {
     let base = words(typeof oauth.scope === "string" ? oauth.scope : undefined);
-    if (base.length === 0) base = (await discoverMcpAuthorization(url, discoveryOptions(definition)).catch(() => undefined))?.scopes ?? [];
+    if (base.length === 0) base = (await discoverMcpAuthorization(url, await discoveryOptions(definition)).catch(() => undefined))?.scopes ?? [];
     definition.oauth = { ...oauth, scope: [...new Set([...base, ...wider])].join(" ") };
   }
   // A dead grant would be tried again before the browser is offered, and is worth nothing.
   if (isMcpReconnectNeeded(name)) await revokeMcpOAuthGrant(name);
   try {
     const flow = await loadFlow();
-    return await flow.startAuth(name, url, definition, STORAGE);
+    // The adapter refreshes a stored grant before it offers the browser.
+    return await withMcpGrantLock(name, async () => {
+      await rememberMcpRefreshToken(name, url);
+      return flow.startAuth(name, url, definition, STORAGE);
+    });
   } catch (err) {
     return await wrapFlowError(err, secrets);
   }
@@ -867,6 +954,17 @@ export function assertOAuthInput(input: string): void {
   }
 }
 
+/** The authorization server refused the scope asked for: forget it, and the pending attempt that carries it. */
+async function dropRejectedScope(name: string): Promise<void> {
+  if (!existsSync(widerScopePath(name))) return;
+  removeIfPresent(widerScopePath(name));
+  const bundle = await loadBundle();
+  // The adapter keeps the attempt, and would hand out its address again. Only cancel where there is no grant to lose.
+  if (bundle.getAuthEntry(name, STORAGE.authStorageOptions)?.tokens === undefined) {
+    await bundle.flow.removeAuth(name, STORAGE);
+  }
+}
+
 /** Finish sign-in from the redirect URL the browser landed on (or a bare code). */
 export async function completeMcpOAuth(
   name: string,
@@ -879,6 +977,7 @@ export async function completeMcpOAuth(
   prepare();
   const definition = projectRoot === undefined ? {} : (await remoteServer(projectRoot, name)).definition;
   const value = input.trim();
+  if (URL.canParse(value) && new URL(value).searchParams.get("error") === "invalid_scope") await dropRejectedScope(name);
   if (requiresCallbackIssuer((definition.oauth || {}) as Record<string, unknown>) && !(URL.canParse(value) && (new URL(value).searchParams.has("iss") || new URL(value).searchParams.has("error")))) {
     throw new McpOAuthError(
       `The sign-in to "${name}" returned no "iss", which is required because its client id or return address is shared ` +
@@ -891,7 +990,13 @@ export async function completeMcpOAuth(
     const status = await flow.completeAuthFromInput(name, input, STORAGE);
     const entry = (await loadBundle()).getAuthEntry(name, STORAGE.authStorageOptions);
     if (entry?.serverUrl) {
-      const remembered = await rememberMcpGrantSignIn(name, entry.serverUrl, discoveryOptions(definition));
+      const { clientId } = (definition.oauth || {}) as { clientId?: unknown };
+      const remembered = await rememberMcpGrantSignIn(
+        name,
+        entry.serverUrl,
+        await discoveryOptions(definition),
+        typeof clientId === "string" ? clientId : undefined,
+      );
       if (!remembered) {
         await revokeMcpOAuthGrant(name);
         return "not_authenticated";
@@ -976,24 +1081,23 @@ export async function signOutMcpGrant(name: string, projectRoot?: string): Promi
   await revokeMcpOAuthGrant(name);
   if (entry?.tokens === undefined) return { revocation: "none" };
 
-  const server = projectRoot === undefined ? undefined : await remoteServer(projectRoot, name).catch(() => undefined);
-  let endpoint = binding?.revocationEndpoint;
-  if (endpoint === undefined && binding !== undefined && entry.serverUrl !== undefined) {
-    // A sign-in from before the endpoint was kept: ask again, and trust only the issuer it was bound to.
-    const found = await discoverMcpAuthorization(entry.serverUrl, {
-      ...(binding.metadataUrl ? { metadataUrl: binding.metadataUrl } : {}),
-    }).catch(() => undefined);
-    if (found !== undefined && issuersMatch(found.issuer, binding.issuer)) endpoint = found.revocationEndpoint;
-  }
+  // Only the address recorded at sign-in: what the server says now may name anyone.
+  const endpoint = binding?.revocationEndpoint;
   const atProvider = `Remove Stageflow's access to "${name}" in your account at the provider.`;
   if (endpoint === undefined || !canReceiveTokens(endpoint)) {
-    return { revocation: "unsupported", message: `Signed out here. The server has no way to revoke the sign-in. ${atProvider}` };
+    return { revocation: "unsupported", message: `Signed out here. There is no address to revoke the sign-in at. ${atProvider}` };
   }
+  const server = projectRoot === undefined ? undefined : await remoteServer(projectRoot, name).catch(() => undefined);
   const oauth = (server?.definition.oauth || {}) as { clientId?: unknown; clientSecret?: unknown };
-  const clientId = typeof oauth.clientId === "string" ? oauth.clientId : entry.clientInfo?.clientId;
-  const clientSecret = typeof oauth.clientSecret === "string" && !oauth.clientSecret.startsWith("!")
+  // The entry may since name another provider, whose secret the old one must not get.
+  const unchanged = server !== undefined && entry.serverUrl !== undefined &&
+    endpointsMatch(server.url, entry.serverUrl) && oauth.clientId === binding?.clientId;
+  const clientId = binding?.clientId ?? entry.clientInfo?.clientId;
+  const configuredSecret = unchanged && typeof oauth.clientSecret === "string" && !oauth.clientSecret.startsWith("!")
     ? oauth.clientSecret
-    : entry.clientInfo?.clientSecret;
+    : undefined;
+  const clientSecret = configuredSecret ??
+    (clientId === entry.clientInfo?.clientId ? entry.clientInfo?.clientSecret : undefined);
   const revoked = await revokeAtServer(
     endpoint,
     { ...(clientId ? { clientId } : {}), ...(clientSecret ? { clientSecret } : {}) },
@@ -1009,6 +1113,7 @@ export async function removeMcpOAuth(name: string, projectRoot?: string): Promis
   await checkKnown(name, projectRoot);
   prepare();
   const outcome = await signOutMcpGrant(name, projectRoot);
+  removeIfPresent(widerScopePath(name));
   try {
     const flow = await loadFlow();
     await flow.removeAuth(name, STORAGE);

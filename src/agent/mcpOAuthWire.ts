@@ -80,7 +80,7 @@ export async function mcpOAuthFetch(send: Fetch, input: Parameters<Fetch>[0], in
   if (server === undefined || !/error="?insufficient_scope/.test(challenge)) return response;
   await response.body?.cancel();
   await runWithOwner(session.owner, () =>
-    noteMcpInsufficientScope(server.name, /scope="([^"]*)"/.exec(challenge)?.[1]));
+    noteMcpInsufficientScope(server.name, server.url, /scope="([^"]*)"/.exec(challenge)?.[1]));
   // Without the challenge the adapter does not try to authorize again.
   return new Response(insufficientScopeMessage(server.name), { status: 403, headers: { "content-type": "text/plain" } });
 }

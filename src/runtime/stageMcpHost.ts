@@ -34,6 +34,7 @@ import {
   readMcpGrantEpoch,
   readMcpGrantTokens,
   reconnectNeededMessage,
+  rememberMcpRefreshToken,
   withMcpGrantLock,
   type McpOAuthStatus,
 } from "../config/mcpOAuth.js";
@@ -200,6 +201,7 @@ async function refreshHostGrant(server: FrozenHostLoginServer, fetchFn: FetchLik
       { onRedirect: async () => { throw new StageMcpGrantError("needs_auth"); } },
       { credentialStore: "encrypted-file" },
     );
+    await stageMcpAttempt(() => rememberMcpRefreshToken(server.name, server.url));
     try {
       const result = await stageMcpAttempt(() => auth(provider, { serverUrl: server.url, fetchFn }));
       if (result !== "AUTHORIZED") throw new StageMcpGrantError("needs_auth");
@@ -299,10 +301,13 @@ function requiredScope(error: unknown): string | undefined {
 }
 
 /** `failureFrom`, naming what a person has to do about a dead grant or a missing scope. */
-async function serverFailure(name: string, error: unknown): Promise<{ ok: false; code: string; message: string }> {
+async function serverFailure(
+  { name, url }: FrozenHostLoginServer,
+  error: unknown,
+): Promise<{ ok: false; code: string; message: string }> {
   const view = failureFrom(error);
   if (view.code === "insufficient_scope") {
-    await stageMcpAttempt(() => noteMcpInsufficientScope(name, requiredScope(error)));
+    await stageMcpAttempt(() => noteMcpInsufficientScope(name, url, requiredScope(error)));
     return failed(view.code, insufficientScopeMessage(name));
   }
   return isMcpReconnectNeeded(name) ? failed("needs_auth", reconnectNeededMessage(name)) : view;
@@ -372,7 +377,7 @@ async function hostLoginList(
     );
   } catch (err) {
     if (signal.aborted) return cancelled();
-    return await stageMcpAttempt(() => serverFailure(server.name, err));
+    return await stageMcpAttempt(() => serverFailure(server, err));
   }
 }
 
@@ -405,7 +410,7 @@ async function hostLoginCall(
     );
   } catch (err) {
     if (signal.aborted) return cancelled();
-    return await stageMcpAttempt(() => serverFailure(server.name, err));
+    return await stageMcpAttempt(() => serverFailure(server, err));
   }
 }
 

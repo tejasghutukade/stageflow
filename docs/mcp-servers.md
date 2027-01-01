@@ -105,7 +105,7 @@ When the authorization server refuses a refresh (`invalid_grant`, `invalid_clien
 
 ### Wider access
 
-When a server answers `403 insufficient_scope`, the call fails without a retry and asks for a new sign-in. **Sign out**, then **Sign in**: the new sign-in asks for the scope the server named, beside what the old one had.
+When a server answers `403 insufficient_scope`, the call fails without a retry and asks for a new sign-in. **Sign out**, then **Sign in**: the new sign-in asks for the scope the server named, beside what the old one had. The named scope is kept for that server URL only. It is dropped by a successful sign-in, by removing the server, by pasting back an `invalid_scope` answer, or after three sign-in attempts that did not finish.
 
 ### Shared client id or return address
 
@@ -113,7 +113,7 @@ A server whose entry sets `oauth.clientMetadataUrl`, or an `oauth.redirectUri` t
 
 ### Sign out
 
-**Sign out** (and removing a console server) deletes the stored sign-in, then revokes it at the server's `revocation_endpoint`. When there is none, or it does not confirm, the console says to remove Stageflow's access in your account at the provider.
+**Sign out** (and removing a console server) deletes the stored sign-in, then revokes it at the `revocation_endpoint` the server named when you signed in. An address named later is not used. When there is none (including a sign-in made before 0.73.94), or it does not confirm, the console says to remove Stageflow's access in your account at the provider. The entry's `oauth.clientSecret` is sent only while the entry still has the URL and `oauth.clientId` of that sign-in.
 
 
 - Tokens are stored encrypted (AES-256-GCM) in `agent/mcp-oauth-encrypted`, keyed by `secrets/mcp-oauth.key` (generated on first use). `PI_MCP_ADAPTER_OAUTH_FILE_KEY` overrides the key. Back up the store and the key **together**.

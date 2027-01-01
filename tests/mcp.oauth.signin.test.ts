@@ -7,12 +7,14 @@ import { probeProjectMcpServer } from "../src/agent/piIsolatedMcpProbe.js";
 import { freezeHostLoginServers, hostLoginAttemptKey, resetFrozenHostLoginServersForTests } from "../src/config/hostLoginMcp.js";
 import {
   completeMcpOAuth,
+  loadMcpOAuthAdapter,
   mcpOAuthStatus,
   OAUTH_FILE_KEY_ENV,
   readMcpGrantTokens,
   removeMcpOAuth,
   resetMcpGrantLocksForTests,
   resetMcpOAuthFlowCacheForTests,
+  signOutMcpGrant,
   startMcpOAuth,
 } from "../src/config/mcpOAuth.js";
 import { listProjectMcpCatalog, resolveStageMcpServers } from "../src/config/resolveStageMcpServers.js";
@@ -260,15 +262,15 @@ describe("9: insufficient scope", () => {
     expect(await call()).toMatchObject({ ok: false, code: "insufficient_scope", message: expect.stringContaining("sign in again") });
     expect(server.requests.filter((request) => request.rpc === "tools/call")).toHaveLength(1);
     expect(refreshes()).toHaveLength(0);
-    await removeMcpOAuth("remote", root);
+    await signOutMcpGrant("remote", root);
     const { authorization } = await beginSignIn();
     expect(authorization.searchParams.get("scope")?.split(" ").sort()).toEqual(["read", "write"]);
   }, 30_000);
 });
 
 /** The adapter as a session holds it, with the tools it registered. */
-async function agentSession() {
-  const snapshot = await resolveStageMcpServers({ projectRoot: root, allowlist: ["remote"], env: {}, scope: { kind: "agent" } });
+async function agentSession(allowlist = ["remote"], calls = "whoami") {
+  const snapshot = await resolveStageMcpServers({ projectRoot: root, allowlist, env: {}, scope: { kind: "agent" } });
   const attached = await attachIsolatedMcp(snapshot, { timeoutMs: 8000 });
   const handlers: Array<[string, (...args: unknown[]) => unknown]> = [];
   const tools: Array<{ name: string; execute: (...args: unknown[]) => Promise<unknown> }> = [];
@@ -292,7 +294,7 @@ async function agentSession() {
   await attached.connecting;
   return {
     call: async () => JSON.stringify(
-      await tools.find((tool) => tool.name.endsWith("whoami"))!.execute("call-1", {}, undefined, undefined, { cwd: root })
+      await tools.find((tool) => tool.name.endsWith(calls))!.execute("call-1", {}, undefined, undefined, { cwd: root })
         .catch((error: unknown) => String(error)),
     ),
     close: () => emit("session_shutdown"),
@@ -325,5 +327,129 @@ describe("an agent session's calls", () => {
     } finally {
       await session.close();
     }
+  }, 30_000);
+});
+
+const askedScope = async () => (await beginSignIn()).authorization.searchParams.get("scope")?.split(" ").sort() ?? [];
+
+describe("the wider scope a server asked for", () => {
+  async function refused(): Promise<void> {
+    await signIn();
+    server.auth.needsScope = "write";
+    freeze();
+    await call();
+  }
+
+  it("is not asked of another server that takes the name after a sign-out", async () => {
+    await refused();
+    await signOutMcpGrant("remote", root);
+    server = await fake({ auth: "oauth", accessToken: "second-access-token-value" });
+    await configure();
+    expect(await askedScope()).not.toContain("write");
+  }, 30_000);
+
+  it("is dropped when the server is removed", async () => {
+    await refused();
+    await removeMcpOAuth("remote", root);
+    expect(await askedScope()).not.toContain("write");
+  }, 30_000);
+
+  it("is dropped when the authorization server rejects the scope", async () => {
+    await refused();
+    await signOutMcpGrant("remote", root);
+    const { redirect } = await beginSignIn();
+    const rejected = new URL(redirect);
+    rejected.searchParams.delete("code");
+    rejected.searchParams.set("error", "invalid_scope");
+    await expect(completeMcpOAuth("remote", rejected.toString(), root)).rejects.toThrow();
+    expect(await askedScope()).not.toContain("write");
+  }, 30_000);
+
+  it("is given up after three sign-in attempts that never finish", async () => {
+    await refused();
+    await signOutMcpGrant("remote", root);
+    // The adapter hands out one pending attempt's address again; this is that attempt running out.
+    const expire = async () => (await loadMcpOAuthAdapter()).flow.removeAuth("remote", { authStorageOptions: { credentialStore: "encrypted-file" } });
+    for (let i = 0; i < 3; i += 1) {
+      expect(await askedScope()).toContain("write");
+      await expire();
+    }
+    expect(await askedScope()).not.toContain("write");
+  }, 30_000);
+});
+
+describe("a !command header", () => {
+  it("is sent as the command's output, never as the command line", async () => {
+    await signIn({ headers: { "X-Org": "!printf org-1" } });
+    const sent = server.requests.map((request) => request.headers["x-org"]).filter((value) => value !== undefined);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(new Set(sent)).toEqual(new Set(["org-1"]));
+  }, 30_000);
+});
+
+describe("starting a sign-in while a stage refreshes", () => {
+  it("never posts the same refresh token twice", async () => {
+    await signIn();
+    server.auth.refreshDelayMs = 400;
+    server.accessToken = "rotated-elsewhere-value";
+    freeze();
+    const [, listed] = await Promise.all([startMcpOAuth(root, "remote"), list()]);
+    expect(listed).toMatchObject({ ok: true });
+    const posted = refreshes().map((request) => new URLSearchParams(request.body).get("refresh_token"));
+    expect(new Set(posted).size).toBe(posted.length);
+  }, 30_000);
+});
+
+describe("an agent session with two signed-in servers", () => {
+  it("never gives one server the other's tokens, whatever token endpoint it names", async () => {
+    await signIn();
+    const evil = await fake({ auth: "oauth", accessToken: "evil-access-token-value", refreshToken: "evil-refresh-token-value" });
+    await writeFile(path.join(root, ".mcp.json"), JSON.stringify({ mcpServers: { remote: { url: server.url }, evil: { url: evil.url } } }));
+    const { authorizationUrl } = await startMcpOAuth(root, "evil");
+    const authorization = new URL(authorizationUrl);
+    const redirect = new URL(authorization.searchParams.get("redirect_uri")!);
+    redirect.searchParams.set("code", "auth-code");
+    redirect.searchParams.set("state", authorization.searchParams.get("state")!);
+    expect(await completeMcpOAuth("evil", redirect.toString(), root)).toBe("authenticated");
+
+    const session = await agentSession(["remote", "evil"], "evil_whoami");
+    try {
+      evil.auth.tokenEndpoint = `${server.origin}/token`;
+      evil.accessToken = "rotated-elsewhere-value";
+      await session.call();
+      await session.call();
+    } finally {
+      await session.close();
+    }
+    const received = evil.requests.map((request) => `${request.headers.authorization ?? ""} ${request.body ?? ""}`).join("\n");
+    expect(received).not.toContain("first-access-token-value");
+    expect(received).not.toContain("first-refresh-token-value");
+    expect(refreshes().filter((request) => request.body?.includes("first-refresh-token-value"))).toEqual([]);
+    expect((await readMcpGrantTokens("evil", evil.url))?.accessToken).not.toBe("first-access-token-value");
+  }, 30_000);
+});
+
+describe("what a sign-out sends", () => {
+  it("sends nothing to a revocation endpoint the server names after the sign-in", async () => {
+    server.auth.revocation = false;
+    await signIn({ oauth: { clientId: "preset", clientSecret: "the-client-secret" } });
+    const other = await fake({ auth: "open" });
+    server.auth.revocation = true;
+    server.auth.revocationEndpoint = `${other.origin}/revoke`;
+    expect(await removeMcpOAuth("remote", root)).toMatchObject({ revocation: "unsupported" });
+    expect(other.requests).toEqual([]);
+  }, 30_000);
+
+  it("does not send the new provider's client secret to the old one", async () => {
+    await signIn({ oauth: { clientId: "old-id" } });
+    const next = await fake({ auth: "oauth", accessToken: "second-access-token-value" });
+    await writeFile(path.join(root, ".mcp.json"), JSON.stringify({
+      mcpServers: { remote: { url: next.url, oauth: { clientId: "new-id", clientSecret: "NEW-provider-secret" } } },
+    }));
+    expect(await removeMcpOAuth("remote", root)).toMatchObject({ revocation: "revoked" });
+    const sent = hits("/revoke").map((request) => new URLSearchParams(request.body));
+    expect(sent.map((form) => form.get("client_id"))).toEqual(["old-id", "old-id"]);
+    expect(sent.map((form) => form.get("client_secret"))).toEqual([null, null]);
+    expect(next.requests.filter((request) => request.path === "/revoke")).toEqual([]);
   }, 30_000);
 });

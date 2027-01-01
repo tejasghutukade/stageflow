@@ -17,6 +17,10 @@ export type FakeAuthBehaviour = {
   revocation: boolean;
   /** A `tools/call` is refused for lack of this scope. */
   needsScope?: string;
+  /** The token endpoint the metadata names, in place of this server's own. */
+  tokenEndpoint?: string;
+  /** The revocation endpoint the metadata names, in place of this server's own. */
+  revocationEndpoint?: string;
 };
 
 export type FakeMcpServer = {
@@ -39,7 +43,7 @@ export type FakeMcpServerOptions = {
   /** Refuses a request that does not carry this header. */
   | { auth: "header"; name: string; value: string }
   /** Refuses a request without `Authorization: Bearer <accessToken>`, and serves OAuth metadata and a token endpoint. */
-  | { auth: "oauth"; accessToken: string }
+  | { auth: "oauth"; accessToken: string; refreshToken?: string }
 );
 
 /**
@@ -79,9 +83,9 @@ export async function fakeMcpServer(options: FakeMcpServerOptions): Promise<Fake
           return json(200, {
             issuer,
             authorization_endpoint: `${origin}/authorize`,
-            token_endpoint: `${origin}/token`,
+            token_endpoint: behaviour.tokenEndpoint ?? `${origin}/token`,
             registration_endpoint: `${origin}/register`,
-            ...(behaviour.revocation ? { revocation_endpoint: `${origin}/revoke` } : {}),
+            ...(behaviour.revocation ? { revocation_endpoint: behaviour.revocationEndpoint ?? `${origin}/revoke` } : {}),
             response_types_supported: ["code"],
             grant_types_supported: ["authorization_code", "refresh_token"],
             code_challenge_methods_supported: ["S256"],
@@ -95,7 +99,7 @@ export async function fakeMcpServer(options: FakeMcpServerOptions): Promise<Fake
         if (url.pathname === "/token") {
           const form = new URLSearchParams(body);
           if (form.get("grant_type") !== "refresh_token") {
-            return json(200, { access_token: state.accessToken, refresh_token: "first-refresh-token-value", token_type: "Bearer", expires_in: 3600, scope: "read" });
+            return json(200, { access_token: state.accessToken, refresh_token: options.refreshToken ?? "first-refresh-token-value", token_type: "Bearer", expires_in: 3600, scope: "read" });
           }
           const answer = () => {
             if (behaviour.refresh !== "ok") return json(400, { error: behaviour.refresh });
