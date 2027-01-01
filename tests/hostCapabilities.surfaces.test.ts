@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
+import { MemoryHostConfigStore } from "../src/config/memoryHostConfigStore.js";
 import { loadHostConfig } from "../src/config/hostConfig.js";
 import { unavailableStageCapability } from "../src/server/hostCapabilities.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
@@ -11,6 +12,7 @@ import {
   caller,
   HOST_OWNER,
   mcpAs,
+  memoryStores,
   poll,
   project,
   resolveOwner,
@@ -109,14 +111,20 @@ async function catalog(): Promise<string> {
   return root;
 }
 
-async function running(options: { timers?: MemoryTimerStore; agents?: MemoryAgentStore; root?: string } = {}) {
+async function running(options: { timers?: MemoryTimerStore; agents?: MemoryAgentStore; root?: string; connections?: string } = {}) {
   vi.stubEnv("STAGEFLOW_MCP_STATELESS", "1");
   const root = options.root ?? (await catalog());
   const timers = options.timers ?? new MemoryTimerStore();
-  const host = await startHost(root, options.agents ?? new MemoryAgentStore(), timers, { resolveOwner });
+  const agents = options.agents ?? new MemoryAgentStore();
+  const config = new MemoryHostConfigStore();
+  if (options.connections !== undefined) await config.put(HOST_OWNER, "connections", options.connections, { expected: undefined });
+  const host = await startHost(root, agents, timers, {
+    resolveOwner,
+    ...(options.connections !== undefined ? { stores: { ...memoryStores(await project("sf-surfaces-ws-"), agents, timers), config } } : {}),
+  });
   const call = caller(host, HOST_OWNER);
   expect((await call("POST", "/api/projects", { project_root: root })).status).toBe(200);
-  return { host, root, call, timers };
+  return { host, root, call, timers, config };
 }
 
 const trigger = (id: string, source: string, config: Record<string, unknown> = {}, match?: Record<string, unknown>) => ({
@@ -272,6 +280,33 @@ describe("surface capabilities", () => {
     expect(await url()).toBeNull();
     vi.stubEnv(DISABLED, "");
     expect(await url()).toBe(saved);
+  });
+
+  it("public_inbound refuses newly supplying a connection's webhook secret over the API and MCP", async () => {
+    vi.stubEnv(DISABLED, "public_inbound");
+    vi.stubEnv("SLACK_BOT", "xoxb-test");
+    vi.stubEnv("MAIL_KEY", "am-test");
+    // Disabled connections are edited without a live check.
+    const yaml =
+      "version: 1\nconnections:\n  - id: chat\n    provider: slack\n    enabled: false\n    config: {}\n    secrets: { botToken: env:SLACK_BOT }\n" +
+      "  - id: mail\n    provider: agentmail\n    enabled: false\n    config: { inbox: a@agentmail.to }\n    secrets: { apiKey: env:MAIL_KEY }\n";
+    const { host, call, config } = await running({ connections: yaml });
+
+    for (const provider of ["slack", "telegram"]) {
+      const body = { provider, id: `new-${provider}`, secrets: { botToken: "t", inboundSecret: "s" } };
+      expect(await call("POST", "/api/connections", body), provider).toMatchObject(refused("public_inbound"));
+      expect(await mcpAs(host, HOST_OWNER, "save_connection", { mode: "create", ...body }), provider).toMatchObject(toolRefused("public_inbound"));
+    }
+    const patch = { secrets: { inboundSecret: "s" } };
+    expect(await call("PATCH", "/api/connections/chat", patch)).toMatchObject(refused("public_inbound"));
+    expect(await mcpAs(host, HOST_OWNER, "save_connection", { mode: "update", id: "chat", ...patch })).toMatchObject(toolRefused("public_inbound"));
+    expect(await config.get(HOST_OWNER, "connections")).toBe(yaml);
+
+    // Everything else about the connection can still be saved, as can AgentMail's unused field.
+    const renamed = await call("PATCH", "/api/connections/chat", { displayName: "Team chat", secrets: { botToken: "xoxb-new" } });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    const mail = await call("PATCH", "/api/connections/mail", patch);
+    expect(mail.status, JSON.stringify(mail.body)).toBe(200);
   });
 
   it("a Host started with a2a and channel_connections off opens neither and leaves their files alone", async () => {

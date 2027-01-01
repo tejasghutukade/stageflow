@@ -1,12 +1,13 @@
 import { Effect } from "effect";
 import { z } from "zod";
+import { CapabilityDisabledError, isCapabilityDisabledByHost } from "../server/hostCapabilities.js";
 import { runEffect } from "../effect/runEffect.js";
 import { parseConnectionsYaml } from "./config.js";
 import { addConnectionYaml, removeConnectionYaml, toYamlEntry, updateConnectionYaml, type ConnectionPatch } from "./configWriter.js";
 import { ConnectionEdits, type ConnectionEdit } from "./connectionEdits.js";
 import { CHANNEL_ERROR_INFO } from "./errorInfo.js";
 import { ChannelError, type ChannelErrorCode } from "./errors.js";
-import { channelProviders } from "./providers.js";
+import { channelProviders, WEBHOOK_CHANNEL_PROVIDERS } from "./providers.js";
 import { ChannelHealthMonitor, type ChannelHealthOptions } from "./health.js";
 import { createChannelHost, type ChannelHost } from "./host.js";
 import { ChannelRegistry, defaultSecretStore, sealed } from "./registry.js";
@@ -77,6 +78,13 @@ const updateSchema = z.object({
   config: z.record(z.string(), z.unknown()).optional(),
   secrets: secretsInput.optional(),
 }).strict();
+
+/** A webhook secret's only use is receiving `/api/agent-inbound/*`, which `public_inbound` refuses. */
+function assertWebhookSecretOffered(provider: string, secrets: Record<string, string>): void {
+  if (secrets.inboundSecret !== undefined && WEBHOOK_CHANNEL_PROVIDERS.has(provider) && isCapabilityDisabledByHost("public_inbound")) {
+    throw new CapabilityDisabledError("public_inbound");
+  }
+}
 
 const limits = (): ChannelListing["limits"] => ({ channelsPerStage: stageChannelLimit() });
 const invalid = (field?: string): ChannelError => new ChannelError("CHANNEL_INVALID_INPUT", false, field ? { field } : undefined);
@@ -298,6 +306,7 @@ export function startChannelService(
       return serialized(() => runChannelPromise(async () => {
         await ready();
         const parsed = parseCreate(input);
+        assertWebhookSecretOffered(parsed.provider, parsed.secrets);
         const registry = requireHost().registry;
         const provider = registry.providerById(parsed.provider);
         const id = parsed.id ?? uniqueId(parsed.provider, candidate => registry.hasConnection(candidate));
@@ -349,6 +358,7 @@ export function startChannelService(
         const allowed = new Set([...provider.secrets.required, ...(provider.secrets.optional ?? [])]);
         const secrets = parsed.data.secrets ?? {};
         for (const field of Object.keys(secrets)) if (!allowed.has(field)) throw invalid(field);
+        assertWebhookSecretOffered(current.provider, secrets);
         const refs = secretRefs(`connection.${id}`, secrets);
         if (Object.keys(refs).length) patch.secrets = refs;
         await runEffect(applyConnectionEdit(edits, {

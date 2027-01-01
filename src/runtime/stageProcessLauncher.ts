@@ -43,6 +43,7 @@ import type { StageBuiltinToolName } from "../tools/stageToolNames.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { createEmailHost, emailWorkerEnvironment, stageEmail, validateStageEmailAccounts, type EmailHost } from "../email/host.js";
 import { ChannelError } from "../channels/errors.js";
+import { isCapabilityDisabledByHost } from "../server/hostCapabilities.js";
 import { channelFault, channelsWorkerEnvironment, createChannelHost, stageChannels, validateStageChannelConnections, type ChannelHost, type ChannelSendInput } from "../channels/host.js";
 import { MemoryError, memoryHostFor } from "../memory/host.js";
 import { isMemoryVerb, runMemoryRequest } from "../memory/access.js";
@@ -649,7 +650,10 @@ export class StageProcessLauncher {
       if (input.stage?.email?.length) validateStageEmailAccounts(await accounts.open(), input.stage);
       else await accounts.open();
       const channelHost = this.channelHostForCwd(cwd, input.owner);
-      if (input.stage?.channels?.length) validateStageChannelConnections(await channelHost.open(), input.stage);
+      // With connections off no stage has channels. The file is read only for the variable names the worker must not
+      // get, so one that does not load fails no stage.
+      if (isCapabilityDisabledByHost("channel_connections")) await channelHost.open().catch(() => undefined);
+      else if (input.stage?.channels?.length) validateStageChannelConnections(await channelHost.open(), input.stage);
       else await channelHost.open();
     } catch (error) {
       if (error instanceof EmailError || error instanceof ChannelError) return error.code;

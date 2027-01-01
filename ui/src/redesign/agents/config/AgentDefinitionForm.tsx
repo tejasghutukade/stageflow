@@ -260,6 +260,7 @@ export function AgentDefinitionForm({
   const browserSessions = !disabledByHost(useHostInfo(), "browser_sessions");
   const webChatOn = useCapability("public_inbound");
   const channelsOn = useCapability("channel_connections");
+  const evalsOn = useCapability("evals");
   const editable = mode !== "view" && onChange !== undefined;
   const full = mode !== "create";
   const markChanges = mode === "edit" && saved != null;
@@ -887,7 +888,7 @@ export function AgentDefinitionForm({
       {/* ---------- guardrails and evals ---------- */}
       {full ? (
         <Section id="evals">
-          <SectionHeading>Guardrails and evals</SectionHeading>
+          <SectionHeading>{evalsOn ? "Guardrails and evals" : "Guardrails"}</SectionHeading>
           <div className="flex flex-col gap-2 rounded-lg border border-[var(--sf-hairline)] px-3.5 py-3">
             <div className="flex items-center gap-2.5">
               <LuShield aria-hidden className="size-3.5 shrink-0 text-[#f472b6]" />
@@ -906,20 +907,22 @@ export function AgentDefinitionForm({
             />
             <FieldMessages {...at("guardrails")} />
           </div>
-          <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--sf-hairline)] px-3.5 py-3">
-            <div className="flex items-center gap-2.5">
-              <LuShield aria-hidden className="size-3.5 shrink-0 text-[#f472b6]" />
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[13px] leading-normal text-[var(--sf-text-1)]">Groundedness eval</span>
-                <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">After a reply that used tools, a judge scores how well the tool results support it (0–1).</span>
+          {evalsOn ? (
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--sf-hairline)] px-3.5 py-3">
+              <div className="flex items-center gap-2.5">
+                <LuShield aria-hidden className="size-3.5 shrink-0 text-[#f472b6]" />
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[13px] leading-normal text-[var(--sf-text-1)]">Groundedness eval</span>
+                  <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">After a reply that used tools, a judge scores how well the tool results support it (0–1).</span>
+                </div>
               </div>
+              <Toggle
+                on={def.evals.groundedness}
+                label="Groundedness eval"
+                onChange={update ? (groundedness) => update({ ...def, evals: { ...def.evals, groundedness } }) : undefined}
+              />
             </div>
-            <Toggle
-              on={def.evals.groundedness}
-              label="Groundedness eval"
-              onChange={update ? (groundedness) => update({ ...def, evals: { ...def.evals, groundedness } }) : undefined}
-            />
-          </div>
+          ) : null}
         </Section>
       ) : null}
 

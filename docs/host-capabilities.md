@@ -19,10 +19,10 @@ A Host reports which features it offers as a list of capabilities. A Host operat
 | `usage_data` | The product telemetry question and settings (`/api/telemetry*`) | yes |
 | `skill_install` | `POST /api/skills/install` and `/api/skills/:name/doctor`, which run code on the Host | yes |
 | `channel_connections` | Connections (`/api/connections*`, the four `*_connection` tools, `validate` with `kind: connection_recipient`), agent channels and agent webhooks | yes |
-| `evals` | Evals and datasets (`/api/evals*`, `/api/datasets*`, `/api/eval-runs*`, `/api/eval-compare`, `/api/eval-engine`, every eval tool, `validate` with `kind: eval`) | yes |
+| `evals` | Evals and datasets (`/api/evals*`, `/api/datasets*`, `/api/eval-runs*`, `/api/eval-compare`, `/api/eval-engine`, every eval tool, `validate` with `kind: eval`) and an agent's groundedness eval | yes |
 | `consumer_identity` | Consumer identity (`/api/identity*`) and the web chat admission routes (`admission`, `oidc/*`, `step-up` under `/api/public/chat/<slug>/`) | yes |
 | `a2a` | A2A: `/api/a2a*`, `/a2a`, `/a2a-owners/*`, `/.well-known/agent-card.json`, publications | yes |
-| `public_inbound` | What needs the Host to be reachable from outside: webhook triggers (`/api/triggers/<id>/webhook`), agent webhooks (`/api/agent-inbound/*`), public web chat (`/api/public/chat/*`) and saving those settings | yes |
+| `public_inbound` | What needs the Host to be reachable from outside: webhook triggers (`/api/triggers/<id>/webhook`), agent webhooks (`/api/agent-inbound/*`), public web chat (`/api/public/chat/*`) and saving those settings, including a Slack or Telegram connection's webhook secret (`inboundSecret`) | yes |
 | `github_polling` | The GitHub pull request event source (`github.*` triggers) | yes |
 
 Each entry is `{ id, available, reason? }`. `reason` is `disabled_by_host` when the operator switched the capability off and `not_configured` when the Host is not set up for it.
@@ -40,9 +40,13 @@ The value is a comma-separated list of the ids marked "yes" above. An unknown id
 Switching a capability off deletes nothing. Connections, evals and datasets, identity settings, the A2A configuration, agents' `channel` and `web_chat` blocks and trigger files stay as they are, run nothing, and work again once the capability is back on.
 
 - A saved webhook, GitHub or email trigger is still listed, with `adapter_status` `{ "state": "inactive", "capability": "<id>" }`. Firing it, enabling it, creating one and changing another trigger into one answer `capability_disabled`. Switching it off (`enabled: false`) is allowed.
-- The Host does not poll GitHub, open an A2A endpoint, read a connection or open consumer identity for a capability that was off when it started.
+- The Host does not poll GitHub, open an A2A endpoint, read a connection or open consumer identity for a capability that was off when it started. The one exception: before starting a stage worker it reads `connections.yaml` for the names of its `env:` variables, to keep them out of the worker's environment. It reads no secret, and a file that does not load fails no stage.
 - A GitHub trigger keeps its poll position, so the first poll after `github_polling` comes back picks up activity from the time it was off.
 - `save_agent` and `/api/agents` refuse to newly give an agent a channel (`channel_connections`) or web chat (`public_inbound`). An agent that already has one can still be edited, and its `webChatUrl` is `null` while `public_inbound` is off.
+- With `public_inbound` off, creating or updating a Slack or Telegram connection with a new `inboundSecret` answers `capability_disabled`. A saved one is kept.
+- With `channel_connections` off, a preflight (`validate` with `preflight: true`, `sf doctor`, starting a published pipeline) reports each connection a stage uses as `capability_disabled` and checks none.
+- With `evals` off, an agent's `evals.groundedness` is kept and scores nothing.
+- With `evals` or `channel_connections` off, the Guide shows no eval or connection card.
 - With `consumer_identity` off, whatever needs a verified person is refused, as on a Host with no identity set up.
 
 ## Reading the list

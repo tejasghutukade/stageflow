@@ -3555,6 +3555,8 @@ export class RunManager {
             reason: squashed.message,
             status: 400,
             code: squashed.code as StartFailureCode,
+            // Only the channel check reports it.
+            ...(squashed.code === "capability_disabled" ? { capability: "channel_connections" } : {}),
           };
         }
         if (squashed instanceof Error) {

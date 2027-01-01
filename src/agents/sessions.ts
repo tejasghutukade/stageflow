@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { isCapabilityDisabledByHost } from "../server/hostCapabilities.js";
 import type { AgentDefinition } from "../config/loadAgent.js";
 import { assertDelegateAllowed } from "./delegate.js";
 import { AgentError, isAgentError } from "./errors.js";
@@ -684,7 +685,7 @@ export class AgentConversation {
     skip: boolean,
   ): Promise<Array<{ metric: string; score: number }>> {
     const { backend, service } = this.options;
-    if (skip || !definition.evals.groundedness || !backend.judge || result.toolOutputs.length === 0 || !result.text.trim()) return [];
+    if (skip || isCapabilityDisabledByHost("evals") || !definition.evals.groundedness || !backend.judge || result.toolOutputs.length === 0 || !result.text.trim()) return [];
     const startedAt = new Date();
     try {
       const raw = await backend.judge({ projectRoot, definition, prompt: GROUNDEDNESS_PROMPT(result.text, result.toolOutputs), signal });

@@ -116,6 +116,18 @@ describe("surface capabilities in the console", () => {
     expect(view.textContent).toContain("Schedule");
   });
 
+  it("drops the agent form's groundedness eval and keeps block patterns with evals off", async () => {
+    const form = () => createElement(AgentDefinitionForm, { mode: "edit", definition: defaultDefinition(), onChange: () => undefined, issues: [], warnings: [], options: {} });
+    off();
+    const view = await render(form());
+    expect(view.textContent).toContain("Groundedness eval");
+    expect(view.textContent).toContain("Guardrails and evals");
+    await act(async () => off("evals"));
+    expect(view.textContent).not.toContain("Groundedness eval");
+    expect(view.textContent).not.toContain("Guardrails and evals");
+    expect(view.textContent).toContain("Block replies that match");
+  });
+
   it("asks for no eval runs with evals off", async () => {
     off("evals");
     await render(createElement("div", null, createElement(StageRunEvalBanner, { runId: "r" }), createElement(AgentSessionEvalBanner, { sessionId: "s", source: "eval" })));

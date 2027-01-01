@@ -53,7 +53,8 @@ export type PreflightItem = {
     | "needs_auth"
     | "insufficient_scope"
     | "connect_failed"
-    | "channel_check_failed";
+    | "channel_check_failed"
+    | "capability_disabled";
   tool?: string;
   required?: string;
   found?: string;

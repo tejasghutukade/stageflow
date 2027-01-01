@@ -217,6 +217,20 @@ describe("telemetry and evals", () => {
     expect(judge.mock.calls[0]![0].prompt).toContain("facts");
   });
 
+  it("does not call the judge with evals off", async () => {
+    vi.stubEnv("STAGEFLOW_DISABLED_CAPABILITIES", "evals");
+    try {
+      const { service, project } = await setup({ helper: { tools: { builtin: ["read"] }, evals: { groundedness: true } } });
+      const judge = vi.fn().mockResolvedValue("0.8");
+      const backend = scriptedBackend(async (_m, ctx) => `answer from ${(await ctx.tool("read", { path: "a" }, () => "facts")).output}`, undefined, { judge });
+      const detail = await new AgentChatController({ service, backend }).send({ projectRoot: project, agentId: "helper", text: "q" });
+      expect(judge).not.toHaveBeenCalled();
+      expect(detail.evalScores).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not score a reply that used no tools", async () => {
     const { service, project } = await setup({ helper: { evals: { groundedness: true } } });
     const judge = vi.fn();

@@ -7,6 +7,7 @@ import { SlidingWindowLimiter } from "../../util/slidingWindowLimiter.js";
 import type { AgentChatController } from "../chatTurn.js";
 import type { AgentService } from "../service.js";
 import type { AgentInboundMessage } from "./port.js";
+import { WEBHOOK_CHANNEL_PROVIDERS } from "../../channels/providers.js";
 import { parseSlackInbound, verifySlackSignature } from "./slack.js";
 import { parseTelegramInbound, verifyTelegramSecret } from "./telegram.js";
 
@@ -37,7 +38,6 @@ const MAX_REPLY_CHARS = 3500;
 const SENDER_LIMIT_PER_MINUTE = 20;
 
 /** Providers that reach an agent by webhook. AgentMail and iMessage are listened to instead (a stream the Host opens). */
-const WEBHOOK_PROVIDERS = new Set(["slack", "telegram"]);
 
 /**
  * Receives provider webhooks for agents. A request is accepted only when the connection has an
@@ -74,7 +74,7 @@ export class AgentInboundRouter {
 
   async handle(connectionId: string, headers: Headers, rawBody: string): Promise<InboundResponse> {
     const connection = await this.options.connections.find(connectionId);
-    if (!connection || connection.secret === undefined || !WEBHOOK_PROVIDERS.has(connection.provider)) return { status: 404 };
+    if (!connection || connection.secret === undefined || !WEBHOOK_CHANNEL_PROVIDERS.has(connection.provider)) return { status: 404 };
     const verified = this.verify(connection.provider, connection.secret, connectionId, headers, rawBody);
     if (!verified) return { status: 401 };
 

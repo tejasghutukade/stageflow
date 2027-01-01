@@ -43,6 +43,7 @@ function EditView({ initial, onReload }: { initial: AgentDetail & { definition: 
   const validation = useDefinitionValidation(draft);
   const spy = useSectionSpy(EDIT_SECTIONS);
   const webChatOn = useCapability("public_inbound");
+  const evalsOn = useCapability("evals");
   const agent = detail.agent;
 
   const labels = useMemo(() => changedFields(saved, draft), [saved, draft]);
@@ -198,7 +199,7 @@ function EditView({ initial, onReload }: { initial: AgentDetail & { definition: 
                   spy.active === section.id ? "bg-[var(--sf-raised)] font-medium text-[var(--sf-text-1)]" : "text-[var(--sf-text-2)] hover:text-[var(--sf-text-1)]"
                 }`}
               >
-                {section.label}
+                {!evalsOn && section.id === "evals" ? "Guardrails" : section.label}
                 {sections.has(section.id) ? <ChangedDot /> : null}
               </button>
             ))}
