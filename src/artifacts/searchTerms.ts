@@ -27,3 +27,33 @@ export function artifactSearchTerms(raw: string): string[] {
   }
   return terms;
 }
+
+/** What a full-text token is made of; everything else, `_` included, separates tokens. */
+const TOKEN_RE = /[\p{L}\p{M}\p{N}\p{Co}]+/gu;
+
+/** The words of a text as the SQLite index compares them: lowercased, with Latin accents removed. */
+function searchTokens(text: string): string[] {
+  const folded = text.normalize("NFD").replace(/(\p{Script=Latin})\p{M}+/gu, "$1").toLowerCase();
+  return folded.match(TOKEN_RE) ?? [];
+}
+
+/**
+ * Whether every term matches a whole word of some field, the last term also as a prefix. A term of
+ * several words (`a_b`) matches them next to each other in one field.
+ */
+export function artifactSearchTextMatches(fields: readonly string[], terms: readonly string[]): boolean {
+  const words = fields.map(searchTokens);
+  return terms.every((term, index) => {
+    const wanted = searchTokens(term);
+    const prefix = index === terms.length - 1;
+    const last = wanted.length - 1;
+    return words.some((field) =>
+      field.some((_, start) =>
+        wanted.every((want, offset) => {
+          const word = field[start + offset];
+          return word !== undefined && (prefix && offset === last ? word.startsWith(want) : word === want);
+        }),
+      ),
+    );
+  });
+}
