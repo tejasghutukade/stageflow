@@ -930,8 +930,9 @@ export async function startMcpOAuth(
     return await withMcpGrantLock(name, async () => {
       await rememberMcpRefreshToken(name, url);
       const started = await flow.startAuth(name, url, definition, STORAGE);
-      // No address to open: client credentials made a new grant with no sign-in, so any record is of an older one.
-      if (started.authorizationUrl === "") removeIfPresent(signInBindingPath(name));
+      // Client credentials make a new grant with no sign-in, so any record is of an older one. No address to open
+      // also means a silent refresh of a sign-in, whose record stays.
+      if (oauth.grantType === "client_credentials") removeIfPresent(signInBindingPath(name));
       return started;
     });
   } catch (err) {

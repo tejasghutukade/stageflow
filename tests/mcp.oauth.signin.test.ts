@@ -197,6 +197,12 @@ describe("5: sign out", () => {
     expect(await mcpOAuthStatus("remote")).toBe("not_authenticated");
   }, 30_000);
 
+  it("still revokes after Sign in is pressed on a live sign-in", async () => {
+    await signIn();
+    expect(await startMcpOAuth(root, "remote")).toEqual({ authorizationUrl: "" });
+    expect(await removeMcpOAuth("remote", root)).toMatchObject({ revocation: "revoked" });
+  });
+
   it("says to remove access at the provider when there is no revocation endpoint", async () => {
     server.auth.revocation = false;
     await signIn();
