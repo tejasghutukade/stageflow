@@ -83,7 +83,7 @@ describe("runWorkshopChatTurn", () => {
   it("applies the proposed stage immediately, returns an undo card, and honors the session model", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      const created = createWorkshopSession(storeRoot, { id: "sess-1" });
+      const created = await createWorkshopSession(storeRoot, { id: "sess-1" });
       const { host, registry, pin } = openWorkshopRegistry([{ type: "propose_stage" }]);
       const draft = emptyDraftPackage("demo");
       const result = await runWorkshopChatTurn({
@@ -115,7 +115,7 @@ describe("runWorkshopChatTurn", () => {
   ])("resolves the turn model from $name", async ({ settingsDefault, expected }) => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-model" });
+      await createWorkshopSession(storeRoot, { id: "sess-model" });
       const { host, registry, pin } = openWorkshopRegistry([{ type: "echo" }]);
       const result = await runWorkshopChatTurn({
         sessionId: "sess-model",
@@ -136,7 +136,7 @@ describe("runWorkshopChatTurn", () => {
   it("reuses the same host session across two turns with the same sessionId", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-multi" });
+      await createWorkshopSession(storeRoot, { id: "sess-multi" });
       const { host, registry, pin } = openWorkshopRegistry([
         { type: "propose_stage" },
         { type: "echo" },
@@ -170,7 +170,7 @@ describe("runWorkshopChatTurn", () => {
       // Host session retained prior mutation context; draft rebound from client.
       expect(second.draft.pipeline.stages.length).toBe(1);
 
-      const stored = getWorkshopSession(storeRoot, "sess-multi");
+      const stored = await getWorkshopSession(storeRoot, "sess-multi");
       expect(stored.title).toBe("intake form review");
       expect(stored.transcript.filter((m) => m.role === "user")).toHaveLength(
         2,
@@ -202,7 +202,7 @@ describe("runWorkshopChatTurn", () => {
   it("rebinds the client-posted draft each turn", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-rebind" });
+      await createWorkshopSession(storeRoot, { id: "sess-rebind" });
       const { host, registry, pin } = openWorkshopRegistry([
         { type: "propose_stage" },
         { type: "echo" },
@@ -239,7 +239,7 @@ describe("runWorkshopChatTurn", () => {
   it("rejects mid-stream undo without rebinding a stale draft", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-inflight-undo" });
+      await createWorkshopSession(storeRoot, { id: "sess-inflight-undo" });
       let releaseSend!: () => void;
       const sendGate = new Promise<void>((resolve) => {
         releaseSend = resolve;
@@ -311,7 +311,7 @@ describe("runWorkshopChatTurn", () => {
   it("abortTurn interrupts the in-flight prompt", async () => {
       await withIsolatedHome(async () => {
         const storeRoot = resolveWorkshopSessionStoreRoot();
-        createWorkshopSession(storeRoot, { id: "sess-abort" });
+        await createWorkshopSession(storeRoot, { id: "sess-abort" });
         let releaseSend!: () => void;
         const sendGate = new Promise<void>((resolve) => {
           releaseSend = resolve;
@@ -361,16 +361,16 @@ describe("runWorkshopChatTurn", () => {
   it("a focus during an in-flight turn moves the pin and host onto B with the pointer", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-focus-inflight" });
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopSession(storeRoot, { id: "sess-focus-inflight" });
+      await createWorkshopBuild(storeRoot, {
         id: "build-a",
         draft: emptyDraftPackage("alpha"),
       });
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopBuild(storeRoot, {
         id: "build-b",
         draft: emptyDraftPackage("beta"),
       });
-      updateWorkshopSessionActiveBuildId(storeRoot, "sess-focus-inflight", "build-a");
+      await updateWorkshopSessionActiveBuildId(storeRoot, "sess-focus-inflight", "build-a");
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -411,7 +411,7 @@ describe("runWorkshopChatTurn", () => {
       );
       expect(hostDuring.pipeline.id).toBe("alpha");
       expect(registry.getPinnedBuildId("sess-focus-inflight")).toBe("build-a");
-      const focus = pin.focusWorkshopBuildPointer({
+      const focus = await pin.focusWorkshopBuildPointer({
         sessionId: "sess-focus-inflight",
         buildId: "build-b",
         registry,
@@ -429,25 +429,25 @@ describe("runWorkshopChatTurn", () => {
       expect(result.buildId).toBe("build-b");
       expect(result.draft.pipeline.id).toBe("beta-edited");
       expect(pointerFrames).toEqual(["build-b"]);
-      expect(getWorkshopSession(storeRoot, "sess-focus-inflight").activeBuildId).toBe(
+      expect((await getWorkshopSession(storeRoot, "sess-focus-inflight")).activeBuildId).toBe(
         "build-b",
       );
-      expect(getWorkshopBuild(storeRoot, "build-a").draft.pipeline.id).toBe("alpha");
-      expect(getWorkshopBuild(storeRoot, "build-a").draft.pipeline.stages).toEqual([]);
-      expect(getWorkshopBuild(storeRoot, "build-b").draft.pipeline.id).toBe("beta-edited");
-      expect(getWorkshopBuild(storeRoot, "build-b").draft.pipeline.stages).toEqual([]);
+      expect((await getWorkshopBuild(storeRoot, "build-a")).draft.pipeline.id).toBe("alpha");
+      expect((await getWorkshopBuild(storeRoot, "build-a")).draft.pipeline.stages).toEqual([]);
+      expect((await getWorkshopBuild(storeRoot, "build-b")).draft.pipeline.id).toBe("beta-edited");
+      expect((await getWorkshopBuild(storeRoot, "build-b")).draft.pipeline.stages).toEqual([]);
     });
   });
 
   it("stop names the pinned build id", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-stop-pin" });
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopSession(storeRoot, { id: "sess-stop-pin" });
+      await createWorkshopBuild(storeRoot, {
         id: "build-stop",
         draft: emptyDraftPackage("alpha"),
       });
-      updateWorkshopSessionActiveBuildId(storeRoot, "sess-stop-pin", "build-stop");
+      await updateWorkshopSessionActiveBuildId(storeRoot, "sess-stop-pin", "build-stop");
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -501,15 +501,15 @@ describe("runWorkshopChatTurn", () => {
           pipelineFilename: "tied-pipe.pipeline.yaml",
         });
         expect(createdFile.ok).toBe(true);
-        createWorkshopSession(storeRoot, { id: "sess-tied-save" });
+        await createWorkshopSession(storeRoot, { id: "sess-tied-save" });
         const edited = savableDraft("tied-pipe", "from the pinned build");
-        createWorkshopBuild(storeRoot, {
+        await createWorkshopBuild(storeRoot, {
           id: "build-tied",
           draft: edited,
           projectRoot: repo.root,
           relativePath: "pipelines/tied-pipe.pipeline.yaml",
         });
-        updateWorkshopSessionActiveBuildId(
+        await updateWorkshopSessionActiveBuildId(
           storeRoot,
           "sess-tied-save",
           "build-tied",
@@ -557,7 +557,7 @@ describe("runWorkshopChatTurn", () => {
             "utf8",
           ),
         ).rejects.toThrow();
-        const stored = getWorkshopBuild(storeRoot, "build-tied");
+        const stored = await getWorkshopBuild(storeRoot, "build-tied");
         expect(stored.id).toBe("build-tied");
         expect(stored.projectRoot).toBe(repo.root);
         expect(stored.relativePath).toBe("pipelines/tied-pipe.pipeline.yaml");
@@ -570,12 +570,12 @@ describe("runWorkshopChatTurn", () => {
   it("save on an untitled build with no operator destination writes to workspace", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-untitled-save" });
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopSession(storeRoot, { id: "sess-untitled-save" });
+      await createWorkshopBuild(storeRoot, {
         id: "build-untitled",
         draft: savableDraft("untitled-pipe"),
       });
-      updateWorkshopSessionActiveBuildId(
+      await updateWorkshopSessionActiveBuildId(
         storeRoot,
         "sess-untitled-save",
         "build-untitled",
@@ -595,7 +595,7 @@ describe("runWorkshopChatTurn", () => {
       expect(tool?.type).toBe("tool_result");
       if (tool?.type !== "tool_result") return;
       expect(tool.result.ok).toBe(true);
-      const stored = getWorkshopBuild(storeRoot, "build-untitled");
+      const stored = await getWorkshopBuild(storeRoot, "build-untitled");
       expect(stored.id).toBe("build-untitled");
       expect(stored.projectRoot).toBeTruthy();
       expect(stored.relativePath).toMatch(/untitled-pipe\.pipeline\.yaml$/);
@@ -608,12 +608,12 @@ describe("runWorkshopChatTurn", () => {
       await withIsolatedHome(async () => {
         const storeRoot = resolveWorkshopSessionStoreRoot();
         await mkdir(path.join(repo.root, "pipelines"), { recursive: true });
-        createWorkshopSession(storeRoot, { id: "sess-save-dest" });
-        createWorkshopBuild(storeRoot, {
+        await createWorkshopSession(storeRoot, { id: "sess-save-dest" });
+        await createWorkshopBuild(storeRoot, {
           id: "build-save",
           draft: savableDraft("saved-new"),
         });
-        updateWorkshopSessionActiveBuildId(storeRoot, "sess-save-dest", "build-save");
+        await updateWorkshopSessionActiveBuildId(storeRoot, "sess-save-dest", "build-save");
         const { host, registry } = openWorkshopRegistry({
           projectRoot: repo.root,
           script: [
@@ -636,7 +636,7 @@ describe("runWorkshopChatTurn", () => {
         expect(tool?.type).toBe("tool_result");
         if (tool?.type !== "tool_result") return;
         expect(tool.result.ok).toBe(true);
-        const stored = getWorkshopBuild(storeRoot, "build-save");
+        const stored = await getWorkshopBuild(storeRoot, "build-save");
         expect(stored.id).toBe("build-save");
         expect(stored.projectRoot).toBe(path.resolve(repo.root));
         expect(stored.relativePath).toBe("pipelines/saved-new.pipeline.yaml");
@@ -656,12 +656,12 @@ describe("runWorkshopChatTurn", () => {
     try {
       await withIsolatedHome(async () => {
         const storeRoot = resolveWorkshopSessionStoreRoot();
-        createWorkshopSession(storeRoot, { id: "sess-save-root" });
-        createWorkshopBuild(storeRoot, {
+        await createWorkshopSession(storeRoot, { id: "sess-save-root" });
+        await createWorkshopBuild(storeRoot, {
           id: "build-chat-root",
           draft: savableDraft("chat-save-root"),
         });
-        updateWorkshopSessionActiveBuildId(
+        await updateWorkshopSessionActiveBuildId(
           storeRoot,
           "sess-save-root",
           "build-chat-root",
@@ -692,7 +692,7 @@ describe("runWorkshopChatTurn", () => {
           "utf8",
         );
         expect(yaml).toContain("id: chat-save-root");
-        const stored = getWorkshopBuild(storeRoot, "build-chat-root");
+        const stored = await getWorkshopBuild(storeRoot, "build-chat-root");
         expect(stored.projectRoot).toBe(path.resolve(repo.root));
       });
     } finally {
@@ -703,13 +703,13 @@ describe("runWorkshopChatTurn", () => {
   it("after a create on an unlinked turn, a later edit persists on the new build", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-create" });
+      await createWorkshopSession(storeRoot, { id: "sess-create" });
       const pointerFrames: Array<{ buildId: string; draftId: string }> = [];
       const pin = new WorkshopPinCoordinator();
       let registry!: WorkshopChatSessionRegistry;
       const model: OperatorAgentModel = {
         async complete({ tools, profile }) {
-          const build = pin.pinWorkshopBuildOnCreate({
+          const build = await pin.pinWorkshopBuildOnCreate({
             sessionId: "sess-create",
             draft: emptyDraftPackage("fresh"),
             registry,
@@ -746,14 +746,14 @@ describe("runWorkshopChatTurn", () => {
       ]);
       expect(result.buildId).toBeTruthy();
       expect(result.draft.pipeline.id).toBe("renamed");
-      const stored = getWorkshopBuild(storeRoot, result.buildId!);
+      const stored = await getWorkshopBuild(storeRoot, result.buildId!);
       expect(stored.id).toBe(result.buildId);
       expect(stored.draft.pipeline.id).toBe("renamed");
       expect(stored.projectRoot).toBeNull();
-      expect(getWorkshopSession(storeRoot, "sess-create").activeBuildId).toBe(
+      expect((await getWorkshopSession(storeRoot, "sess-create")).activeBuildId).toBe(
         result.buildId,
       );
-      expect(listWorkshopBuilds(storeRoot)).toHaveLength(1);
+      expect(await listWorkshopBuilds(storeRoot)).toHaveLength(1);
     });
   });
 });
@@ -762,7 +762,7 @@ describe("workshop chat stream frames", () => {
   it("characterization: post-hoc path chunks assistant text only after a completed turn", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-stream" });
+      await createWorkshopSession(storeRoot, { id: "sess-stream" });
       const { host, registry, pin } = openWorkshopRegistry([{ type: "echo" }]);
       const result = await runWorkshopChatTurn({
         sessionId: "sess-stream",
@@ -791,7 +791,7 @@ describe("workshop chat stream frames", () => {
   it("forwards mid-turn onDelta callbacks before the turn resolves", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-mid-delta" });
+      await createWorkshopSession(storeRoot, { id: "sess-mid-delta" });
       const deltas: string[] = [];
       let completeResolved = false;
       const model: OperatorAgentModel = {
@@ -834,7 +834,7 @@ describe("workshop chat stream frames", () => {
   it("tool-only / empty-text turn yields events without inventing Done.", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-tool-only" });
+      await createWorkshopSession(storeRoot, { id: "sess-tool-only" });
       const deltas: string[] = [];
       const model: OperatorAgentModel = {
         async complete({ tools }) {

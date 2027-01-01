@@ -13,6 +13,7 @@ import {
   setGuideThreadModel,
 } from "../guide/threadStore.js";
 import type { OperatorAgentHost } from "../operatorAgent/index.js";
+import type { Drafts } from "../drafts/drafts.js";
 import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
@@ -67,6 +68,7 @@ export async function handleGuideRoutes(
   guideChat: GuideChat,
   res: ServerResponse,
   json: Json,
+  drafts?: Drafts,
 ): Promise<boolean> {
   const root = pathname === "/api/guide";
   const threads = pathname === "/api/guide/threads";
@@ -81,7 +83,7 @@ export async function handleGuideRoutes(
   }
   if (threads && method === "GET") {
     json(res, 200, {
-      threads: listGuideThreads().map((thread) => ({
+      threads: (await listGuideThreads(drafts)).map((thread) => ({
         ...thread,
         status: guideChat.isThreadRunning(thread.id) ? "running" : "open",
       })),
@@ -89,13 +91,13 @@ export async function handleGuideRoutes(
     return true;
   }
   if (threads && method === "POST") {
-    const record = createGuideThread();
+    const record = await createGuideThread(drafts);
     json(res, 201, { thread: threadSummary(record) });
     return true;
   }
   if (stopMatch && method === "POST") {
     const threadId = decodePathSegment(stopMatch[1] ?? "");
-    const record = readGuideThread(threadId);
+    const record = await readGuideThread(threadId, drafts);
     if (!record) {
       json(res, 404, { code: "guide.not_found", message: "" });
       return true;
@@ -105,7 +107,7 @@ export async function handleGuideRoutes(
   }
   if (threadMatch && method === "GET") {
     const threadId = decodePathSegment(threadMatch[1] ?? "");
-    const record = readGuideThread(threadId);
+    const record = await readGuideThread(threadId, drafts);
     if (!record) {
       json(res, 404, { code: "guide.not_found", message: "" });
       return true;
@@ -125,21 +127,21 @@ export async function handleGuideRoutes(
       json(res, 400, { code: "guide.invalid", message: "" });
       return true;
     }
-    let record = readGuideThread(threadId);
+    let record = await readGuideThread(threadId, drafts);
     if (!record) {
       json(res, 404, { code: "guide.not_found", message: "" });
       return true;
     }
     if ("model" in body) {
       if (typeof body.model === "string") {
-        const next = setGuideThreadModel(threadId, body.model.trim() || null);
+        const next = await setGuideThreadModel(threadId, body.model.trim() || null, drafts);
         if (!next) {
           json(res, 404, { code: "guide.not_found", message: "" });
           return true;
         }
         record = next;
       } else if (body.model === null) {
-        const next = setGuideThreadModel(threadId, null);
+        const next = await setGuideThreadModel(threadId, null, drafts);
         if (!next) {
           json(res, 404, { code: "guide.not_found", message: "" });
           return true;
@@ -167,6 +169,7 @@ export async function handleGuideRoutes(
         for await (const frame of guideChat.streamTurn({
           host,
           threadId,
+          ...(drafts ? { drafts } : {}),
           text,
           attachments: body.attachments,
           model: typeof body.model === "string" ? body.model : undefined,

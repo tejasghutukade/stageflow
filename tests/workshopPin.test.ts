@@ -70,7 +70,7 @@ describe("workshop pin save tie", () => {
   it("pin.resolvePinnedSaveDestination ignores tie when write root differs", async () => {
     await withIsolatedHome(async (home) => {
       const storeRoot = home;
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopBuild(storeRoot, {
         id: "build-1",
         draft,
         projectRoot: "/opt/stageflow",
@@ -81,7 +81,7 @@ describe("workshop pin save tie", () => {
         storeRoot,
         registry: mockRegistry(sessionId),
       });
-      const pinned = pin.resolvePinnedSaveDestination(
+      const pinned = await pin.resolvePinnedSaveDestination(
         {
           draft,
           chatSessionId: sessionId,
@@ -91,7 +91,7 @@ describe("workshop pin save tie", () => {
         "/catalog",
       );
       expect(pinned).toBeNull();
-      const sameRoot = pin.resolvePinnedSaveDestination(
+      const sameRoot = await pin.resolvePinnedSaveDestination(
         {
           draft,
           chatSessionId: sessionId,
@@ -111,7 +111,7 @@ describe("workshop pin save tie", () => {
     await withIsolatedHome(async (home) => {
       
       const storeRoot = home;
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopBuild(storeRoot, {
         id: "build-1",
         draft,
         projectRoot: "/opt/stageflow",
@@ -122,7 +122,7 @@ describe("workshop pin save tie", () => {
         storeRoot,
         registry: mockRegistry(sessionId),
       });
-      pin.recordPinnedWorkshopSave(
+      await pin.recordPinnedWorkshopSave(
         {
           draft,
           chatSessionId: sessionId,
@@ -135,7 +135,7 @@ describe("workshop pin save tie", () => {
           relativePath: "workshop/demo.pipeline.yaml",
         },
       );
-      const build = getWorkshopBuild(storeRoot, "build-1");
+      const build = await getWorkshopBuild(storeRoot, "build-1");
       expect(build.projectRoot).toBe("/catalog");
       expect(build.relativePath).toBe("workshop/demo.pipeline.yaml");
     });
@@ -152,11 +152,11 @@ describe("workshop pin focus and create", () => {
   it("mid-turn focus moves an existing pin onto the focused build", async () => {
     await withIsolatedHome(async (home) => {
       const storeRoot = home;
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopBuild(storeRoot, {
         id: "build-a",
         draft: { pipeline: { id: "alpha", stages: [] } },
       });
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopBuild(storeRoot, {
         id: "build-b",
         draft: { pipeline: { id: "beta", stages: [] } },
       });
@@ -167,7 +167,7 @@ describe("workshop pin focus and create", () => {
         onPointerChange: (frame) => pointerFrames.push(frame.buildId),
       });
       pin.registerLiveWorkshopSession("sess-focus", { storeRoot, registry });
-      const focus = pin.focusWorkshopBuildPointer({
+      const focus = await pin.focusWorkshopBuildPointer({
         sessionId: "sess-focus",
         buildId: "build-b",
         registry,
@@ -187,7 +187,7 @@ describe("workshop pin focus and create", () => {
     await withIsolatedHome(async (home) => {
       
       const storeRoot = home;
-      createWorkshopBuild(storeRoot, {
+      await createWorkshopBuild(storeRoot, {
         id: "build-open",
         draft: { pipeline: { id: "alpha", stages: [] } },
       });
@@ -196,7 +196,7 @@ describe("workshop pin focus and create", () => {
         liveTurn: true,
       });
       pin.registerLiveWorkshopSession("sess-create", { storeRoot, registry });
-      const build = pin.pinWorkshopBuildOnCreate({
+      const build = await pin.pinWorkshopBuildOnCreate({
         sessionId: "sess-create",
         draft: { pipeline: { id: "untitled", stages: [] } },
         registry,
@@ -204,7 +204,7 @@ describe("workshop pin focus and create", () => {
       });
       expect(build.id).toBe("build-open");
       expect(build.draft.pipeline.id).toBe("alpha");
-      expect(listWorkshopBuilds(storeRoot).map((row) => row.id)).toEqual([
+      expect((await listWorkshopBuilds(storeRoot)).map((row) => row.id)).toEqual([
         "build-open",
       ]);
     });
@@ -219,7 +219,7 @@ describe("workshop pin focus and create", () => {
         liveTurn: true,
       });
       pin.registerLiveWorkshopSession("sess-blank", { storeRoot, registry });
-      const build = pin.pinWorkshopBuildOnCreate({
+      const build = await pin.pinWorkshopBuildOnCreate({
         sessionId: "sess-blank",
         draft: { pipeline: { id: "untitled", stages: [] } },
         registry,
@@ -227,7 +227,7 @@ describe("workshop pin focus and create", () => {
       });
       expect(build.draft.pipeline.id).toBe("untitled");
       expect(registry.getPinnedBuildId("sess-blank")).toBe(build.id);
-      expect(listWorkshopBuilds(storeRoot)).toHaveLength(1);
+      expect(await listWorkshopBuilds(storeRoot)).toHaveLength(1);
     });
   });
 });

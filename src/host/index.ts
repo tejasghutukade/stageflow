@@ -9,6 +9,7 @@
 import type { IdentityStorePort } from "../identity/storePort.js";
 import type { IdentitySettingsStore } from "../identity/runtime.js";
 import type { AuthorSessionStorePort } from "../agents/authorSessionStore.js";
+import type { DraftStorePort } from "../drafts/draftStore.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { withStageBuiltinTools, type StagePort } from "../agent/port.js";
 import { STAGE_BUILTIN_TOOL_NAMES, type StageBuiltinToolName } from "../tools/stageToolNames.js";
@@ -85,6 +86,13 @@ export type HostStores = {
    * `defineAuthorSessionStoreConformance`.
    */
   authorSessions?: AuthorSessionStorePort;
+  /**
+   * Workshop chat sessions, builds and autosaves, Guide threads, and the Workshop model of owners other than the Host
+   * owner. Also keeps Agent Author sessions when `authorSessions` is left out. Default: files under `$STAGEFLOW_HOME`
+   * (another owner's under `owners/<digest>/`). `MemoryDraftStore` keeps them in memory; any implementation must pass
+   * `defineDraftStoreConformance`.
+   */
+  drafts?: DraftStorePort;
   /**
    * Memories (their covers and cards), per owner. Default: folders under `$STAGEFLOW_HOME/memories` (another
    * owner's under `memories/.owners/<owner id>/`). `InMemoryMemoryStore` keeps them in memory; any implementation
@@ -372,6 +380,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(stores.artifacts !== undefined ? { artifactStore: stores.artifacts } : {}),
       ...(stores.agents !== undefined ? { agentStore: stores.agents } : {}),
       ...(stores.authorSessions !== undefined ? { authorSessions: stores.authorSessions } : {}),
+      ...(stores.drafts !== undefined ? { drafts: stores.drafts } : {}),
       ...(stores.memories !== undefined ? { memoryStore: stores.memories } : {}),
       ...(stores.identity !== undefined ? { identityStores: stores.identity } : {}),
       ...(stores.catalog !== undefined ? { catalogStore: stores.catalog } : {}),

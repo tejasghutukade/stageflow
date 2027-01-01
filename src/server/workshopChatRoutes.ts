@@ -4,24 +4,26 @@ import { parseDraftPackageBody } from "../config/draftPackage.js";
 import { detectDiskChange, draftPackageDiskRelativePaths, fingerprintPackageFiles } from "../workshop/autosave.js";
 import { iterateWorkshopChatStreamFrames, runWorkshopChatTurn, stopWorkshopChatTurn, WorkshopChatSessionRegistry, WorkshopSessionStoreError } from "../workshop/chatTurn.js";
 import { parseWorkshopChatAttachments, parseWorkshopChatContext } from "../workshop/chatAttachments.js";
-import { readWorkshopOpenModel, resolveWorkshopModel } from "../workshop/modelSettings.js";
+import { resolveWorkshopModel } from "../workshop/modelSettings.js";
 import { getWorkshopSession } from "../workshop/sessionStore.js";
 import { type AgentPort } from "../operatorAgent/index.js";
 import { catalogPathErrorBody, CatalogPathError, resolveCatalogStartInput, resolveWritableCatalogRoot } from "../config/catalogRelativePath.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import type { RunStore } from "../runstore/port.js";
 import type { ModelCatalog } from "../models/catalog.js";
+import type { Drafts } from "../drafts/drafts.js";
+import { readOwnerWorkshopModel } from "../workshop/ownerPreference.js";
 import { runsGetCall, readJsonBody, isPlainObject, HttpBodyError, type Json } from "./routeSupport.js";
 
 export async function handleWorkshopChatRoutes(
   req: IncomingMessage,
   method: string,
   pathname: string,
-  deps: { store: RunStore; cwd: string; operatorHost: AgentPort; workshopChatRegistry: WorkshopChatSessionRegistry; workshopSessionStoreRoot: () => string; modelCatalog: ModelCatalog },
+  deps: { store: RunStore; cwd: string; operatorHost: AgentPort; workshopChatRegistry: WorkshopChatSessionRegistry; drafts: () => Drafts; modelCatalog: ModelCatalog },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
-  const { store, cwd, operatorHost, workshopChatRegistry, workshopSessionStoreRoot, modelCatalog } = deps;
+  const { store, cwd, operatorHost, workshopChatRegistry, drafts, modelCatalog } = deps;
   if (method === "POST" && pathname === "/api/workshop/chat/stop") {
     let body: unknown;
     try {
@@ -82,7 +84,7 @@ export async function handleWorkshopChatRoutes(
       });
       return true;
     }
-    const settingsDefault = await runsGetCall(() => readWorkshopOpenModel(modelCatalog));
+    const settingsDefault = await runsGetCall(() => readOwnerWorkshopModel(modelCatalog, drafts()));
     const accept = String(req.headers.accept ?? "");
     const wantsStream =
       body.stream === true ||
@@ -129,13 +131,13 @@ export async function handleWorkshopChatRoutes(
           : undefined,
       settingsDefault: settingsDefault ?? null,
       registry: workshopChatRegistry,
-      storeRoot: workshopSessionStoreRoot(),
+      drafts: drafts(),
       ...(chatProjectRoot ? { projectRoot: chatProjectRoot } : {}),
     };
 
     // Fail closed on missing sessions before opening an NDJSON body.
     try {
-      getWorkshopSession(workshopSessionStoreRoot(), body.sessionId);
+      await getWorkshopSession(drafts(), body.sessionId);
     } catch (err) {
       if (
         err instanceof WorkshopSessionStoreError &&

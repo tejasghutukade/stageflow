@@ -198,8 +198,11 @@ export class ModelCatalog {
    * stageflow.yaml `model`, then the Settings workshop model, then the catalog's pick: the last-resort
    * model when connected, else the first free model, else the first model, else the last resort.
    */
-  async defaultModel(): Promise<string> {
-    const configured = await this.configuredDefault();
+  async defaultModel(preferred?: string): Promise<string> {
+    const manifest = globalModelFromManifest((await resolveStageflowContext(this.options.cwd)).manifest)?.trim();
+    // One owner's preference is theirs alone: it is not remembered as the Host's default.
+    if (!manifest && preferred) return preferred;
+    const configured = manifest || readFactorySettings(this.options.cwd).workshopModel?.trim();
     if (configured) return this.remember(configured);
     return this.remember(this.pick(await this.snapshot().catch(() => undefined)));
   }
@@ -212,13 +215,6 @@ export class ModelCatalog {
   private remember(id: string): string {
     this.lastDefault = id;
     return id;
-  }
-
-  private async configuredDefault(): Promise<string | undefined> {
-    const ctx = await resolveStageflowContext(this.options.cwd);
-    const model = globalModelFromManifest(ctx.manifest) ?? readFactorySettings(this.options.cwd).workshopModel;
-    const trimmed = model?.trim();
-    return trimmed ? trimmed : undefined;
   }
 
   private pick(snapshot: ModelCatalogSnapshot | undefined): string {

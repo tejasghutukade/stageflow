@@ -40,7 +40,7 @@ describe("workshop transcript turn", () => {
   it("persists assistant text and mutation snapshots on the assistant row", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      createWorkshopSession(storeRoot, { id: "sess-mut" });
+      await createWorkshopSession(storeRoot, { id: "sess-mut" });
 
       const messages = transcriptMessagesForTurn(
         "add a task",
@@ -70,8 +70,8 @@ describe("workshop transcript turn", () => {
         ],
       });
 
-      appendWorkshopSessionMessages(storeRoot, "sess-mut", messages);
-      const loaded = getWorkshopSession(storeRoot, "sess-mut");
+      await appendWorkshopSessionMessages(storeRoot, "sess-mut", messages);
+      const loaded = await getWorkshopSession(storeRoot, "sess-mut");
       const mutation = loaded.transcript[1]?.mutations?.[0];
       expect(mutation?.artifacts[0]?.path).toBe("demo/demo.task.yaml");
       expect(mutation?.baseDraft).toEqual(proposal.baseDraft);

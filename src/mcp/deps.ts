@@ -37,6 +37,8 @@ export type McpToolDeps = {
   agentService?: AgentService;
   /** Which owner each project root belongs to. Absent: every call acts on the Host's default agent root, as on a one-owner Host. */
   ownerRoots?: OwnerRoots;
+  /** Where Guide threads are kept, for tools that read the calling thread. */
+  drafts?: import("../drafts/drafts.js").DraftsHost;
   functionService?: FunctionService;
   catalogDefinitions?: import("../catalog/definitionService.js").CatalogDefinitionService;
   functionInvoker?: FunctionInvoker;

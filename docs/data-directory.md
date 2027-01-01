@@ -25,7 +25,8 @@ See also [CLI reference — Storage locations](cli-reference.md#storage-location
 | `updates/<update-id>/` | disposable | One directory per apply. `journal.json` is the apply journal (id, from/to versions, install method, step, launch spec with argv, cwd, attached or detached, and the Host URL, backup path, global prefix, timestamps, outcome). It is replaced atomically and never contains environment values. `updater.mjs` is the copy of the detached updater taken out of the package before install. `update.log` is that updater's log (install output and the step lines). `progress.json` is migration progress the new Host writes while `STAGEFLOW_UPDATE_PROGRESS_FILE` points here: a timestamp and a migration number, nothing from the environment. `backup.tar.gz` is the pre-install backup: `state.db`, `identity/consumer-identity.db` when that database exists, and `settings.json`. Credentials and artifact bytes are left out. The last three update directories are kept. Full guide: [Updates](updates.md) |
 | `host-id` | disposable | Random id `/livez` reports as `home_id`, so `sf ui` can tell this directory's Host from another |
 | `state.db` (+ `-wal`, `-shm`) | **keep** | Run store (SQLite, WAL mode), including the durable **projects registry** and the agent tables ([agent](agents.md#storage)): `agent_definitions`, `agent_revisions`, `agent_sessions` (eval conversations are rows here with `source = 'eval'`, hidden from agent lists and removed with their eval run), `agent_messages`, `agent_turns`, `agent_spans`, `agent_eval_scores`, `agent_approvals`, `agent_executed_payloads`, `agent_outbound_sends`, `agent_deliveries`, `agent_schedules`, `timers` (durable timers for schedule triggers, GitHub polls and agent schedules; an overdue schedule fires once after a restart), and the eval tables (`eval_runs`, `eval_cases`, `eval_results`, `eval_grades`, `eval_result_reviews`, `eval_result_tags` and their support tables), and the artifact index (`artifacts`, `artifact_versions`), `inbound_events` (webhook delivery ids and agent inbound messages; a repeated delivery does nothing; rows older than 30 days are pruned), and `function_invocations` (pruned to `STAGEFLOW_FUNCTION_HISTORY_DAYS`, default 30, and the newest `STAGEFLOW_FUNCTION_HISTORY_MAX_ROWS`, default 50,000). Agent YAML stays in the project; only history is here. Indexed artifact bytes stay in the run workspace; see [Artifacts](artifacts.md) |
-| `settings.json` | **keep** | Global settings (credential source, concurrency, …) |
+| `settings.json` | **keep** | Global settings (credential source, concurrency, the Workshop model, …). Host-wide: on a Host serving several owners, these are the Host's, and another owner's Workshop model is in `owners/<digest>/preferences/` |
+| `owners/<digest>/preferences/` | **keep** | On a Host serving several owners, the Settings Workshop model of an owner other than the Host owner. Included in [`sf archive`](cli-reference.md#sf-archive) without `--include-secrets` |
 | `agent/auth.json` | **keep** | Operator auth file when this directory is the credential root |
 | `agent/models.json` | **keep** | Model routing and provider pins, beside the operator auth file. It can also hold `apiKey` and request `headers`, so a default [`sf archive`](cli-reference.md#sf-archive) copies it with those removed (the manifest notes it); `--include-secrets` copies it as it is |
 | `telemetry.json` | **keep** | [Product telemetry](telemetry.md) consent: on/off choice, when you decided, which prompt version you answered, and the random Install ID. Mode `0600`. No usage data is stored here or anywhere else on disk. **Not included in [`sf archive`](cli-reference.md#sf-archive)**: consent and the Install ID belong to this machine, so a restored Host asks again. |
@@ -41,7 +42,7 @@ See also [CLI reference — Storage locations](cli-reference.md#storage-location
 | `.stageflow/channel-sends.json` | **keep** | Per-workspace send ledger for channel messages (hashes and outcomes, never message text). Keeps an uncertain send from being repeated after a restart. Records older than 30 days are pruned. An embedded Host can keep this and `email-submissions.json` in `stores.sends`, and `email-events.json` in `stores.mailboxes` ([Embedding a Host](embedding-a-host.md#sends-and-mailbox-progress)). |
 | `agent/` | **keep** | Host Pi agent directory (`PI_CODING_AGENT_DIR` for the Host process). OAuth tokens for MCP servers you signed in to live in `agent/mcp-oauth-encrypted` (AES-256-GCM) |
 | `agents/pi-sessions/` | **keep** | Pi session files for [agent](agents.md) conversations (one per agent session; history and costs are in `state.db`). A transcript only, never read back; a Host with an injected agent store writes none |
-| `agents/author-sessions/` | **keep** | Agent Author sessions and unsaved drafts of the local owner, one folder per session. Another owner's are under `owners/<digest>/agents/author-sessions/`. A Host given `stores.authorSessions` writes none |
+| `agents/author-sessions/` | **keep** | Agent Author sessions and unsaved drafts of the local owner, one folder per session. Another owner's are under `owners/<digest>/agents/author-sessions/`. A Host given `stores.authorSessions` or `stores.drafts` writes none |
 | `agent/mcp-cache.json` | disposable | Tool lists cached from the last successful MCP connect or Check |
 | `mcp/.mcp.json` | **keep** | MCP servers added in Settings → Project MCP (on a Host serving several owners, another owner's are under `owners/<digest>/mcp/`), merged over the project `.mcp.json`. Holds `${NAME}` references, never token values. Not included in `sf backup`; included in [`sf archive`](cli-reference.md#sf-archive). See [MCP servers](mcp-servers.md). Mode `0600`, written atomically. A corrupt file is reported, never overwritten |
 | `secrets/mcp-secrets.json` | **keep** | Write-only store for the values behind those `${NAME}` references (directory `0700`, file `0600`, plaintext at the same trust level as `channel-secrets.json`) |
@@ -59,9 +60,9 @@ See also [CLI reference — Storage locations](cli-reference.md#storage-location
 | `backups/` | disposable | `sf backup` backups and `sf archive` archives (default output). Never copied into an archive |
 | `restore-pending/` | disposable | Staged API restore archives + marker |
 | `service.log` | disposable | Detached Host autostart log (stays at the root) |
-| `workshop/builds/` | **keep** | Untitled Workshop drafts. One `{id}.json` per build (the draft package). Always under `$STAGEFLOW_HOME`. |
-| `workshop/sessions/` | **keep** | Workshop Author chat sessions (History / New): per-id directory with `session.json` (title, timestamps, transcript, `piSessionId`, optional `activeBuildId`) and optional `pi-session.jsonl`. The session points at a build; it does not embed the draft. Always under `$STAGEFLOW_HOME`. |
-| `guide/threads/` | **keep** | Guide chats: one folder per thread with `thread.json` (title, timestamps, messages and the chosen model). Always under `$STAGEFLOW_HOME`. **Not included in `sf backup` or [`sf archive`](cli-reference.md#sf-archive).** |
+| `workshop/builds/` | **keep** | Untitled Workshop drafts. One `{id}.json` per build (the draft package). Always under `$STAGEFLOW_HOME`: a build belongs to the owner of its project root, not to who made it. A Host given `stores.drafts` writes none |
+| `workshop/sessions/` | **keep** | Workshop Author chat sessions (History / New): per-id directory with `session.json` (title, timestamps, transcript, `piSessionId`, optional `activeBuildId`) and optional `pi-session.jsonl`. The session points at a build; it does not embed the draft. The Host owner's are under `$STAGEFLOW_HOME`, another owner's under `owners/<digest>/workshop/sessions/`; [`sf archive`](cli-reference.md#sf-archive) includes both without `--include-secrets`. A Host given `stores.drafts` writes none |
+| `guide/threads/` | **keep** | Guide chats: one folder per thread with `thread.json` (title, timestamps, messages and the chosen model). The Host owner's are under `$STAGEFLOW_HOME`, another owner's under `owners/<digest>/guide/threads/`. A Host given `stores.drafts` writes none. **Not included in `sf backup` or [`sf archive`](cli-reference.md#sf-archive).** |
 | `workshop/autosave/` | disposable | Older Workshop WIP slots (draft package + chat messages). The studio uses builds. For git catalog projects this usually lives under `<git-root>/.stageflow/workshop/autosave/`; otherwise under `$STAGEFLOW_HOME/workshop/autosave/`. |
 
 An embedded Host started with `createHost({ secrets })` reads and writes none of `channel-secrets.json`, `identity-secrets.json`, `owners/<digest>/*-secrets.json`, `secrets/mcp-secrets.json` and `agent/cursor-api-key`: those secrets live in its own source ([Embedding a Host](embedding-a-host.md#secrets)). `sf archive --include-secrets` copies only files, so it does not include them.
@@ -84,7 +85,7 @@ All three can run while the Host is up. A volume snapshot is not a substitute fo
 | **Purpose** | The untitled draft | Durable Author chat (History / New) |
 | **Contents** | Draft package JSON | Transcript + title/timestamps + `piSessionId` + optional `activeBuildId` |
 | **Draft?** | Yes | No — `activeBuildId` names the build |
-| **Root** | Always `$STAGEFLOW_HOME` | Always `$STAGEFLOW_HOME` |
+| **Root** | Always `$STAGEFLOW_HOME` | `$STAGEFLOW_HOME`; another owner's under `owners/<digest>/` |
 
 History reopens the session and the build in `activeBuildId`. **New** starts a fresh session. Saved catalog YAML lives in the project (by default `workshop/<pipeline-id>/`), not in this directory. See [Workshop Author](workshop.md).
 
@@ -105,7 +106,7 @@ What a Host started with [`createHost`](embedding-a-host.md) keeps when its disk
 | Keep row | What replaces it |
 |----------|------------------|
 | `state.db` | `stores.run` (runs, the projects registry, trigger state, evals, functions and A2A tasks), `stores.runEvents`, `stores.revisions`, `stores.timers`, `stores.inboundEvents`, `stores.artifacts` and `stores.agents`. Pass each one: with `stores.run` injected, several of the others default to memory, and without `stores.agents` there are no agents |
-| `settings.json` | **Not covered.** No store holds it, so what was saved there (concurrency, the Workshop model, the update check choice) is lost. Set concurrency with `STAGEFLOW_MAX_CONCURRENT_RUNS` and the update check with `STAGEFLOW_UPDATE_CHECK` |
+| `settings.json`, `owners/<digest>/preferences/` | `stores.drafts` keeps each other owner's Workshop model. **The Host-wide `settings.json` is not covered:** it stays with the Host, so what was saved there (concurrency, the Host owner's Workshop model, the update check choice) is lost. Set concurrency with `STAGEFLOW_MAX_CONCURRENT_RUNS`, the Workshop model with `model` in `stageflow.yaml` and the update check with `STAGEFLOW_UPDATE_CHECK` |
 | `agent/auth.json` | Excluded: provider credentials are not one of the `secrets` namespaces. Pass `modelAccess`, which then owns the Host's model credentials |
 | `agent/models.json` | Excluded for the same reason: with `modelAccess`, model routing is what its runtimes resolve |
 | `telemetry.json` | Excluded: consent and the Install ID belong to one machine, so a Host on a new disk starts without them. `STAGEFLOW_TELEMETRY=0` keeps telemetry off |
@@ -118,15 +119,15 @@ What a Host started with [`createHost`](embedding-a-host.md) keeps when its disk
 | `.stageflow/channel-sends.json` | `stores.sends`, which also holds email submissions; mailbox progress is `stores.mailboxes` |
 | `agent/` | The Cursor key is in `secrets` (`cursor` namespace); `auth.json` and `models.json` are above. **MCP OAuth sign-ins (`agent/mcp-oauth-encrypted`) are excluded:** they need their own design, so sign in again on the new disk. Any other file here is not covered |
 | `agents/pi-sessions/` | None needed: a Host with `stores.agents` writes none |
-| `agents/author-sessions/` | `stores.authorSessions` |
+| `agents/author-sessions/` | `stores.authorSessions`, else `stores.drafts` |
 | `mcp/.mcp.json` | `stores.config` |
 | `secrets/mcp-secrets.json` | `secrets` (`mcp` namespace) |
 | `secrets/mcp-oauth.key` | Excluded with the MCP OAuth sign-ins it encrypts. `PI_MCP_ADAPTER_OAUTH_FILE_KEY` keeps a key, not the sign-ins |
 | `workspace/` | `stores.catalog` with `pipelineDefinitions`, `taskDefinitions`, `triggerDefinitions` and `evalDefinitions` set to `"store"`, as for project roots. Only definition files are kept |
 | `artifacts/` | `blobs` (the bytes) and `stores.artifacts` (the index) |
-| `workshop/builds/` | **Not covered.** No store holds Workshop builds, so unsaved drafts are lost |
-| `workshop/sessions/` | **Not covered.** No store holds Workshop chats |
-| `guide/threads/` | **Not covered.** No store holds Guide chats |
+| `workshop/builds/`, `workshop/autosave/` | `stores.drafts` |
+| `workshop/sessions/` | `stores.drafts` |
+| `guide/threads/` | `stores.drafts` |
 
 Email trigger rules, which have no row above, are `stores.emailTriggers`.
 

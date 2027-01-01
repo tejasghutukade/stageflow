@@ -11,6 +11,7 @@ import { ownerA2aBasePath } from "../src/a2a/ownerEndpoints.js";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { channelProviders, registerChannelProvider } from "../src/channels/providers.js";
 import { createTelegramProvider } from "../src/channels/providers/telegram.js";
+import { MemoryDraftStore } from "../src/drafts/draftStore.js";
 import { MemoryHostConfigStore } from "../src/config/memoryHostConfigStore.js";
 import { MemoryMailboxStore } from "../src/email/memoryMailboxStore.js";
 import { type CreateHostOptions, type StageflowHost } from "../src/host/index.js";
@@ -225,6 +226,37 @@ describe("a Host started on the same stores with an empty disk", () => {
       });
       expect((await deliver("another-secret")).status).toBe(401);
       expect((await deliver("kept-hook-secret")).status).toBe(201);
+    });
+  });
+});
+
+describe("a Host with a drafts store, started again on an empty disk", () => {
+  it("has each owner's Workshop chat, build, autosave, Guide thread, Agent Author session and Workshop model", async () => {
+    await withEnv({ STAGEFLOW_TRIGGER_TICK_INTERVAL_MS: "0" }, async () => {
+      const { start } = await durable({ stores: { drafts: new MemoryDraftStore() } });
+      const first = await start();
+      const root = await emptyProject(first, ALICE);
+      const alice = caller(first, ALICE);
+      const draft = { pipeline: { id: "kept", stages: [] } };
+      await saved(alice("POST", "/api/workshop/sessions", { id: "chat" }));
+      await saved(alice("POST", "/api/workshop/builds", { id: "built", draft, projectRoot: root }));
+      await saved(alice("PUT", "/api/workshop/autosave", { project_root: root, key: "kept.pipeline.yaml", draft, messages: [], autoApply: false }));
+      const { thread } = await saved(alice("POST", "/api/guide/threads", {}));
+      const session = await saved(alice("POST", "/api/agent-author/sessions", { draft: { name: "Scout" } }));
+      await saved(alice("POST", "/api/settings", { workshopModel: "alice/model" }));
+      await first.close();
+      // No drafts or chats were written to the disk.
+      const written = await readdir(home, { recursive: true });
+      expect(written.filter((file) => /^(workshop[/\\](sessions|builds|autosave)|guide|owners|agents[/\\]author-sessions)[/\\]/.test(file))).toEqual([]);
+      await replaceDisk(root);
+
+      const again = caller(await start(), ALICE);
+      expect((await again("GET", "/api/workshop/sessions")).body.sessions.map((row: { id: string }) => row.id)).toEqual(["chat"]);
+      expect((await again("GET", "/api/workshop/builds")).body.builds.map((row: { id: string }) => row.id)).toEqual(["built"]);
+      expect((await again("GET", `/api/workshop/autosave${at(root)}&key=kept.pipeline.yaml`)).body.autosave.draft).toEqual(draft);
+      expect((await again("GET", "/api/guide/threads")).body.threads.map((row: { id: string }) => row.id)).toEqual([thread.id]);
+      expect((await again("GET", `/api/agent-author/sessions/${session.id}`)).status).toBe(200);
+      expect((await again("GET", "/api/settings")).body.workshopModel).toBe("alice/model");
     });
   });
 });

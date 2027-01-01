@@ -12,6 +12,7 @@ export {
   type ArtifactStoreHarness,
 } from "./artifactStoreConformance.js";
 export { defineAuthorSessionStoreConformance, type AuthorSessionStoreFixture } from "./authorSessionStoreConformance.js";
+export { defineDraftStoreConformance, type DraftStoreFixture } from "./draftStoreConformance.js";
 export { defineBlobStoreConformance } from "./blobStoreConformance.js";
 export {
   defineCatalogDefinitionStoreConformance,

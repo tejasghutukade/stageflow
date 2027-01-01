@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { openDrafts, type Drafts, type DraftsSource } from "../drafts/drafts.js";
+import { draftFilePath, draftKindDir } from "../drafts/fileDraftStore.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 
 export type GuideAttachmentMeta = {
@@ -55,11 +55,11 @@ function guardThreadId(threadId: string): string {
 }
 
 export function guideThreadsDir(storeRoot = globalStageflowHome()): string {
-  return path.join(storeRoot, "guide", "threads");
+  return draftKindDir(storeRoot, "guide_thread");
 }
 
 export function guideThreadFilePath(threadId: string, storeRoot = globalStageflowHome()): string {
-  return path.join(guideThreadsDir(storeRoot), guardThreadId(threadId), "thread.json");
+  return draftFilePath(storeRoot, "guide_thread", guardThreadId(threadId))!;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -146,13 +146,15 @@ export function parseGuideThread(value: unknown): GuideThreadRecord | null {
   };
 }
 
-function writeRecord(record: GuideThreadRecord, storeRoot?: string): void {
-  const file = guideThreadFilePath(record.id, storeRoot);
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(record));
+function openThreads(source: DraftsSource | undefined): Drafts {
+  return openDrafts(source ?? globalStageflowHome());
 }
 
-export function createGuideThread(storeRoot?: string): GuideThreadRecord {
+function writeRecord(drafts: Drafts, record: GuideThreadRecord): Promise<void> {
+  return drafts.store.put(drafts.owner, "guide_thread", record.id, record);
+}
+
+export async function createGuideThread(source?: DraftsSource): Promise<GuideThreadRecord> {
   const now = new Date().toISOString();
   const record: GuideThreadRecord = {
     version: 1,
@@ -162,39 +164,49 @@ export function createGuideThread(storeRoot?: string): GuideThreadRecord {
     updatedAt: now,
     messages: [],
   };
-  writeRecord(record, storeRoot);
+  await writeRecord(openThreads(source), record);
   return record;
 }
 
-export function readGuideThread(threadId: string, storeRoot?: string): GuideThreadRecord | null {
-  let file: string;
+export async function readGuideThread(threadId: string, source?: DraftsSource): Promise<GuideThreadRecord | null> {
+  let id: string;
   try {
-    file = guideThreadFilePath(threadId, storeRoot);
+    id = guardThreadId(threadId);
   } catch {
     return null;
   }
-  if (!existsSync(file)) return null;
-  try {
-    return parseGuideThread(JSON.parse(readFileSync(file, "utf8")) as unknown);
-  } catch {
-    return null;
-  }
+  const drafts = openThreads(source);
+  return parseGuideThread(await drafts.store.get(drafts.owner, "guide_thread", id));
 }
 
-export function saveGuideThread(record: GuideThreadRecord, storeRoot?: string): GuideThreadRecord {
-  writeRecord(record, storeRoot);
+export async function saveGuideThread(record: GuideThreadRecord, source?: DraftsSource): Promise<GuideThreadRecord> {
+  await writeRecord(openThreads(source), record);
   return record;
+}
+
+/** Reads, changes and saves one thread with no other change to it in between. Null when there is none. */
+export function changeGuideThread(
+  threadId: string,
+  change: (record: GuideThreadRecord) => GuideThreadRecord,
+  source?: DraftsSource,
+): Promise<GuideThreadRecord | null> {
+  const drafts = openThreads(source);
+  return drafts.exclusive(`guide_thread\n${drafts.owner.id}\n${threadId}`, async () => {
+    const record = await readGuideThread(threadId, drafts);
+    if (!record) return null;
+    const next = change(record);
+    await writeRecord(drafts, next);
+    return next;
+  });
 }
 
 export function setGuideThreadModel(
   threadId: string,
   model: string | null,
-  storeRoot?: string,
-): GuideThreadRecord | null {
-  const record = readGuideThread(threadId, storeRoot);
-  if (!record) return null;
+  source?: DraftsSource,
+): Promise<GuideThreadRecord | null> {
   const trimmed = typeof model === "string" ? model.trim() : "";
-  const next: GuideThreadRecord = {
+  return changeGuideThread(threadId, (record) => ({
     version: 1,
     id: record.id,
     title: record.title,
@@ -202,17 +214,14 @@ export function setGuideThreadModel(
     updatedAt: new Date().toISOString(),
     messages: record.messages,
     ...(trimmed ? { model: trimmed } : {}),
-  };
-  writeRecord(next, storeRoot);
-  return next;
+  }), source);
 }
 
-export function listGuideThreads(storeRoot?: string): GuideThreadSummary[] {
-  const dir = guideThreadsDir(storeRoot);
-  if (!existsSync(dir)) return [];
+export async function listGuideThreads(source?: DraftsSource): Promise<GuideThreadSummary[]> {
+  const drafts = openThreads(source);
   const summaries: GuideThreadSummary[] = [];
-  for (const entry of readdirSync(dir)) {
-    const record = readGuideThread(entry, storeRoot);
+  for (const row of await drafts.store.list(drafts.owner, "guide_thread")) {
+    const record = parseGuideThread(row);
     if (!record) continue;
     summaries.push({ id: record.id, title: record.title, updatedAt: record.updatedAt });
   }

@@ -1,11 +1,4 @@
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
 import path from "node:path";
 import { globalStageflowHome } from "../project/globalHome.js";
 import {
@@ -13,6 +6,7 @@ import {
   type WorkshopSessionMutationSnapshot,
 } from "./sessionMutations.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import { openDrafts, type Drafts, type DraftsSource } from "../drafts/drafts.js";
 
 export const WORKSHOP_SESSION_TITLE_MAX_LENGTH = 80;
 
@@ -227,13 +221,8 @@ export function parseWorkshopSessionRecord(
   };
 }
 
-function writeSession(
-  storeRoot: string,
-  record: WorkshopSessionRecord,
-): void {
-  const dir = workshopSessionDir(storeRoot, record.id);
-  mkdirSync(dir, { recursive: true });
-  const payload: WorkshopSessionRecord = {
+function writeSession(drafts: Drafts, record: WorkshopSessionRecord): Promise<void> {
+  return drafts.store.put(drafts.owner, "workshop_session", record.id, {
     version: 1,
     id: record.id,
     title: record.title,
@@ -242,68 +231,73 @@ function writeSession(
     transcript: record.transcript,
     piSessionId: record.piSessionId,
     ...(record.activeBuildId ? { activeBuildId: record.activeBuildId } : {}),
-  };
-  writeFileSync(
-    workshopSessionFilePath(storeRoot, record.id),
-    `${JSON.stringify(payload, null, 2)}\n`,
-    "utf8",
-  );
+  });
 }
 
-export function readWorkshopSession(
-  storeRoot: string,
+export async function readWorkshopSession(
+  source: DraftsSource,
   sessionId: string,
-): WorkshopSessionRecord | null {
+): Promise<WorkshopSessionRecord | null> {
   let id: string;
   try {
     id = guardSessionId(sessionId);
   } catch {
     return null;
   }
-  const filePath = workshopSessionFilePath(storeRoot, id);
-  if (!existsSync(filePath)) return null;
-  try {
-    const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-    const parsed = parseWorkshopSessionRecord(raw);
-    if (!parsed || parsed.id !== id) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  const drafts = openDrafts(source);
+  const parsed = parseWorkshopSessionRecord(await drafts.store.get(drafts.owner, "workshop_session", id));
+  return parsed && parsed.id === id ? parsed : null;
 }
 
-export function createWorkshopSession(
-  storeRoot: string,
+/** Reads, changes and saves one session with no other change to it in between. */
+function changeSession(
+  source: DraftsSource,
+  sessionId: string,
+  change: (record: WorkshopSessionRecord) => WorkshopSessionRecord,
+): Promise<WorkshopSessionRecord> {
+  const drafts = openDrafts(source);
+  return drafts.exclusive(`workshop_session\n${drafts.owner.id}\n${sessionId}`, async () => {
+    const next = change(await getWorkshopSession(drafts, sessionId));
+    await writeSession(drafts, next);
+    return next;
+  });
+}
+
+export async function createWorkshopSession(
+  source: DraftsSource,
   options?: {
     id?: string;
     now?: Date;
     piSessionId?: string | null;
   },
-): WorkshopSessionRecord {
+): Promise<WorkshopSessionRecord> {
   const id = options?.id?.trim() || randomUUID();
   guardSessionId(id);
-  if (readWorkshopSession(storeRoot, id)) {
-    throw new Error(`workshop session already exists: ${id}`);
-  }
-  const now = (options?.now ?? new Date()).toISOString();
-  const record: WorkshopSessionRecord = {
-    version: 1,
-    id,
-    title: "",
-    createdAt: now,
-    updatedAt: now,
-    transcript: [],
-    piSessionId: options?.piSessionId ?? null,
-  };
-  writeSession(storeRoot, record);
-  return record;
+  const drafts = openDrafts(source);
+  return drafts.exclusive(`workshop_session\n${drafts.owner.id}\n${id}`, async () => {
+    if (await readWorkshopSession(drafts, id)) {
+      throw new Error(`workshop session already exists: ${id}`);
+    }
+    const now = (options?.now ?? new Date()).toISOString();
+    const record: WorkshopSessionRecord = {
+      version: 1,
+      id,
+      title: "",
+      createdAt: now,
+      updatedAt: now,
+      transcript: [],
+      piSessionId: options?.piSessionId ?? null,
+    };
+    await writeSession(drafts, record);
+    return record;
+  });
 }
 
-export function getWorkshopSession(
-  storeRoot: string,
+export async function getWorkshopSession(
+  source: DraftsSource,
   sessionId: string,
-): WorkshopSessionRecord {
-  const record = readWorkshopSession(storeRoot, sessionId);
+): Promise<WorkshopSessionRecord> {
+  const record = await readWorkshopSession(source, sessionId);
   if (!record) {
     throw new WorkshopSessionStoreError(
       `workshop_session_not_found: ${sessionId}`,
@@ -314,14 +308,13 @@ export function getWorkshopSession(
   return record;
 }
 
-export function listWorkshopSessions(
-  storeRoot: string,
-): WorkshopSessionSummary[] {
-  const dir = workshopSessionsDir(storeRoot);
-  if (!existsSync(dir)) return [];
+export async function listWorkshopSessions(
+  source: DraftsSource,
+): Promise<WorkshopSessionSummary[]> {
+  const drafts = openDrafts(source);
   const summaries: WorkshopSessionSummary[] = [];
-  for (const name of readdirSync(dir)) {
-    const record = readWorkshopSession(storeRoot, name);
+  for (const row of await drafts.store.list(drafts.owner, "workshop_session")) {
+    const record = parseWorkshopSessionRecord(row);
     if (!record) continue;
     summaries.push({
       id: record.id,
@@ -340,13 +333,13 @@ export function listWorkshopSessions(
   return summaries;
 }
 
-export function appendWorkshopSessionMessages(
-  storeRoot: string,
+export async function appendWorkshopSessionMessages(
+  source: DraftsSource,
   sessionId: string,
   messages: readonly WorkshopSessionAppendMessage[],
   options?: { now?: Date },
-): WorkshopSessionRecord {
-  const record = getWorkshopSession(storeRoot, sessionId);
+): Promise<WorkshopSessionRecord> {
+  return changeSession(source, sessionId, (record) => {
   const now = (options?.now ?? new Date()).toISOString();
   let title = record.title;
   const appended: WorkshopSessionMessage[] = [];
@@ -386,43 +379,40 @@ export function appendWorkshopSessionMessages(
     updatedAt: now,
     transcript: [...record.transcript, ...appended],
   };
-  writeSession(storeRoot, next);
   return next;
+  });
 }
 
-export function updateWorkshopSessionPiSessionId(
-  storeRoot: string,
+export async function updateWorkshopSessionPiSessionId(
+  source: DraftsSource,
   sessionId: string,
   piSessionId: string | null,
   options?: { now?: Date },
-): WorkshopSessionRecord {
-  const record = getWorkshopSession(storeRoot, sessionId);
-  const next: WorkshopSessionRecord = {
+): Promise<WorkshopSessionRecord> {
+  return changeSession(source, sessionId, (record) => ({
     ...record,
     piSessionId,
     updatedAt: (options?.now ?? new Date()).toISOString(),
-  };
-  writeSession(storeRoot, next);
-  return next;
+  }));
 }
 
-export function updateWorkshopSessionActiveBuildId(
-  storeRoot: string,
+export async function updateWorkshopSessionActiveBuildId(
+  source: DraftsSource,
   sessionId: string,
   activeBuildId: string | null,
   options?: { now?: Date },
-): WorkshopSessionRecord {
-  const record = getWorkshopSession(storeRoot, sessionId);
-  const trimmed = activeBuildId?.trim() ?? "";
-  const next: WorkshopSessionRecord = {
-    ...record,
-    updatedAt: (options?.now ?? new Date()).toISOString(),
-  };
-  if (trimmed) {
-    next.activeBuildId = trimmed;
-  } else {
-    delete next.activeBuildId;
-  }
-  writeSession(storeRoot, next);
-  return next;
+): Promise<WorkshopSessionRecord> {
+  return changeSession(source, sessionId, (record) => {
+    const trimmed = activeBuildId?.trim() ?? "";
+    const next: WorkshopSessionRecord = {
+      ...record,
+      updatedAt: (options?.now ?? new Date()).toISOString(),
+    };
+    if (trimmed) {
+      next.activeBuildId = trimmed;
+    } else {
+      delete next.activeBuildId;
+    }
+    return next;
+  });
 }
