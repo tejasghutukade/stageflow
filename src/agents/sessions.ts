@@ -365,12 +365,13 @@ export class AgentConversation {
       };
       const allowed = await checkConsumer();
       if (!allowed.allow) return allowed;
-      if (!requiresAskFirst(definition, call.tool, input.projectRoot)) return allowed;
+      if (!call.askFirst && !requiresAskFirst(definition, call.tool, input.projectRoot)) return allowed;
       const gateStart = new Date();
       const approval = await service.requestApproval(input.projectRoot, sessionId, {
         tool: call.tool,
         payload: call.input,
         turnId: turn.id,
+        ...(call.askFirst ? { askFirst: true } : {}),
       });
       if (approval.status === "approved") return checkConsumer();
       // Parked unless the decision already landed between the request and now.

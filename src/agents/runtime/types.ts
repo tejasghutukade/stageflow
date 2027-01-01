@@ -7,7 +7,13 @@ import { stageflowGrantId, TOOL_META } from "../../toolkit/meta.js";
 export type ConversationMessage = { role: "user" | "assistant"; text: string; parts?: UiPart[] };
 
 /** One tool call by its grant id: a builtin name, `<server>.<tool>`, or `agent:<id>`. */
-export type ToolCall = { id: string; tool: string; input: Record<string, unknown> };
+export type ToolCall = {
+  id: string;
+  tool: string;
+  input: Record<string, unknown>;
+  /** The tool is set to Ask on its MCP server, so it is asked about whatever the agent's `ask_first` says. */
+  askFirst?: boolean;
+};
 
 export type GateDecision = { allow: true } | { allow: false; reason: string; stopTurn?: boolean };
 

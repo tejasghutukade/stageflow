@@ -15,6 +15,7 @@ import { partitionHostLogin, resolveStageMcpServersDetailed } from "../src/confi
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { globalStageflowHome, resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
+import { allowMcpTools } from "./helpers/allowMcpTools.js";
 import { fakeMcpServer, type FakeMcpServer } from "./helpers/fakeMcpServer.js";
 import { SCRIPTED_MODEL, scriptedPiModel } from "./helpers/scriptedPiModel.js";
 
@@ -72,6 +73,12 @@ type Kind = "open" | "header" | "signedIn";
 
 /** The three kinds of server, saved from the console the way a person would. */
 async function connected(kind: Kind): Promise<FakeMcpServer> {
+  const server = await saved(kind);
+  await allowMcpTools("srv");
+  return server;
+}
+
+async function saved(kind: Kind): Promise<FakeMcpServer> {
   if (kind === "open") {
     const server = await started({ auth: "open" });
     await saveHostMcpServer("srv", { url: server.url });
@@ -198,6 +205,7 @@ describe("HTTP MCP servers", () => {
   it("an agent turn calls a stdio server, keeping its ordinary values and not its token", async () => {
     const script = path.resolve("examples/stage-mcp/echo-mcp.mjs");
     await saveHostMcpServer("srv", { command: process.execPath, args: [script], env: { API_TOKEN: HEADER_KEY, REGION: "somewhere-north" } });
+    await allowMcpTools("srv");
     const first = await agentTurn({ tool: "srv_echo", args: { text: `${HEADER_KEY} in somewhere-north` } });
     expect(first.results).toMatchObject([{ tool: "srv_echo", isError: false }]);
     expect(first.results[0]!.text).toBe("[redacted] in somewhere-north");

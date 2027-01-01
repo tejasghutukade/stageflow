@@ -59,6 +59,7 @@ import type {
   McpOAuthStatus,
   McpSignOutResult,
   McpToolInfo,
+  McpToolState,
   AttachTaskInput,
   AttachTaskResult,
   ClearWorkshopAutosaveResult,
@@ -1182,6 +1183,10 @@ export function importProjectMcp(json: unknown): Promise<ProjectMcpImportResult>
 /** Tools the Host last saw on this server; `tools` is null when it has never connected. */
 export function fetchProjectMcpTools(name: string): Promise<{ name: string; tools: McpToolInfo[] | null }> {
   return api(`/api/project-mcp/${encodeURIComponent(name)}/tools`);
+}
+
+export function saveProjectMcpTools(name: string, tools: Record<string, McpToolState>): Promise<{ name: string; tools: McpToolInfo[] }> {
+  return api(`/api/project-mcp/${encodeURIComponent(name)}/tools`, { method: "PUT", body: JSON.stringify({ tools }) });
 }
 
 export function fetchMcpOAuthStatus(name: string): Promise<{ name: string; status: McpOAuthStatus }> {

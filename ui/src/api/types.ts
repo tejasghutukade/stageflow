@@ -1179,6 +1179,8 @@ export type ProjectMcpCatalogEntry = {
   tools?: string[];
   /** Server-computed. True only for a console server whose stored status is authenticated. */
   usableByStages?: boolean;
+  /** Tools that are new or changed and so off. */
+  needsApproval?: number;
 };
 
 /** A server config as stored in .mcp.json. Secrets appear only as `${NAME}` placeholders. */
@@ -1229,7 +1231,17 @@ export type ProjectMcpProbeStatus =
   | "missing_catalog"
   | "cancelled";
 
-export type McpToolInfo = { name: string; description?: string };
+export type McpToolState = "allow" | "ask" | "off";
+
+export type McpToolInfo = {
+  name: string;
+  description?: string;
+  /** The server's own name for the tool. Absent until the server has listed to the Host. */
+  tool?: string;
+  state?: McpToolState;
+  needsApproval?: "new" | "changed";
+  heldByConfig?: boolean;
+};
 
 export type ProjectMcpProbeResult = {
   name: string;

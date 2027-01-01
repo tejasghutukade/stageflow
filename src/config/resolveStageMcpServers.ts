@@ -68,6 +68,14 @@ export type ResolvedMcpServerConfig = Record<string, unknown>;
 
 export type ResolvedMcpServers = Record<string, ResolvedMcpServerConfig>;
 
+/** The catalog entry each resolved server was filled from. */
+const authored = new WeakMap<ResolvedMcpServerConfig, Record<string, unknown>>();
+
+/** `server` as its catalog writes it, before `${VAR}` is filled. */
+export function authoredMcpEntry(server: ResolvedMcpServerConfig): Record<string, unknown> {
+  return authored.get(server) ?? server;
+}
+
 export const MCP_CATALOG_FILENAME = ".mcp.json";
 
 export const STAGEFLOW_STAGE_ARTIFACTS_DIR_ENV = "STAGEFLOW_STAGE_ARTIFACTS_DIR";
@@ -259,6 +267,8 @@ export type ProjectMcpCatalogEntry = {
   tools: string[];
   /** True only for a console-origin server whose stored status is authenticated. */
   usableByStages: boolean;
+  /** Tools that are new or changed and so off. Absent when there are none. */
+  needsApproval?: number;
 };
 
 export type ProjectMcpCatalogListStatus = "ok" | "missing_catalog" | "invalid_config";
@@ -311,6 +321,10 @@ export async function listProjectMcpCatalog(
     }
     for (const row of servers) {
       row.tools = cachedToolNames(row.name);
+      // Imported here: the tool settings resolve entries with this module.
+      const { mcpToolsNeedingApproval } = await import("./mcpToolSettings.js");
+      const waiting = await mcpToolsNeedingApproval(projectRoot, row.name).catch(() => 0);
+      if (waiting > 0) row.needsApproval = waiting;
       if (row.transport === "http") {
         const stored = await mcpStoredGrantStatus(row.name);
         if (stored !== "unavailable") row.authStatus = stored;
@@ -795,6 +809,7 @@ export async function resolveStageMcpServersDetailed(
         interpolateString(text, takesSecrets ? own.env : values.env, name, options.stageId, own.refused);
     };
     servers[name] = interpolateServer(passed, fillOf, name, options.projectRoot);
+    authored.set(servers[name]!, entry);
     if (localToolsOff && !remoteOnly) {
       // With local tools off the adapter gets no `${NAME}` to fill, so the scope's rules hold for these too.
       for (const field of ADAPTER_FILLED_FIELDS) {

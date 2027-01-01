@@ -28,6 +28,7 @@ function fakeApi(overrides: Partial<ProjectMcpApi> = {}): ProjectMcpApi {
     importJson: async () => ({ added: [], secretsStored: [], errors: [] }),
     probe: async (name) => ({ name, status: "connected" }),
     tools: unused,
+    setTools: unused,
     oauthStatus: async (name) => ({ name, status: "not_authenticated" }),
     oauthStart: unused,
     oauthComplete: unused,

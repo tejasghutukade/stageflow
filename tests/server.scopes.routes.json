@@ -396,9 +396,9 @@
     "/api/project-mcp",
     "/api/project-mcp/import",
     "DELETE x4",
-    "GET x5",
+    "GET x6",
     "POST x4",
-    "PUT x2"
+    "PUT x3"
   ],
   "projectRoutes.ts": [
     "/api/projects",

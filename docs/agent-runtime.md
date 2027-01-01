@@ -112,7 +112,7 @@ An eval session (`source: eval`) that publishes stores the row with `hidden = 1`
 A call to a tool in `approvals.ask_first` (always including `bash`) pauses the turn. The session shows **waiting** until someone decides.
 
 - **One at a time.** A session has at most one pending approval, and it stands for the exact call it was raised for (same tool, same arguments). A different call while one is pending is refused with `agent.session_busy`.
-- **Approved once means approved for the session.** An identical call (same tool, same arguments) that a person approved is not asked about again in that session. A different call, or a new session, asks again.
+- **Approved once means approved for the session.** An identical call (same tool, same arguments) that a person approved is not asked about again in that session. A different call, another tool with the same arguments, or a new session, asks again. An [MCP tool set to Ask](mcp-servers.md#tool-permissions) is the exception: it asks on every call.
 - **Denied** tells the model the operator refused and not to retry. The turn carries on.
 - **Who decides.** A person, in the Inbox or the agent session page, with `sf agents`, or with the MCP tool `decide_agent_action` (`action: approve` or `deny`). Channels cannot decide (`approvals.approvers.channel_ids` is reserved and ignored). When desktop notifications are on (Settings → Notifications), the console also raises one when an agent asks; it checks every 15 seconds while the console is open.
 - **Timeout.** After `timeout_minutes`, `on_timeout: skip` tells the model the action was skipped and the turn goes on; `deny` ends the turn with `agent.approval_expired`.

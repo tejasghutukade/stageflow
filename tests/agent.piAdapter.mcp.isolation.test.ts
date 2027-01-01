@@ -136,6 +136,7 @@ const EXPECTED_ISOLATED_GITHUB_ADAPTER_OPTIONS = {
       hostConfigDiscovery: "off",
       scriptMode: false,
       disableProxyTool: true,
+      sampling: false,
       outputGuard: {
         maxBytes: TOOL_OUTPUT_HARD_CEILING_BYTES,
         maxLines: Number.MAX_SAFE_INTEGER,

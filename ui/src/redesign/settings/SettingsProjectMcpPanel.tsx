@@ -3,6 +3,7 @@ import { LuPlus } from "react-icons/lu";
 import type { McpSecretsList, ProjectMcpServerConfig } from "../../api";
 import { McpServerForm } from "./McpServerForm";
 import { McpSignIn } from "./McpSignIn";
+import { McpTools } from "./McpTools";
 import { projectMcpApi, type ProjectMcpApi } from "./mcpApi";
 import {
   canSignIn,
@@ -34,6 +35,7 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [toolsFor, setToolsFor] = useState<string | null>(null);
 
   useEffect(() => {
     const session = createProjectMcpSettingsSession(api);
@@ -82,7 +84,12 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
     setFormError(null);
     setNotice(null);
     try {
-      if (settle(await session()?.save(name, config))) setForm(null);
+      const added = !state.servers.some((row) => row.name === name);
+      if (settle(await session()?.save(name, config))) {
+        setForm(null);
+        // A new server's tools are Ask until someone allows them, so offer that right away.
+        if (added) setToolsFor(name);
+      }
     } finally {
       setBusy(false);
     }
@@ -202,6 +209,11 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
                     {usable ? ` · ${usable}` : ""}
                     {row.error ? ` · ${row.error}` : ""}
                   </span>
+                  {row.needsApproval ? (
+                    <span className="font-sans text-xs text-[var(--sf-fail)]">
+                      {row.needsApproval} {row.needsApproval === 1 ? "tool needs" : "tools need"} approval
+                    </span>
+                  ) : null}
                 </span>
                 <span className="flex shrink-0 items-center gap-2.5">
                   <span className="flex items-center gap-1.5 font-sans text-xs text-[var(--sf-text-2)]">
@@ -240,6 +252,15 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
                   >
                     {probing ? "Checking…" : "Check"}
                   </button>
+                  <button
+                    type="button"
+                    className="flex h-8 items-center rounded-lg border border-[#ffffff1a] bg-[var(--sf-raised)] px-3 py-0 font-sans text-[13px] font-medium text-[var(--sf-text-1)]"
+                    aria-expanded={toolsFor === row.name}
+                    aria-label={`Tools of ${row.name}`}
+                    onClick={() => setToolsFor(toolsFor === row.name ? null : row.name)}
+                  >
+                    Tools
+                  </button>
                   {row.origin === "console" ? (
                     <>
                       <button
@@ -260,6 +281,9 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
                   ) : null}
                 </span>
               </div>
+              {toolsFor === row.name ? (
+                <McpTools name={row.name} version={row.status} api={api} onSaved={() => void session()?.toolsSaved()} />
+              ) : null}
               {signingIn === row.name ? (
                 <McpSignIn
                   name={row.name}

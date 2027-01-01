@@ -1,4 +1,7 @@
 {
+  "src/agent/mcpToolListing.ts": {
+    "wrapped": "static-registry"
+  },
   "src/agent/mcpWireStrip.ts": {
     "origins": "static-registry"
   },
@@ -85,6 +88,9 @@
   "src/config/mcpOAuth.ts": {
     "cachedBundle": "module-import",
     "grantTails": "path-lock"
+  },
+  "src/config/resolveStageMcpServers.ts": {
+    "authored": "run-keyed"
   },
   "src/diagnostics/checks.ts": {
     "homeIds": "host-constant",

@@ -61,7 +61,7 @@ describe("host MCP catalog", () => {
     await saveHostMcpServer("b", { command: "override" }, home);
     const cat = await loadMcpCatalog(root, { scope: { kind: "validate" } });
     expect(cat.origins).toEqual({ a: "project", b: "console" });
-    expect(cat.servers.b).toEqual({ command: "override" });
+    expect(cat.servers.b).toEqual({ command: "override", exposeResources: false });
     const projectOnly = await loadMcpCatalog(root);
     expect(Object.keys(projectOnly.servers)).toEqual(["a", "b"]);
   });
@@ -153,9 +153,9 @@ describe("snippets from other tools", () => {
     await saveHostMcpServer("b", { httpUrl: "https://b.test/mcp", type: "http" }, home);
     await saveHostMcpServer("c", { command: "npx", type: "stdio" }, home);
     const file = JSON.parse(readFileSync(hostMcpCatalogPath(home), "utf8")).mcpServers;
-    expect(file.a).toEqual({ url: "https://a.test/mcp", httpTransport: "sse" });
-    expect(file.b).toEqual({ url: "https://b.test/mcp" });
-    expect(file.c).toEqual({ command: "npx" });
+    expect(file.a).toEqual({ url: "https://a.test/mcp", httpTransport: "sse", exposeResources: false });
+    expect(file.b).toEqual({ url: "https://b.test/mcp", exposeResources: false });
+    expect(file.c).toEqual({ command: "npx", exposeResources: false });
   });
 
   it("rejects unknown types and a misplaced httpTransport", async () => {

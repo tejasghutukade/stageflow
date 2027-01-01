@@ -1795,7 +1795,8 @@ export class AgentService {
   async requestApproval(
     projectRoot: string,
     sessionId: string,
-    input: { tool: string; payload: Record<string, unknown>; turnId?: string | null },
+    /** `askFirst`: the tool's MCP server has it set to Ask, whatever the agent's `ask_first` says. */
+    input: { tool: string; payload: Record<string, unknown>; turnId?: string | null; askFirst?: boolean },
   ): Promise<AgentApproval> {
     return this.agentAwait(() =>
       this.exclusive(projectRoot, async () => {
@@ -1806,9 +1807,10 @@ export class AgentService {
         if (!live.definition.enabled && !isEvalSession(session)) throw new AgentError("agent.disabled");
         const definition = await this.effectiveDefinition(projectRoot, session);
         if (!isToolGranted(definition, input.tool)) throw new AgentError("agent.tool_not_granted");
-        if (!requiresAskFirst(definition, input.tool, projectRoot)) throw new AgentError("agent.approval_not_required");
-        const payloadHash = hashApprovalPayload(input.payload);
-        if (await this.store.hasExecutedPayload(this.owner(), sessionId, payloadHash)) {
+        if (!input.askFirst && !requiresAskFirst(definition, input.tool, projectRoot)) throw new AgentError("agent.approval_not_required");
+        const payloadHash = hashApprovalPayload(input.tool, input.payload);
+        // An Ask tool is put to a person every call.
+        if (!input.askFirst && (await this.store.hasExecutedPayload(this.owner(), sessionId, payloadHash))) {
           const prior = await this.store.findApprovalByPayload(this.owner(), sessionId, payloadHash);
           if (prior) return prior;
         }
@@ -2137,8 +2139,9 @@ async function evalDefinitionFiles(projectRoot: string): Promise<string[]> {
   return found;
 }
 
-export function hashApprovalPayload(payload: Record<string, unknown>): string {
-  return sha256(stableJson(payload));
+/** The tool is part of it, so that a decision on one tool never stands for another with the same arguments. */
+export function hashApprovalPayload(tool: string, payload: Record<string, unknown>): string {
+  return sha256(stableJson({ tool, payload }));
 }
 
 function stableJson(value: unknown): string {
