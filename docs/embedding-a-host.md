@@ -443,6 +443,21 @@ Every field is optional, and there are no others: no other console text can be c
 
 `mcpUrl` and every link must be an absolute `https` URL with no user name or password in it. The Host checks them: any other value is left out and a warning naming the field is logged. A `hostProfile` that throws gives an empty profile, and the rest of `host-info` is still served. `mcpUrl` does not change where the Host listens or `host.mcpUrl`, and the Host does not route it: serve it yourself.
 
+#### Signed out
+
+Since 0.73.98, a Host where people sign in elsewhere can have the console say so. When both of these hold, a request refused with `401` shows **You're signed out** with one **Sign in** button, in place of the control-token prompt:
+
+- the Host is managed (`STAGEFLOW_PLATFORM_URL` is set, so `host-info` reports `managed: true`);
+- the profile gives `links.signIn`.
+
+Otherwise the console asks for the control token, as a local Host does. A `401` with the code `repository_auth_failed` is about a repository's git credentials, not the person: it shows neither, and the error stays where the request was made.
+
+**Sign in** opens `links.signIn` in the same tab with a `return_to` query parameter: the full address of the console page the person was on, on the console's own origin (the part after `#` is included). Send them back there once they are signed in. Your sign-in page receives `return_to` from the browser, so anyone can write one: redirect only when its origin is your console's, or the page is an open redirect.
+
+The console reads the link from `GET /api/host-info` while the person is signed in and keeps it for that browser tab, so a reload after the session ends still shows the screen. A tab that has never had an answer from `host-info` shows the token prompt, so send a signed-out visitor to your sign-in page before serving the console.
+
+Work the Workshop had already autosaved is there after signing in; edits made after the session ended are not saved. Editors that warn about unsaved changes still warn before leaving.
+
 With `hostProfile` set, even when it returns nothing, the console also follows the caller's [scope](#who-is-asking) on these screens:
 
 - Below `drive`, Guide is left out of the rail and the command palette, and its page says the scope it needs.

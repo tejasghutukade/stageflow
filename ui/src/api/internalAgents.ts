@@ -1,4 +1,5 @@
 import { authorizationHeaders } from "./controlToken";
+import { apiFetch } from "./apiFetch";
 
 /** Wire type for `GET /api/internal-agents` (src/operatorAgent/internalAgents.ts). */
 export type InternalAgent = {
@@ -16,7 +17,7 @@ export const HIDDEN_INTERNAL_AGENTS: InternalAgentsResponse = { visible: false, 
 /** Any failure reads as hidden. */
 export async function fetchInternalAgents(): Promise<InternalAgentsResponse> {
   try {
-    const res = await fetch("/api/internal-agents", { headers: authorizationHeaders() });
+    const res = await apiFetch("/api/internal-agents", { headers: authorizationHeaders() });
     if (!res.ok) return HIDDEN_INTERNAL_AGENTS;
     const body = (await res.json()) as Partial<InternalAgentsResponse>;
     if (body.visible !== true || !Array.isArray(body.agents)) return HIDDEN_INTERNAL_AGENTS;

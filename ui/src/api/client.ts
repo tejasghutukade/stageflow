@@ -107,7 +107,8 @@ import type {
   MemoryDetail,
   MemorySummary,
 } from "./types";
-import { authorizationHeaders, notifyControlTokenRequired } from "./controlToken";
+import { authorizationHeaders } from "./controlToken";
+import { apiFetch } from "./apiFetch";
 
 /** A refused `api()` call: the Host's `error` as the message, with its status and `code`. */
 export class ApiError extends Error {
@@ -129,7 +130,7 @@ export class ApiError extends Error {
 const CLIENT_HEADERS = { "X-Stageflow-Client": "console" };
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -139,9 +140,6 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const body = (await res.json().catch(() => ({}))) as T & { error?: string; code?: unknown; returnAddress?: unknown };
-  if (res.status === 401) {
-    notifyControlTokenRequired();
-  }
   if (!res.ok) {
     throw new ApiError(
       body.error ?? `Request failed (${res.status})`,
@@ -198,7 +196,7 @@ async function taskWriteRequest(
   input: unknown,
 ): Promise<TaskWriteResult> {
   try {
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -295,13 +293,12 @@ export class ChannelApiError extends Error {
 }
 
 async function channelRequest<T>(path: string, method: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     method,
     headers: { "Content-Type": "application/json", ...authorizationHeaders() },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const parsed = (await res.json().catch(() => ({}))) as T & { code?: string };
-  if (res.status === 401) notifyControlTokenRequired();
   if (!res.ok) throw new ChannelApiError(typeof parsed.code === "string" ? parsed.code : `HTTP_${res.status}`);
   return parsed;
 }
@@ -438,7 +435,7 @@ export async function createTriggerWithDetails(
   input: CreateTriggerInput,
 ): Promise<CreateTriggerResult> {
   try {
-    const res = await fetch("/api/triggers", {
+    const res = await apiFetch("/api/triggers", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -509,7 +506,7 @@ export async function createStageWithDetails(
   input: CreateStageInput,
 ): Promise<CreateStageResult> {
   try {
-    const res = await fetch("/api/stages", {
+    const res = await apiFetch("/api/stages", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -555,11 +552,10 @@ export async function runSkillDoctor(
   skillName: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const res = await fetch(`/api/skills/${encodeURIComponent(skillName)}/doctor`, {
+    const res = await apiFetch(`/api/skills/${encodeURIComponent(skillName)}/doctor`, {
       method: "POST",
       headers: { ...authorizationHeaders() },
     });
-    if (res.status === 401) notifyControlTokenRequired();
     if (res.ok) return { ok: true };
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     return { ok: false, error: body.error ?? `Request failed (${res.status})` };
@@ -572,7 +568,7 @@ export async function installSkill(
   input: SkillInstallInput,
 ): Promise<SkillInstallResult> {
   try {
-    const res = await fetch("/api/skills/install", {
+    const res = await apiFetch("/api/skills/install", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify({
@@ -681,7 +677,7 @@ export async function postProviderApiKey(
   apiKey: string,
 ): Promise<ProviderAuthMutationResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/providers/${encodeURIComponent(providerId)}/login`,
       {
         method: "POST",
@@ -715,7 +711,7 @@ export async function postProviderLogout(
   providerId: string,
 ): Promise<ProviderAuthMutationResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/providers/${encodeURIComponent(providerId)}/logout`,
       {
         method: "POST",
@@ -749,7 +745,7 @@ export async function postProviderOauthLogin(
   providerId: string,
 ): Promise<LoginSessionMutationResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/providers/${encodeURIComponent(providerId)}/login`,
       {
         method: "POST",
@@ -794,7 +790,7 @@ export async function postProviderLoginAnswer(
   value: string,
 ): Promise<LoginSessionMutationResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/providers/${encodeURIComponent(providerId)}/login/${encodeURIComponent(sessionId)}/answer`,
       {
         method: "POST",
@@ -829,7 +825,7 @@ export async function postProviderLoginCancel(
   sessionId: string,
 ): Promise<LoginSessionMutationResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/providers/${encodeURIComponent(providerId)}/login/${encodeURIComponent(sessionId)}/cancel`,
       {
         method: "POST",
@@ -902,7 +898,7 @@ export async function startRunWithDetails(
   projectRoot?: string,
 ): Promise<StartRunResult> {
   try {
-    const res = await fetch("/api/runs", {
+    const res = await apiFetch("/api/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify({
@@ -1022,7 +1018,7 @@ export async function retryStageWithDetails(
   stageId: string,
 ): Promise<RetryStageResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(stageId)}/retry`,
       {
         method: "POST",
@@ -1116,7 +1112,7 @@ export async function postFeedbackDecisionWithDetails(
   },
 ): Promise<FeedbackDecisionResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(stageId)}/feedback-decision`,
       {
         method: "POST",
@@ -1246,7 +1242,7 @@ export async function fetchRunArtifact(
   runId: string,
   relativePath: string,
 ): Promise<string> {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/runs/${encodeURIComponent(runId)}/artifact?path=${encodeURIComponent(relativePath)}`,
     { headers: { ...authorizationHeaders() } },
   );
@@ -1286,7 +1282,7 @@ export async function createDraftPackageWithDetails(
   input: CreateDraftPackageInput,
 ): Promise<CreateDraftPackageResult> {
   try {
-    const res = await fetch("/api/drafts/create", {
+    const res = await apiFetch("/api/drafts/create", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -1347,7 +1343,7 @@ export async function overwriteDraftPackageWithDetails(
   input: OverwriteDraftPackageInput,
 ): Promise<OverwriteDraftPackageResult> {
   try {
-    const res = await fetch("/api/drafts/overwrite", {
+    const res = await apiFetch("/api/drafts/overwrite", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -1408,7 +1404,7 @@ export async function planDraftPackage(
   input: PlanDraftPackageInput,
 ): Promise<PlanDraftPackageResult> {
   try {
-    const res = await fetch("/api/drafts/plan", {
+    const res = await apiFetch("/api/drafts/plan", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -1448,7 +1444,7 @@ export async function openDraftPackage(
   input: OpenDraftPackageInput,
 ): Promise<OpenDraftPackageResult> {
   try {
-    const res = await fetch("/api/drafts/open", {
+    const res = await apiFetch("/api/drafts/open", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -1501,7 +1497,7 @@ export async function attachTaskArtifact(
   input: AttachTaskInput,
 ): Promise<AttachTaskResult> {
   try {
-    const res = await fetch("/api/drafts/attach-task", {
+    const res = await apiFetch("/api/drafts/attach-task", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -1545,7 +1541,7 @@ export async function getWorkshopAutosave(input: {
   try {
     const params = new URLSearchParams({ key: input.key });
     if (input.project_root) params.set("project_root", input.project_root);
-    const res = await fetch(`/api/workshop/autosave?${params}`, {
+    const res = await apiFetch(`/api/workshop/autosave?${params}`, {
       headers: { ...authorizationHeaders() },
     });
     const body = (await res.json().catch(() => ({}))) as {
@@ -1578,7 +1574,7 @@ export async function putWorkshopAutosave(
   payload: WorkshopAutosavePayload & { project_root?: string },
 ): Promise<PutWorkshopAutosaveResult> {
   try {
-    const res = await fetch("/api/workshop/autosave", {
+    const res = await apiFetch("/api/workshop/autosave", {
       method: "PUT",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(payload),
@@ -1609,7 +1605,7 @@ export async function clearWorkshopAutosave(input: {
   project_root?: string;
 }): Promise<ClearWorkshopAutosaveResult> {
   try {
-    const res = await fetch("/api/workshop/autosave", {
+    const res = await apiFetch("/api/workshop/autosave", {
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -1640,7 +1636,7 @@ export async function checkWorkshopDiskChange(
   input: WorkshopDiskChangeInput,
 ): Promise<WorkshopDiskChangeResult> {
   try {
-    const res = await fetch("/api/workshop/disk-change", {
+    const res = await apiFetch("/api/workshop/disk-change", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input),
@@ -1696,7 +1692,7 @@ function isWorkshopChatTurnPayload(
 
 export async function listWorkshopSessions(): Promise<ListWorkshopSessionsResult> {
   try {
-    const res = await fetch("/api/workshop/sessions", {
+    const res = await apiFetch("/api/workshop/sessions", {
       headers: { ...authorizationHeaders() },
     });
     const body = (await res.json().catch(() => ({}))) as {
@@ -1724,7 +1720,7 @@ export async function createWorkshopSession(input?: {
   id?: string;
 }): Promise<CreateWorkshopSessionResult> {
   try {
-    const res = await fetch("/api/workshop/sessions", {
+    const res = await apiFetch("/api/workshop/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify(input?.id ? { id: input.id } : {}),
@@ -1752,7 +1748,7 @@ export async function createWorkshopSession(input?: {
 
 export async function listWorkshopPicker(): Promise<ListWorkshopPickerResult> {
   try {
-    const res = await fetch("/api/workshop/picker", {
+    const res = await apiFetch("/api/workshop/picker", {
       headers: { ...authorizationHeaders() },
     });
     const body = (await res.json().catch(() => ({}))) as {
@@ -1785,7 +1781,7 @@ export async function putWorkshopBuild(
   },
 ): Promise<GetWorkshopBuildResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/workshop/builds/${encodeURIComponent(buildId)}`,
       {
         method: "PUT",
@@ -1829,7 +1825,7 @@ export async function getWorkshopBuild(
   buildId: string,
 ): Promise<GetWorkshopBuildResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/workshop/builds/${encodeURIComponent(buildId)}`,
       { headers: { ...authorizationHeaders() } },
     );
@@ -1859,7 +1855,7 @@ export async function focusWorkshopBuild(input: {
   relativePath: string;
 }): Promise<FocusWorkshopBuildResult> {
   try {
-    const res = await fetch("/api/workshop/focus", {
+    const res = await apiFetch("/api/workshop/focus", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify({
@@ -1893,7 +1889,7 @@ export async function updateWorkshopSessionActiveBuild(input: {
   activeBuildId: string | null;
 }): Promise<UpdateWorkshopSessionActiveBuildResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/workshop/sessions/${encodeURIComponent(input.sessionId)}`,
       {
         method: "PATCH",
@@ -1929,7 +1925,7 @@ export async function getWorkshopSession(
   sessionId: string,
 ): Promise<GetWorkshopSessionResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/workshop/sessions/${encodeURIComponent(sessionId)}`,
       { headers: { ...authorizationHeaders() } },
     );
@@ -1962,7 +1958,7 @@ export async function undoWorkshopSessionMutation(input: {
   mutationId?: string;
 }): Promise<WorkshopSessionMutationResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/workshop/sessions/${encodeURIComponent(input.sessionId)}/undo`,
       {
         method: "POST",
@@ -2024,7 +2020,7 @@ export async function acceptWorkshopSessionMutation(input: {
   mutationId?: string;
 }): Promise<WorkshopSessionMutationResult> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/workshop/sessions/${encodeURIComponent(input.sessionId)}/accept`,
       {
         method: "POST",
@@ -2085,7 +2081,7 @@ export async function sendWorkshopChatTurn(
   input: WorkshopChatTurnInput,
 ): Promise<WorkshopChatTurnResult> {
   try {
-    const res = await fetch("/api/workshop/chat", {
+    const res = await apiFetch("/api/workshop/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify({
@@ -2130,7 +2126,7 @@ export async function stopWorkshopChat(sessionId: string): Promise<{
   buildId?: string | null;
 } | null> {
   try {
-    const res = await fetch("/api/workshop/chat/stop", {
+    const res = await apiFetch("/api/workshop/chat/stop", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authorizationHeaders() },
       body: JSON.stringify({ sessionId }),
@@ -2171,7 +2167,7 @@ export async function sendWorkshopChatTurnStreaming(
 ): Promise<WorkshopChatTurnResult> {
   let openedNdjson = false;
   try {
-    const res = await fetch("/api/workshop/chat", {
+    const res = await apiFetch("/api/workshop/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -2365,7 +2361,7 @@ export async function writeCatalogFile(input: {
   /** Apply the content onto the existing file, keeping comments and untouched lines. */
   preserve_formatting?: boolean;
 }): Promise<WriteCatalogFileResult> {
-  const res = await fetch("/api/catalog/file", {
+  const res = await apiFetch("/api/catalog/file", {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -2387,9 +2383,6 @@ export async function writeCatalogFile(input: {
     error?: string;
     findings?: ValidationFinding[];
   };
-  if (res.status === 401) {
-    notifyControlTokenRequired();
-  }
   if (!res.ok) {
     return {
       ok: false,
@@ -2439,7 +2432,7 @@ export function memoryCardReadPath(id: string, key: string, previous = false): s
 }
 
 async function memoryRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -2449,7 +2442,6 @@ async function memoryRequest<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const body = (await res.json().catch(() => ({}))) as T & { code?: unknown; error?: unknown };
-  if (res.status === 401) notifyControlTokenRequired();
   if (!res.ok) {
     const code = typeof body.code === "string" ? body.code : undefined;
     const error = new Error(typeof body.error === "string" ? body.error : code ?? `Request failed (${res.status})`) as MemoryRequestError;
@@ -2516,9 +2508,8 @@ export class BrowserProfileApiError extends Error {
 }
 
 async function browserProfileRequest<T>(path: string, method: string): Promise<T> {
-  const res = await fetch(path, { method, headers: { "Content-Type": "application/json", ...authorizationHeaders() } });
+  const res = await apiFetch(path, { method, headers: { "Content-Type": "application/json", ...authorizationHeaders() } });
   const parsed = (await res.json().catch(() => ({}))) as T & { code?: string; error?: string };
-  if (res.status === 401) notifyControlTokenRequired();
   if (!res.ok) {
     throw new BrowserProfileApiError(
       typeof parsed.code === "string" ? parsed.code : `HTTP_${res.status}`,
