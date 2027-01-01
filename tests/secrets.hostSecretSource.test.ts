@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   hostMcpCatalogPath,
   readMcpSecrets,
@@ -14,6 +14,7 @@ import { resolveStageMcpServers } from "../src/config/resolveStageMcpServers.js"
 import { defineSecretSourceConformance } from "../src/conformance/secretSourceConformance.js";
 import { REDACTION_SECRETS_FILENAME } from "../src/logging/namedSecrets.js";
 import { runWithOwner } from "../src/owner/context.js";
+import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 import { prepareResumeAttemptHome } from "../src/runtime/resumeAttemptPrep.js";
 import { claimSecretSource, hostSecretSource, SECRET_SOURCE_CONFLICT, secretSourceInjected } from "../src/secrets/hostSecretSource.js";
@@ -77,18 +78,25 @@ describe("the Host's secret source", () => {
 
   it("gives the Cursor key and each owner's own MCP secret from the injected source", async () => {
     const source = claim(new MemorySecretSource());
+    const home = await scratch();
+    vi.stubEnv("STAGEFLOW_HOME", home);
+    resetGlobalStageflowHomeForTests();
+    cleanups.push(() => { vi.unstubAllEnvs(); resetGlobalStageflowHomeForTests(); });
     const root = await scratch();
-    await writeFile(path.join(root, ".mcp.json"), JSON.stringify({
-      mcpServers: { crm: { url: "https://crm.example/mcp", headers: { Authorization: "Bearer ${CRM_TOKEN}" } } },
-    }));
+    const entry = { url: "https://crm.example/mcp", headers: { Authorization: "Bearer ${CRM_TOKEN}" } };
+    await writeFile(path.join(root, ".mcp.json"), JSON.stringify({ mcpServers: { theirs: entry } }));
     await source.set(LOCAL_OWNER, "cursor", "api-key", "cursor-key");
     expect(await readCursorApiKey({}, undefined, LOCAL_OWNER)).toBe("cursor-key");
+    const resolve = (name: string) =>
+      resolveStageMcpServers({ projectRoot: root, allowlist: [name], env: {}, home, scope: { kind: "agent" } });
     for (const id of ["alice", "bob"]) {
       const owner = ownerScope(id);
       await source.set(owner, "mcp", "CRM_TOKEN", `${id}-token`);
-      const servers = await runWithOwner(owner, () =>
-        resolveStageMcpServers({ projectRoot: root, allowlist: ["crm"], env: {}, scope: { kind: "agent" } }));
+      await runWithOwner(owner, () => saveHostMcpServer("crm", entry, home, source));
+      const servers = await runWithOwner(owner, () => resolve("crm"));
       expect(servers.crm).toMatchObject({ headers: { Authorization: `Bearer ${id}-token` } });
+      // A project file cannot name a console secret, the owner's own included.
+      await expect(runWithOwner(owner, () => resolve("theirs"))).rejects.toMatchObject({ code: "unresolved_var" });
     }
   });
 
