@@ -60,14 +60,16 @@ Placeholders: `${NAME}` is required; `${NAME:-default}` falls back to `default` 
 
 ### Which server a secret belongs to
 
-A console secret is bound to the server it was saved for. Stageflow records the **origin** (scheme, host and port) of that server's `url`, and fills the secret only into console entries with that origin, in their own `url`, `headers`, `bearerToken` and `oauth`. A `command` server has no origin: its secret is bound to the server's name and fills that server's `command`, `args`, `env` and `cwd`. A server whose whole `url` is one secret (`${MCP_URL}`) is bound by name the same way.
+A console secret is bound to the server it was saved for. Stageflow records the **origin** (scheme, host and port) of that server's `url`, and fills the secret only into console entries with that origin, in their own `url`, `headers`, `bearerToken` and `oauth`. A `command` server has no origin: its secret is bound to the server's name and fills that server's `command`, `args`, `env` and `cwd`. A server whose whole `url` is one secret (`${MCP_URL}`) is bound to its name, that secret's name and the origin of its value (kept as a digest).
 
 - A project `.mcp.json` entry cannot use a console server's secret, whatever its URL.
 - A console server on another origin cannot use it either. Two servers on different origins need two secret names.
 - A refused placeholder fails as unresolved, naming the server and the placeholder, never the value.
 - Saving a server with a URL on another origin clears the binding: enter the secret again (it shows as "needed"). A literal token pasted with the new URL counts as entering it.
 - A secret placeholder may not make up part of a URL's host or port.
-- A secret saved before 0.73.89, or set before its server was saved, is bound on first use to the console entries that name it, when they all have one origin. When they disagree it is not filled until only one origin names it. When no console entry names it, agents and Check do not use it.
+- A secret saved before 0.73.89, or set before its server was saved, is bound on first use to the console entries that name it, when they all have one origin. When they disagree it must be entered again. When no console entry names it, agents and Check do not use it.
+- When servers on different origins name one secret (an earlier version reused one name for the same pasted token), paste the token into each server and save it: each then has its own secret where needed. Or remove or change all but one of them and enter the secret again.
+- Removing a `command` server, or one whose whole `url` is a secret, clears its bindings: a new server of the same name needs the secret entered again. So does giving a URL secret a value on another origin, for the other secrets of that server.
 - The record is kept as `secretOrigins` beside the server list in `mcp/.mcp.json` (or in the embedder's config store).
 
 ### Who fills `${NAME}`

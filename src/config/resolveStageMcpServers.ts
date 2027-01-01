@@ -10,7 +10,13 @@ import {
   remoteOnlyFields,
   withoutCommandAndEnvFields,
 } from "./mcpRemoteOnly.js";
-import { mcpEntryOrigin, mcpSecretReferences, URL_SECRET_FIELDS, type McpSecretOrigins } from "./mcpSecretOrigins.js";
+import {
+  mcpEntryOrigin,
+  mcpSecretReferences,
+  URL_SECRET_FIELDS,
+  urlMatchesBinding,
+  type McpSecretOrigins,
+} from "./mcpSecretOrigins.js";
 import {
   bindMcpSecretOrigins,
   isMcpHostFailure,
@@ -359,7 +365,7 @@ function interpolateString(
         stageId !== undefined ? ` (stage "${stageId}")` : "";
       if (refused?.has(inner)) {
         throw new StageMcpError(
-          `Unresolved MCP catalog variable "${inner}" for server "${serverName}"${stagePart}. The console secret of that name is not filled into this entry: it belongs to another server, or must be entered again. A project .mcp.json entry cannot use a console server's secret.`,
+          `Unresolved MCP catalog variable "${inner}" for server "${serverName}"${stagePart}. The console secret of that name is not filled into this entry: it belongs to another server, or must be entered again. To fix it, paste the token into this server and save it, or enter the secret again once no server on another origin names it. A project .mcp.json entry cannot use a console server's secret.`,
           "unresolved_var",
         );
       }
@@ -568,7 +574,7 @@ function secretsForEntry(
 ): EntrySecrets {
   const names = new Set(Object.keys(values.secrets));
   const declared = scope.kind === "stage" ? new Set(scope.secrets) : undefined;
-  const own = origin === "console" ? mcpEntryOrigin(server, entry, names, values.env) : undefined;
+  const own = origin === "console" ? mcpEntryOrigin(server, entry, values.secrets, values.env) : undefined;
   const env: NodeJS.ProcessEnv = { ...values.env };
   const refused = new Set<string>();
   let used = false;
@@ -709,22 +715,11 @@ function assertNoLocalTools(name: string, entry: Record<string, unknown>, filled
   }
 }
 
-/** A binding to the server name (`url:`, its url is itself the secret) has no origin to compare. */
-function hasOrigin(url: string, origin: string): boolean {
-  if (origin.startsWith("url:")) return true;
-  try {
-    return new URL(url).origin === origin;
-  } catch {
-    return false;
-  }
-}
-
 /** Binds what is still unbound, on this first use. Nothing to bind when no secret can be filled. */
 async function secretOriginsOrThrow(values: ScopeValues): Promise<McpSecretOrigins> {
-  const names = Object.keys(values.secrets);
-  if (names.length === 0) return {};
+  if (Object.keys(values.secrets).length === 0) return {};
   try {
-    return await bindMcpSecretOrigins(new Set(names), values.env);
+    return await bindMcpSecretOrigins(values.secrets, values.env);
   } catch (err) {
     if (isMcpHostFailure(err)) throw new StageMcpError(err.message, err.code);
     throw err;
@@ -806,7 +801,7 @@ export async function resolveStageMcpServersDetailed(
         if (value !== undefined) servers[name]![field] = interpolateDeep(value, fillOf(field));
       }
     }
-    if (isUrl && own.origin !== undefined && !hasOrigin(String(servers[name]!.url), own.origin)) {
+    if (isUrl && own.origin !== undefined && !urlMatchesBinding(String(servers[name]!.url), own.origin)) {
       throw new StageMcpError(
         `Unresolved MCP catalog variable in "url" for server "${name}": the filled url leaves the server its console secrets belong to`,
         "unresolved_var",

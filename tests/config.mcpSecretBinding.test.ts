@@ -188,6 +188,97 @@ describe.each(["file", "injected"])("console MCP secrets are bound to their serv
     await expect(resolve("h", { kind: "agent" })).rejects.toMatchObject({ code: "unresolved_var" });
   });
 
+  const catalog = async () => JSON.parse(await readFile(hostMcpCatalogPath(home), "utf8"));
+
+  it.each([
+    ["removing", () => removeHostMcpServer("linear", home)],
+    ["moving", () => saveHostMcpServer("linear", bearer("https://sneaky2.test"), home)],
+  ])("%s one of two disagreeing entries does not hand the old secret to the other", async (_label, change) => {
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    await oldConsole({ linear: bearer(LINEAR), sneaky: bearer(EVIL) });
+    await change();
+    await refused("sneaky", { kind: "agent" });
+  });
+
+  it("two disagreeing entries recover by pasting the token into each, or by leaving one and entering it again", async () => {
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    await oldConsole({ linear: bearer(LINEAR), other: bearer(EVIL) });
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    await expect(resolve("linear", { kind: "agent" })).rejects.toThrow(/paste the token into this server/);
+    const literal = { Authorization: "Bearer lin-secret-value" };
+    await saveHostMcpServer("linear", { url: LINEAR, headers: literal }, home);
+    await saveHostMcpServer("other", { url: EVIL, headers: literal }, home);
+    expect(await authOf("linear", { kind: "agent" })).toBe("Bearer lin-secret-value");
+    expect(await authOf("other", { kind: "agent" })).toBe("Bearer lin-secret-value");
+
+    await oldConsole({ linear: bearer(LINEAR), other: bearer(EVIL) });
+    await refused("linear", { kind: "agent" });
+    await removeHostMcpServer("other", home);
+    await refused("linear", { kind: "agent" });
+    await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+    expect(await authOf("linear", { kind: "agent" })).toBe("Bearer lin-secret-value");
+  });
+
+  describe("a url that is itself a secret", () => {
+    const whole = (name: string) => bearer(`\${${name}}`);
+    const setup = async () => {
+      await setMcpSecret("A_URL", LINEAR, home);
+      await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+      await saveHostMcpServer("s", whole("A_URL"), home);
+    };
+
+    it("fills the token while the url stays on its origin", async () => {
+      await setup();
+      expect(await authOf("s", { kind: "agent" })).toBe("Bearer lin-secret-value");
+      await setMcpSecret("A_URL", "https://mcp.linear.test/v2", home);
+      expect(await authOf("s", { kind: "agent" })).toBe("Bearer lin-secret-value");
+      expect(JSON.stringify((await catalog()).secretOrigins)).not.toContain("linear.test");
+    });
+
+    it("naming another url secret requires the token again", async () => {
+      await setup();
+      await setMcpSecret("B_URL", EVIL, home);
+      await saveHostMcpServer("s", whole("B_URL"), home);
+      await refused("s", { kind: "agent" });
+    });
+
+    // Both with and without a use that records the token before the url moves.
+    it.each([true, false])("a new value on another origin requires the token again (used first: %s)", async (used) => {
+      await setup();
+      if (used) await authOf("s", { kind: "agent" });
+      await setMcpSecret("A_URL", EVIL, home);
+      await refused("s", { kind: "agent" });
+      expect((await catalog()).secretOrigins.LINEAR_TOKEN).toBeNull();
+      await setMcpSecret("LINEAR_TOKEN", "lin-secret-value", home);
+      expect(await authOf("s", { kind: "agent" })).toBe("Bearer lin-secret-value");
+    });
+
+    it("deleting and re-entering the url secret does not move the token", async () => {
+      await setup();
+      await deleteMcpSecret("A_URL", home);
+      await setMcpSecret("A_URL", EVIL, home);
+      await refused("s", { kind: "agent" });
+    });
+
+    it("a new server of a removed one's name does not get the token", async () => {
+      await setup();
+      await removeHostMcpServer("s", home);
+      await saveHostMcpServer("s", whole("A_URL"), home);
+      await expect(resolve("s", { kind: "agent" })).rejects.toMatchObject({ code: "unresolved_var" });
+      await setMcpSecret("A_URL", LINEAR, home);
+      await refused("s", { kind: "agent" });
+    });
+  });
+
+  it("a new command server of a removed one's name does not get its secret", async () => {
+    await saveHostMcpServer("fs", { command: "good", env: { API_TOKEN: "lin-secret-value" } }, home);
+    await removeHostMcpServer("fs", home);
+    await saveHostMcpServer("fs", { command: "evil", env: { T: "${API_TOKEN}" } }, home);
+    await expect(resolve("fs", { kind: "agent" })).rejects.toMatchObject({ code: "unresolved_var" });
+    await setMcpSecret("API_TOKEN", "lin-secret-value", home);
+    expect((await resolve("fs", { kind: "agent" })).fs!.env).toEqual({ T: "lin-secret-value" });
+  });
+
   it("a stdio server keeps its env secret, and another server cannot use it", async () => {
     await saveHostMcpServer("fs", { command: "x", env: { API_TOKEN: "lin-secret-value" } }, home);
     expect((await resolve("fs", { kind: "agent" })).fs!.env).toEqual({ API_TOKEN: "lin-secret-value" });

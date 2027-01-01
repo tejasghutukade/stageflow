@@ -1,11 +1,16 @@
+import { sha256Hex } from "../util/canonicalJson.js";
+
 /**
- * Which server a console MCP secret belongs to. A URL server's secret is bound to its origin, a local command's to
- * the server name (as are those of a server whose whole url is a secret), and it is filled into no other. `null` = the server moved and the secret must be entered again;
- * no record = not bound yet.
+ * Which server a console MCP secret belongs to; it is filled into no other. A URL server's secret is bound to its
+ * origin, a local command's to the server name, and one of a server whose whole url is a secret to the server name,
+ * that secret's name and a digest of the origin its value has. `null` = it must be entered again (its server moved or
+ * was removed, or servers on different origins name it); no record = not bound yet.
  */
 export type McpSecretOrigins = Record<string, string | null>;
 
 type Servers = Record<string, Record<string, unknown>>;
+/** The console secrets by name: a url that is itself one is bound by the origin of its value. */
+type Secrets = Readonly<Record<string, string>>;
 
 const PLACEHOLDER = /\$\{([^}]*)\}/g;
 const ENV_NAME = /^([A-Za-z_][A-Za-z0-9_]*)(?::-(.*))?$/;
@@ -33,58 +38,85 @@ export function mcpSecretReferences(entry: Record<string, unknown>): Set<string>
   return found;
 }
 
+function httpOrigin(url: string): { origin: string; host: string } | undefined {
+  try {
+    const { protocol, origin, host } = new URL(url);
+    return protocol === "http:" || protocol === "https:" ? { origin, host } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The digest keeps the host of a secret url out of the catalog. */
+const wholeUrlBinding = (server: string, secret: string, origin: string): string =>
+  `url:${server}:${secret}:${sha256Hex(origin)}`;
+
+/** Whether the url, once filled, still has the origin its secrets are bound to. */
+export function urlMatchesBinding(url: string, binding: string): boolean {
+  const origin = httpOrigin(url)?.origin;
+  if (origin === undefined) return false;
+  return binding.startsWith("url:") ? binding.endsWith(`:${sha256Hex(origin)}`) : binding === origin;
+}
+
+/** True when `binding` is to the server's name, so it must not outlive the server. */
+export function isBoundToServerName(binding: string, server: string): boolean {
+  return binding === `command:${server}` || binding.startsWith(`url:${server}:`);
+}
+
 /** Undefined when the url's host cannot be told without a secret or an unset variable: such an entry is given none. */
 export function mcpEntryOrigin(
   server: string,
   entry: Record<string, unknown>,
-  secretNames: ReadonlySet<string>,
+  secrets: Secrets,
   env: NodeJS.ProcessEnv,
 ): string | undefined {
   if (typeof entry.url !== "string") return `command:${server}`;
   const whole = WHOLE_PLACEHOLDER.exec(entry.url)?.[1];
-  if (whole !== undefined && secretNames.has(whole)) return `url:${server}`;
+  if (whole !== undefined && Object.hasOwn(secrets, whole)) {
+    const filled = httpOrigin(secrets[whole]!);
+    return filled && wholeUrlBinding(server, whole, filled.origin);
+  }
   // Whatever cannot be filled here is marked: it may stand in the path or query, never in the host.
   const url = entry.url.replace(PLACEHOLDER, (_match, inner: string) => {
     const parsed = ENV_NAME.exec(inner);
-    if (!parsed || secretNames.has(parsed[1]!)) return URL_MARK;
+    if (!parsed || Object.hasOwn(secrets, parsed[1]!)) return URL_MARK;
     return env[parsed[1]!] ?? parsed[2] ?? URL_MARK;
   });
-  try {
-    const { protocol, origin, host } = new URL(url);
-    if ((protocol !== "http:" && protocol !== "https:") || host.includes(URL_MARK)) return undefined;
-    return origin;
-  } catch {
-    return undefined;
-  }
+  const filled = httpOrigin(url);
+  return filled === undefined || filled.host.includes(URL_MARK) ? undefined : filled.origin;
 }
 
 /** The origins of the console entries that name `secret`; undefined stands for one that cannot be told. */
 export function originsNaming(
   secret: string,
   servers: Servers,
-  secretNames: ReadonlySet<string>,
+  secrets: Secrets,
   env: NodeJS.ProcessEnv,
 ): Set<string | undefined> {
   const found = new Set<string | undefined>();
   for (const [server, entry] of Object.entries(servers)) {
-    if (mcpSecretReferences(entry).has(secret)) found.add(mcpEntryOrigin(server, entry, secretNames, env));
+    if (mcpSecretReferences(entry).has(secret)) found.add(mcpEntryOrigin(server, entry, secrets, env));
   }
   return found;
 }
 
-/** Binds each secret that has no record and is named by entries of one origin only. True when anything changed. */
+/**
+ * Binds each secret that has no record to the origin of the console entries that name it. Entries that disagree
+ * leave it to be entered again, so a later removal or move cannot hand it to the one left. True when anything changed.
+ */
 export function bindUnrecordedSecrets(
   servers: Servers,
   records: McpSecretOrigins,
-  secretNames: ReadonlySet<string>,
+  secrets: Secrets,
   env: NodeJS.ProcessEnv,
 ): boolean {
   let changed = false;
-  for (const name of secretNames) {
+  for (const name of Object.keys(secrets)) {
     if (Object.hasOwn(records, name)) continue;
-    const [origin, ...others] = originsNaming(name, servers, secretNames, env);
-    if (origin === undefined || others.length > 0) continue;
-    records[name] = origin;
+    const [origin, ...others] = originsNaming(name, servers, secrets, env);
+    if (others.length > 0) records[name] = null;
+    else if (origin !== undefined) records[name] = origin;
+    else continue;
     changed = true;
   }
   return changed;
