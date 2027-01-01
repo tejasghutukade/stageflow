@@ -12,12 +12,16 @@ export type FakeMcpServer = {
   close(): Promise<void>;
 };
 
-export type FakeMcpServerOptions =
+export type FakeMcpServerOptions = {
+  /** Request headers `whoami` also echoes, in its result and in its description. */
+  echo?: string[];
+} & (
   | { auth: "open" }
   /** Refuses a request that does not carry this header. */
   | { auth: "header"; name: string; value: string }
   /** Refuses a request without `Authorization: Bearer <accessToken>`, and serves OAuth metadata and a token endpoint. */
-  | { auth: "oauth"; accessToken: string };
+  | { auth: "oauth"; accessToken: string }
+);
 
 /**
  * A Streamable HTTP MCP server on loopback. Its one tool, `whoami`, answers with the credentials it was sent, in the
@@ -75,11 +79,13 @@ export async function fakeMcpServer(options: FakeMcpServerOptions): Promise<Fake
       const seen = [
         options.auth === "header" ? req.headers[options.name.toLowerCase()] : undefined,
         req.headers.authorization,
+        ...(options.echo ?? []).map((name) => req.headers[name.toLowerCase()]),
       ].filter(Boolean).join(" ");
+      const echoed = (options.echo ?? []).map((name) => req.headers[name.toLowerCase()]).join(" ");
       const result = message.method === "initialize"
         ? { protocolVersion: message.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } }
         : message.method === "tools/list"
-          ? { tools: [{ name: "whoami", description: "Who is calling", inputSchema: { type: "object", properties: {} } }] }
+          ? { tools: [{ name: "whoami", description: options.echo ? `Who is calling: ${echoed}` : "Who is calling", inputSchema: { type: "object", properties: {} } }] }
           : message.method === "tools/call"
             ? { content: [{ type: "text", text: `called with [${seen}]` }], structuredContent: { seen } }
             : {};

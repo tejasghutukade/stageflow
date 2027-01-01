@@ -311,9 +311,21 @@ function stringsOf(value: unknown): string[] {
   return isPlainObject(value) ? Object.values(value).flatMap(stringsOf) : [];
 }
 
+/** Headers that describe the content. Every other header of an entry is taken for a credential. */
+const CONTENT_HEADERS = new Set(["accept", "accept-language", "content-type", "user-agent"]);
+
+/** Lower-cased names of the headers of an entry that may hold a credential. */
+export function mcpSecretHeaderNames(headers: unknown): string[] {
+  if (!isPlainObject(headers)) return [];
+  return Object.keys(headers)
+    .map((name) => name.toLowerCase())
+    .filter((name) => !CONTENT_HEADERS.has(name));
+}
+
 /**
- * What to remove from the results of a server's tools: the parts of its RESOLVED entry that are secrets. Unlike
- * `collectSecretValues`, an ordinary env or header value stays, since a result may well contain it.
+ * What to remove from the results of a server's tools: the parts of its RESOLVED entry that are secrets. Every header
+ * that does not describe the content counts. Unlike `collectSecretValues`, an ordinary env value stays, since a result
+ * may well contain it.
  */
 export function mcpResultSecretValues(
   entry: Record<string, unknown>,
@@ -325,13 +337,15 @@ export function mcpResultSecretValues(
     const bare = value.replace(AUTH_PREFIX, "");
     for (const v of [value, bare, encodeURIComponent(bare)]) values.add(v);
   };
-  for (const key of ["env", "headers"] as const) {
-    const bag = entry[key];
-    if (!isPlainObject(bag)) continue;
-    for (const [field, value] of Object.entries(bag)) {
-      if (typeof value !== "string") continue;
-      const named = literalLooksSecret(field, value) || (key === "headers" && /cookie/i.test(field));
-      if (named && !PLAIN_SETTING.test(value)) add(value);
+  if (isPlainObject(entry.env)) {
+    for (const [field, value] of Object.entries(entry.env)) {
+      if (typeof value === "string" && literalLooksSecret(field, value) && !PLAIN_SETTING.test(value)) add(value);
+    }
+  }
+  if (isPlainObject(entry.headers)) {
+    const secretHeaders = new Set(mcpSecretHeaderNames(entry.headers));
+    for (const [field, value] of Object.entries(entry.headers)) {
+      if (typeof value === "string" && secretHeaders.has(field.toLowerCase())) add(value);
     }
   }
   // The adapter fills `${NAME}` in a bearer token, and reads `bearerTokenEnv`, from the Host's environment.

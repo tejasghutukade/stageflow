@@ -8,7 +8,7 @@ import { updateMcpOAuthTokensForUrl } from "pi-mcp-adapter/oauth";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import { it } from "./helpers/localOwnerIt.js";
 import { createMcpResultStripExtension, mcpSessionSecrets } from "../src/agent/mcpResultStripExtension.js";
-import { originHeaderFetch } from "../src/config/mcpHttp.js";
+import { mcpServerAsksForSignIn, originHeaderFetch } from "../src/config/mcpHttp.js";
 import { saveHostMcpServer } from "../src/config/mcpHostCatalog.js";
 import { mcpResultSecretValues } from "../src/config/mcpRedaction.js";
 import { OAUTH_FILE_KEY_ENV, useHostMcpGrantEnv } from "../src/config/mcpOAuth.js";
@@ -91,6 +91,17 @@ describe("which console HTTP servers are signed in to", () => {
   });
 });
 
+describe("an answer that says nothing about signing in", () => {
+  it.each([403, 429, 500, 503])("%i is no answer", async (status) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status }));
+    try {
+      expect(await mcpServerAsksForSignIn("https://boards.example/mcp", {})).toBeUndefined();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
 describe("headers of an entry", () => {
   async function recorder(respond?: (path: string) => { status: number; location?: string }) {
     const seen: Array<{ path: string; key: unknown; authorization: unknown }> = [];
@@ -159,6 +170,17 @@ describe("stripping tool results", () => {
     expect(await readFile(file, "utf8")).toBe("head [redacted] tail");
   });
 
+  it("removes the leading lines of a secret the truncation cut through", async () => {
+    const secret = "-----BEGIN KEY-----\nfirstlineofkey\nsecondlineofkey";
+    const handlers = extension(async () => [secret]);
+    const stripped = await handlers.tool_result!(result(
+      "key: -----BEGIN KEY-----\nfirstlineofkey\n\n[MCP text output truncated: original 9 lines.]",
+      { outputGuard: { truncated: true } },
+    ));
+    expect(JSON.stringify(stripped)).not.toContain("firstlineofkey");
+    expect(JSON.stringify(stripped)).toContain("MCP text output truncated");
+  });
+
   it("reads the sign-in tokens on every call and keeps the replaced ones", async () => {
     const url = "https://boards.example/mcp";
     await mkdir(path.join(home, "agent"), { recursive: true });
@@ -172,12 +194,12 @@ describe("stripping tool results", () => {
     expect(await secrets()).toEqual(expect.arrayContaining(["first-access-token-value", "second-access-token-value"]));
   });
 
-  it("takes secrets from an entry and leaves its ordinary values", () => {
+  it("takes every header but the content ones, and the secret env values of an entry", () => {
     const values = mcpResultSecretValues({
       url: "https://boards.example/mcp",
       headers: { "X-API-Key": "header-api-key-value", Accept: "application/json", "X-Team": "boards-team" },
       env: { API_TOKEN_FILE: "/run/token-file", SERVICE_PASSWORD: "password-value", NODE_ENV: "production", PLAIN: "console-saved-value" },
     }, ["console-saved-value", "not-used-by-this-entry"]);
-    expect(values.sort()).toEqual(["console-saved-value", "header-api-key-value", "password-value"]);
+    expect(values.sort()).toEqual(["boards-team", "console-saved-value", "header-api-key-value", "password-value"]);
   });
 });

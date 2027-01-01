@@ -100,7 +100,7 @@ For remote (`url`) servers that use OAuth, choose **Sign in** on the server. Sta
 
 For the local owner, a stage reaches a console HTTP server with no resolved `Authorization` header in one of two ways:
 
-- **It signs in:** the Host calls it for the stage with the stored grant. A server with a stored sign-in counts. Otherwise the Host asks the server once, with the entry's headers and no token, and a `401` means it signs in; without a sign-in it ends `needs_auth`. If the server gives no answer, an entry with no headers of its own is taken for one that signs in.
+- **It signs in:** the Host calls it for the stage with the stored grant. A server with a stored sign-in counts. Otherwise the Host asks the server once, with the entry's headers and no token, and a `401` means it signs in; without a sign-in it ends `needs_auth`. If the server gives no answer (a network failure, a redirect off its origin, `403`, `408`, `429` or `5xx`), an entry with no headers of its own is taken for one that signs in.
 - **It does not** (an open server, or one with its own header such as `X-API-Key`): the stage worker connects to it, like a server with an `Authorization` header.
 
 The stage, the process that starts it and preflight apply the same rule. On the Host's calls to a signed-in server, the entry's own `headers` are sent to that server's origin only, never in place of `Authorization`, and not to the token endpoint.
@@ -112,10 +112,15 @@ An agent session and Check use a stored sign-in for a server with headers of its
 A server can echo what it was sent. Before a tool result of an MCP server reaches the model, the transcript, the log or a saved output file, these are replaced with `[redacted]` (values of 8 characters or more):
 
 - the stored sign-in's access and refresh token, read again on each call;
-- `env` and `headers` values that look like secrets (the rule in [Secrets](#secrets), and any cookie header), other than paths and plain URLs;
+- every header the entry declares, except `Accept`, `Accept-Language`, `Content-Type` and `User-Agent`, whatever its name and however its value was filled;
+- `env` values that look like secrets (the rule in [Secrets](#secrets)), other than paths and plain URLs;
 - every console secret the entry is filled with, `bearerToken`, and secrets in the `url` and `args`.
 
-On the Host's calls to a signed-in server, every header the entry declares is removed from results, except `Accept`, `Accept-Language`, `Content-Type` and `User-Agent`. Ordinary values such as `NODE_ENV=production` stay. This covers agents and Pi stages, not the Claude backend's stages.
+Ordinary `env` values such as `NODE_ENV=production` stay.
+
+On a `url` server's connection, what a request carried (its headers, its `Authorization` token, including one a `!command` produced, and secrets in the `url`) is also removed from the server's responses as they arrive, so a tool description or a connect error does not hold it either. An entry's headers do not follow a redirect to another origin. Not covered: a server with `caFile` (the response and redirect handling, not the result rules above), and the tool descriptions of a `command` server in a transcript or the tool cache (Check's answer is stripped).
+
+This covers agents and Pi stages, not the Claude backend's stages.
 
 ## Using servers
 

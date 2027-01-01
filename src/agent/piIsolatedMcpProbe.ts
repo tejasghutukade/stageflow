@@ -7,7 +7,8 @@ import {
   type ResolvedMcpServerConfig,
   type ResolvedMcpServers,
 } from "../config/resolveStageMcpServers.js";
-import { collectSecretValues, scrubText } from "../config/mcpRedaction.js";
+import { collectSecretValues, mcpResultSecretValues, scrubText } from "../config/mcpRedaction.js";
+import { readMcpSecrets } from "../config/mcpHostCatalog.js";
 import { listCachedMcpTools, type McpToolInfo } from "../config/mcpToolCache.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
@@ -380,10 +381,15 @@ export async function probeProjectMcpServer(
           : {}),
       };
     }
-    const tools =
+    const listed =
       waited.status === "connected"
         ? listCachedMcpTools(name, resolveHostAgentDir())?.tools
         : undefined;
+    // A server can put what it was sent in a description.
+    const sent = listed && mcpResultSecretValues(resolved, Object.values(await probeAttempt(() => readMcpSecrets())));
+    const tools = listed?.map((tool) =>
+      tool.description === undefined ? tool : { ...tool, description: scrubText(tool.description, sent!) },
+    );
     return { name, status: waited.status, ...(tools ? { tools } : {}) };
   } catch (err) {
     if (options.signal?.aborted) {

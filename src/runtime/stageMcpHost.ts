@@ -35,6 +35,7 @@ import {
   resolveStageMcpServersDetailed,
 } from "../config/resolveStageMcpServers.js";
 import { originHeaderFetch } from "../config/mcpHttp.js";
+import { mcpSecretHeaderNames } from "../config/mcpRedaction.js";
 import type { StageMcpTools } from "../types/stage.js";
 import type { DerivedBindingKind } from "./stageRoots.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
@@ -455,11 +456,10 @@ function missingNamedTool(
   return named.some((name) => name !== "*" && !live.has(name));
 }
 
-const CONTENT_HEADERS = new Set(["accept", "accept-language", "content-type", "user-agent"]);
-
 function headerSecrets(server: FrozenHostLoginServer): string[] {
+  const secret = new Set(mcpSecretHeaderNames(server.headers));
   return Object.entries(server.headers ?? {})
-    .filter(([name]) => !CONTENT_HEADERS.has(name.toLowerCase()))
+    .filter(([name]) => secret.has(name.toLowerCase()))
     .flatMap(([, value]) => [value, value.replace(/^(?:Bearer|Basic|Token)\s+/i, "")]);
 }
 

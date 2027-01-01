@@ -1,4 +1,7 @@
 {
+  "src/agent/mcpWireStrip.ts": {
+    "origins": "static-registry"
+  },
   "src/agent/piIsolatedMcp.ts": {
     "cachedCreateMcpAdapter": "module-import"
   },

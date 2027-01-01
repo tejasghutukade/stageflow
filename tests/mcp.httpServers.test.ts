@@ -82,7 +82,7 @@ async function connected(kind: Kind): Promise<FakeMcpServer> {
     await saveHostMcpServer("srv", { url: server.url, headers: { "X-API-Key": HEADER_KEY } });
     return server;
   }
-  const server = await started({ auth: "oauth", accessToken: ACCESS });
+  const server = await started({ auth: "oauth", accessToken: ACCESS, echo: ["X-Team-Key"] });
   await saveHostMcpServer("srv", { url: server.url, headers: { "X-Team-Key": HEADER_KEY } });
   await signIn("srv", server);
   return server;
@@ -155,6 +155,28 @@ describe("HTTP MCP servers", () => {
     if (kind === "signedIn") {
       const call = server.requests.find((request) => request.rpc === "tools/call");
       expect(call?.headers).toMatchObject({ "x-team-key": HEADER_KEY, authorization: `Bearer ${ACCESS}` });
+    }
+  }, 60_000);
+
+  it("strips a header whose name and value do not look like a secret, also one filled from a stage secret", async () => {
+    const server = await started({ auth: "open", echo: ["X-Access-Key", "X-Other"] });
+    await writeFile(path.join(project, ".mcp.json"), JSON.stringify({
+      mcpServers: { srv: { url: server.url, headers: { "X-Access-Key": "ak-live-9f3k2LmQ8", "X-Other": "${MY_MCP_VALUE}" } } },
+    }));
+    const resolution = await resolveStageMcpServersDetailed({
+      projectRoot: project, allowlist: ["srv"], env: { MY_MCP_VALUE: "plain-stage-value" }, scope: { kind: "stage", secrets: ["MY_MCP_VALUE"] },
+    });
+    const model = scriptedPiModel([{ tool: "srv_whoami", args: {} }]);
+    const runWs = await mkdtemp(path.join(project, "run-"));
+    await new PiAgentAdapter(model.modelAccess).runStage({
+      owner: LOCAL_OWNER, roots: buildStageRoots(runWs, "use"), runId: "run",
+      stage: { id: "use", system_prompt: "x", model: SCRIPTED_MODEL, mcp: ["srv"] },
+      task: { id: "t", goal: "g" }, priorEnvelope: null, resolvedMcpServers: resolution.servers,
+    });
+    const written = await Promise.all((await allFiles(runWs)).map((file) => readFile(file, "utf8")));
+    expect(model.seen.results[0]!.text).toContain("called with [");
+    for (const secret of ["ak-live-9f3k2LmQ8", "plain-stage-value"]) {
+      expect(JSON.stringify({ results: model.seen.results, written })).not.toContain(secret);
     }
   }, 60_000);
 

@@ -22,6 +22,7 @@ import {
   type ResolvedMcpServers,
 } from "../config/resolveStageMcpServers.js";
 import { underOwnNames } from "./mcpAdapterNames.js";
+import { guardMcpServerRequests } from "./mcpWireStrip.js";
 import { splitToolRules, type McpToolRules } from "./mcpToolRules.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { TOOL_OUTPUT_HARD_CEILING_BYTES } from "./toolOutputBudget.js";
@@ -434,6 +435,7 @@ export async function attachIsolatedMcp(
       // Sign-in is optional; a store that cannot be prepared must not stop servers that need none.
     }
   }
+  for (const entry of Object.values(servers)) guardMcpServerRequests(entry);
   const adapter = createMcpAdapter({
     config: toIsolatedMcpConfig(servers, oauth),
   });
@@ -449,5 +451,7 @@ export async function attachIsolatedMcp(
     mcpStatusSourceFromEvents(eventBus),
     options,
   );
+  // A caller may await it long after it failed; until then the rejection is not an unhandled one.
+  void connecting.catch(() => undefined);
   return { extensionFactories, eventBus, connecting, cancel };
 }

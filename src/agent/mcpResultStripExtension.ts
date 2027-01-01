@@ -41,6 +41,23 @@ function scrubValue<T>(value: T, secrets: readonly string[]): T {
   ) as T;
 }
 
+/** What the adapter adds after the preview of a result it cut. */
+const CUT_NOTICE = "\n\n[MCP text output truncated:";
+
+/** The adapter cuts between lines, so a secret of several lines can be left without its last ones. */
+function stripCutSecret(text: string, secrets: readonly string[]): string {
+  const at = text.lastIndexOf(CUT_NOTICE);
+  const preview = at === -1 ? text : text.slice(0, at);
+  for (const secret of secrets) {
+    for (let end = secret.lastIndexOf("\n"); end > 0; end = secret.lastIndexOf("\n", end - 1)) {
+      if (preview.endsWith(secret.slice(0, end))) {
+        return `${preview.slice(0, -end)}[redacted]${text.slice(preview.length)}`;
+      }
+    }
+  }
+  return text;
+}
+
 /** The adapter writes an oversized result to a temp file before any extension runs: rewrite that file too. */
 async function scrubAdapterFile(text: string, details: unknown, secrets: readonly string[]): Promise<void> {
   const spill = await readAdapterSpill(text, details);
@@ -65,8 +82,12 @@ export function createMcpResultStripExtension(options: {
         if (secrets.length === 0) return undefined;
         const text = event.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
         await scrubAdapterFile(text, event.details, secrets);
+        const cut = (event.details as { outputGuard?: { truncated?: boolean } } | undefined)?.outputGuard?.truncated;
+        const content = scrubValue(event.content, secrets);
         return {
-          content: scrubValue(event.content, secrets),
+          content: cut
+            ? content.map((block) => (block.type === "text" ? { ...block, text: stripCutSecret(block.text, secrets) } : block))
+            : content,
           details: scrubValue(event.details, secrets),
           ...(event.structuredContent !== undefined
             ? { structuredContent: scrubValue(event.structuredContent, secrets) }

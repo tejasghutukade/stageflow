@@ -17,25 +17,36 @@ export function originHeaderFetch(
 ): Fetch {
   const origin = new URL(serverUrl).origin;
   return async (input, init) => {
-    let url = new URL(input);
+    const url = new URL(input);
     if (url.origin !== origin) return base(input, init);
     const sent = new Headers(init?.headers);
     for (const [name, value] of Object.entries(headers)) {
       if (name.toLowerCase() !== "authorization" && !sent.has(name)) sent.set(name, value);
     }
-    for (let hop = 0; ; hop += 1) {
-      const response = await base(url, { ...init, headers: sent, redirect: "manual" });
-      const location = response.headers.get("location");
-      const repeatable = response.status === 307 || response.status === 308 || (init?.method ?? "GET") === "GET";
-      if (hop === MAX_REDIRECTS || location === null || response.status < 300 || response.status >= 400 || !repeatable) {
-        return response;
-      }
-      const next = new URL(location, url);
-      if (next.origin !== origin) return response;
-      await response.body?.cancel();
-      url = next;
-    }
+    return followSameOrigin(base, url, { ...init, headers: sent });
   };
+}
+
+/** Sends the request, following redirects only within the origin of `start`. */
+export async function followSameOrigin(base: Fetch, start: URL, init: RequestInit): Promise<Response> {
+  let url = start;
+  for (let hop = 0; ; hop += 1) {
+    const response = await base(url, { ...init, redirect: "manual" });
+    const location = response.headers.get("location");
+    const repeatable = response.status === 307 || response.status === 308 || (init.method ?? "GET") === "GET";
+    if (hop === MAX_REDIRECTS || location === null || response.status < 300 || response.status >= 400 || !repeatable) {
+      return response;
+    }
+    const next = new URL(location, url);
+    if (next.origin !== start.origin) return response;
+    await response.body?.cancel();
+    url = next;
+  }
+}
+
+/** Statuses that refuse or fail the request without saying whether a sign-in would help. */
+function saysNothingAboutSignIn(status: number): boolean {
+  return (status >= 300 && status < 400) || status === 403 || status === 408 || status === 429 || status >= 500;
 }
 
 /**
@@ -59,7 +70,7 @@ export async function mcpServerAsksForSignIn(
       signal: AbortSignal.timeout(SIGN_IN_CHECK_TIMEOUT_MS),
     });
     await response.body?.cancel();
-    if (response.status >= 300 && response.status < 400) return undefined;
+    if (saysNothingAboutSignIn(response.status)) return undefined;
     return response.status === 401;
   } catch {
     return undefined;
