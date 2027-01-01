@@ -381,6 +381,31 @@ describe("published artifacts in archives", () => {
   });
 });
 
+describe("another owner's files under owners/<digest>/", () => {
+  const OTHER = "owners/0123456789abcdef0123456789abcdef";
+
+  it("archives Workshop chats and preferences by default, and Guide chats never", async () => {
+    const { home, store } = await makeHome();
+    const kept = [`${OTHER}/workshop/sessions/w1/session.json`, `${OTHER}/preferences/workshop-model.json`];
+    const guide = `${OTHER}/guide/threads/t1/thread.json`;
+    const secrets = [`${OTHER}/channel-secrets.json`, `${OTHER}/identity-secrets.json`, `${OTHER}/connections.yaml`];
+    for (const file of [...kept, guide]) put(home, file);
+    for (const file of secrets) put(home, file, `${file} ${CANARY}`);
+    const port = { snapshotInto: store.snapshotInto.bind(store), ...noRuns };
+
+    const plain = await buildArchive({ store: port, homeDir: home });
+    const names = listing(plain.path);
+    for (const file of kept) expect(names, file).toContain(file);
+    for (const file of [guide, ...secrets]) expect(names, file).not.toContain(file);
+    expect(manifestOf(extract(plain.path)).contains_secrets).toBe(false);
+
+    const full = await buildArchive({ store: port, homeDir: home, includeSecrets: true });
+    const all = listing(full.path);
+    for (const file of [...kept, ...secrets]) expect(all, file).toContain(file);
+    expect(all).not.toContain(guide);
+  });
+});
+
 describe("the archive inventory and docs/data-directory.md", () => {
   it("has a rule for every path the layout table documents", () => {
     const doc = readFileSync(path.join(import.meta.dirname, "..", "docs", "data-directory.md"), "utf8");

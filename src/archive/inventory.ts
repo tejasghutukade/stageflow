@@ -42,6 +42,9 @@ export const ARCHIVE_RULES: readonly ArchiveRule[] = [
   { path: "channel-secrets.json", kind: "secret", reason: "secrets typed into Connections" },
   { path: "identity-secrets.json", kind: "secret", reason: "identity credentials and signing key" },
   { path: "owners/", kind: "secret", reason: "other owners' channel and identity secrets (and their connections), on a Host serving several owners" },
+  { path: "owners/*/workshop/sessions/", kind: "copy", reason: "Workshop chats of another owner" },
+  { path: "owners/*/preferences/", kind: "copy", reason: "preferences of another owner" },
+  { path: "owners/*/guide/threads/", kind: "never", reason: "Guide chats are not included in archives" },
   { path: "secrets/mcp-secrets.json", kind: "secret", reason: "values behind MCP ${NAME} references" },
   { path: "secrets/mcp-oauth.key", kind: "secret", reason: "key for the MCP sign-in store", group: "mcp-oauth" },
   { path: "agent/mcp-oauth-encrypted", kind: "secret", reason: "MCP sign-ins (useless without the key)", group: "mcp-oauth" },
@@ -75,19 +78,29 @@ export function isDeniedRunPath(relativePath: string): boolean {
   return segments.includes(".pi-agent") || segments[segments.length - 1] === "auth.json" || segments.includes("node_modules") || segments.includes(".git");
 }
 
+/** `owners/<digest>/…` as the rules spell it, so one rule covers every owner's folder. */
+const anyOwner = (relativePath: string): string => relativePath.replace(/^owners\/[^/]+\//, "owners/*/");
+
 /** The rule that names `relativePath`: the most specific one (an exact file, or the longest folder prefix). */
 export function ruleFor(relativePath: string): ArchiveRule | undefined {
   let best: ArchiveRule | undefined;
+  const wanted = anyOwner(relativePath);
   for (const rule of ARCHIVE_RULES) {
     const folder = rule.path.endsWith("/");
-    const matches = folder ? relativePath.startsWith(rule.path) || `${relativePath}/` === rule.path : relativePath === rule.path;
+    const matches = folder ? wanted.startsWith(rule.path) || `${wanted}/` === rule.path : wanted === rule.path;
     if (matches && (best === undefined || rule.path.length > best.path.length)) best = rule;
   }
   return best;
 }
 
+/** True when a folder under `owners/` leads to one that has its own rule, although `owners/` as a whole is secret. */
+export function hasOwnerRuleBelow(folderPath: string): boolean {
+  const prefix = anyOwner(`${folderPath}/`);
+  return ARCHIVE_RULES.some((rule) => rule.path !== "owners/" && rule.path.startsWith(prefix));
+}
+
 /** True when some rule is about this path or something inside it. Used to walk only the folders that matter. */
 export function ruleMentions(folderPath: string): boolean {
-  const prefix = `${folderPath}/`;
+  const prefix = anyOwner(`${folderPath}/`);
   return ARCHIVE_RULES.some((rule) => rule.path.startsWith(prefix) || rule.path === folderPath || (rule.path.endsWith("/") && prefix.startsWith(rule.path)));
 }

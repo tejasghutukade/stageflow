@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - On a Host serving several owners, Workshop chat sessions and Guide threads belong to the owner who started them: no other owner can list, read, continue or stop them. Sessions and threads written before this release are the Host owner's. ([#408](https://github.com/tejasghutukade/stageflow/issues/408))
 - `POST /api/settings` `workshopModel` from an owner other than the Host owner changes only that owner's model, not the Host's.
+- On a Host serving several owners, `sf archive` includes other owners' Workshop chats and Workshop model without `--include-secrets`, and never includes their Guide threads. ([#408](https://github.com/tejasghutukade/stageflow/issues/408))
 
 A Host with one owner keeps its files where they were and sees no change.
 
