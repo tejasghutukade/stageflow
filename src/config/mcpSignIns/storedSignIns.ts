@@ -577,6 +577,11 @@ export function createStoredSignIns(options: StoredSignInsOptions) {
     return { authorizationUrl: live(written.record)!.authorizationUrl };
   }
 
+  /** The client id the waiting sign-in presented, when it is not the entry's own. */
+  async function pendingClientId(name: string): Promise<string | undefined> {
+    return (await readRecord(name))?.pending?.client?.clientId;
+  }
+
   /** `server` is absent when the caller names no project; the entry's own client settings are then not known. */
   async function complete(name: string, server: McpSignInServer | undefined, input: string): Promise<McpOAuthStatus> {
     const record = await readRecord(name);
@@ -677,6 +682,7 @@ export function createStoredSignIns(options: StoredSignInsOptions) {
     refresh,
     start: beginSignIn,
     complete,
+    pendingClientId,
 
     async status(name: string, url?: string): Promise<McpOAuthStatus | "unavailable"> {
       let opened: Read;

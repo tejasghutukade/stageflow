@@ -208,6 +208,40 @@ describe.each(["files", "a grant store"] as const)("MCP sign-in settings, sign-i
     });
   }
 
+  it("asks no iss of a server that registered by itself because it takes no metadata document", async () => {
+    const server = await fake();
+    const host = await start({ mcpSignIn: { clientMetadataUrl: CIMD } });
+    await save(host, server);
+    const authorization = await signIn(host);
+    expect(authorization.searchParams.get("client_id")).toBe("fake-client");
+  });
+
+  it("refuses a return with no iss from a server that was presented the metadata document", async () => {
+    const server = await fake();
+    server.auth.clientMetadataDocuments = true;
+    const host = await start({ mcpSignIn: { clientMetadataUrl: CIMD } });
+    await save(host, server);
+    const started = await begin(host);
+    expect(new URL(started.body.authorizationUrl).searchParams.get("client_id")).toBe(CIMD);
+    const done = await complete(host, returned(started.body.authorizationUrl));
+    expect(done.status).toBe(400);
+    expect(done.body.error).toContain('no "iss"');
+  });
+
+  it("keeps an Authorization scheme of any name in the entry, so a replaced token still has it", async () => {
+    const server = await fake({ auth: "header", name: "Authorization", value: "Key short-1" });
+    const host = await start();
+    const saved = await save(host, server, { headers: { Authorization: "Key short-1" } });
+    expect(saved.secretsStored).toEqual(["REMOTE_TOKEN"]);
+    expect((await api(host, "GET", "/api/project-mcp/remote")).body.config.headers).toEqual({ Authorization: "Key ${REMOTE_TOKEN}" });
+
+    const rotated = await fake({ auth: "header", name: "Authorization", value: "Key short-2" });
+    await save(host, rotated, { headers: { Authorization: "Key ${REMOTE_TOKEN}" } });
+    expect((await api(host, "PUT", "/api/mcp-secrets/REMOTE_TOKEN", { value: "short-2" })).status).toBe(200);
+    expect((await api(host, "POST", "/api/project-mcp/remote/probe")).body.status).toBe("connected");
+    expect(rotated.requests.at(-1)!.headers.authorization).toBe("Key short-2");
+  });
+
   it("sends a token under a header of any name, and a replaced one", async () => {
     const server = await fake({ auth: "header", name: "X-Acme", value: "Key short-1" });
     const host = await start();

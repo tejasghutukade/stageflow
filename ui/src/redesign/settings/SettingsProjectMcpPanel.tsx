@@ -265,6 +265,7 @@ export function SettingsProjectMcpPanel({ api = projectMcpApi }: { api?: Project
               {signingIn === row.name ? (
                 <McpSignIn
                   name={row.name}
+                  origin={row.origin}
                   api={api}
                   onDone={() => void onSignedIn(row.name)}
                   onCancel={() => session()?.cancelSignIn()}

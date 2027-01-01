@@ -108,7 +108,7 @@ In the order of the MCP specification:
 1. The entry's `oauth.clientId` and `oauth.clientSecret`: a client you registered with the provider.
 2. The Host's client id metadata document, when the server says it takes one.
 3. Dynamic registration.
-4. Otherwise it asks you. **Sign in** shows the return address to register and takes the client id and secret; the API answers `400 client_required` with `returnAddress`.
+4. Otherwise it asks you. **Sign in** shows the return address to register and takes the client id and secret; the API answers `400 client_required` with `returnAddress`. A server from `.mcp.json` takes them in its entry instead.
 
 In the server's form, **Client id** and **Client secret** do the same ahead of time. The secret is stored as a secret. In a file:
 
@@ -129,7 +129,7 @@ Two Host settings, both optional. With neither, sign-ins return to this computer
 
 An entry's own `oauth.redirectUri` and `oauth.clientMetadataUrl` win. An invalid value stops the Host from starting.
 
-The Host serves no page at the return address. Whatever receives the browser there passes the full address, with its `code`, `state` and `iss`, to `POST /api/project-mcp/:name/oauth/complete` as `input`, or a person pastes it into the sign-in dialog. The `state` is the one in the `authorizationUrl` that `.../oauth/start` returned, which says which sign-in it belongs to. Because a public return address or metadata document is shared by every server, each server must then return `iss` ([below](#shared-client-id-or-return-address)).
+The Host serves no page at the return address. Whatever receives the browser there passes the full address, with its `code`, `state` and `iss`, to `POST /api/project-mcp/:name/oauth/complete` as `input`, or a person pastes it into the sign-in dialog. The `state` is the one in the `authorizationUrl` that `.../oauth/start` returned, which says which sign-in it belongs to. A public return address is shared by every server, and so is a metadata document by the servers that are presented it; those servers must return `iss` ([below](#shared-client-id-or-return-address)).
 
 A grant made before you changed the return address stays bound to the old registration: **Sign out**, then **Sign in**.
 
@@ -149,7 +149,7 @@ When a server answers `403 insufficient_scope`, the call fails without a retry a
 
 ### Shared client id or return address
 
-A server whose entry or Host sets a client id metadata document, or a return address that is not a loopback address, shares its identity with others. Its return address must then carry `iss`, which is matched with the issuer. A server that sends no `iss` can be used with a token in a header instead. Other servers keep the adapter's rule: `iss` is matched when sent, and required when the server says it sends it.
+A server whose entry sets a client id metadata document, one that is presented the Host's document, and one whose return address is not a loopback address share their identity with others. Its return address must then carry `iss`, which is matched with the issuer. A server that sends no `iss` can be used with a token in a header instead. Other servers keep the adapter's rule: `iss` is matched when sent, and required when the server says it sends it.
 
 ### Sign out
 

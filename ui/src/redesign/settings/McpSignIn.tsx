@@ -44,11 +44,14 @@ const isLoopback = (authorizationUrl: string): boolean => {
  */
 export function McpSignIn({
   name,
+  origin = "console",
   onDone,
   onCancel,
   api = projectMcpApi,
 }: {
   name: string;
+  /** A server from `.mcp.json` cannot be read back or saved here. */
+  origin?: "project" | "console";
   onDone: () => void;
   onCancel: () => void;
   api?: SignInApi;
@@ -153,11 +156,20 @@ export function McpSignIn({
               </button>
             </div>
           ) : null}
-          <input className={INPUT} autoComplete="off" aria-label="Client id" placeholder="Client id" value={clientId} onChange={(e) => setClientId(e.target.value)} />
-          <input type="password" className={INPUT} autoComplete="off" aria-label="Client secret" placeholder="Client secret (if the app has one)" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} />
-          <button type="button" className={`${BTN} w-fit`} disabled={busy || !clientId.trim()} onClick={() => void saveClient()}>
-            Save and sign in
-          </button>
+          {origin === "project" ? (
+            <span className={LABEL}>
+              This server is defined in .mcp.json: add oauth.clientId (and oauth.clientSecret) to its entry there, then
+              choose Sign in again.
+            </span>
+          ) : (
+            <>
+              <input className={INPUT} autoComplete="off" aria-label="Client id" placeholder="Client id" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+              <input type="password" className={INPUT} autoComplete="off" aria-label="Client secret" placeholder="Client secret (if the app has one)" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} />
+              <button type="button" className={`${BTN} w-fit`} disabled={busy || !clientId.trim()} onClick={() => void saveClient()}>
+                Save and sign in
+              </button>
+            </>
+          )}
         </>
       ) : null}
       {url ? (

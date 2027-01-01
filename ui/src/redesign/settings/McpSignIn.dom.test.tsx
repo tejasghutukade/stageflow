@@ -52,4 +52,26 @@ describe("sign-in to a provider that needs a client", () => {
     expect(api.oauthStart).toHaveBeenCalledTimes(2);
     expect(document.body.textContent).toContain("this Host's return address");
   });
+
+  it("says where to put the client for a server from .mcp.json, which cannot be saved here", async () => {
+    const returnAddress = "https://host.example/oauth/return";
+    const api = {
+      oauthStart: vi.fn().mockRejectedValue(new ApiError("Register an app.", 400, "client_required", returnAddress)),
+      oauthComplete: vi.fn(),
+      oauthStatus: vi.fn(),
+      getServer: vi.fn(),
+      save: vi.fn(),
+      setSecret: vi.fn(),
+    };
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await act(async () => {
+      root = createRoot(container);
+      root.render(createElement(McpSignIn, { name: "d", origin: "project", api, onDone: () => {}, onCancel: () => {} }));
+    });
+    expect(document.body.textContent).toContain(`Return address: ${returnAddress}`);
+    expect(document.body.textContent).toContain("oauth.clientId");
+    expect(document.querySelector('input[aria-label="Client id"]')).toBeNull();
+    expect(button("Save and sign in")).toBeUndefined();
+  });
 });

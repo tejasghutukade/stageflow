@@ -239,6 +239,23 @@ describe("token headers and registered clients", () => {
     });
   });
 
+  it("reopens a token saved under any header name with no scheme as a token", () => {
+    for (const [header, ref] of [["X-Acme", "X_ACME"], ["X-Auth", "D_X_AUTH"], ["X-Auth", "D_X_AUTH_2"]] as const) {
+      const stored = configToForm("d", { url, headers: { [header]: `\${${ref}}` } });
+      expect(stored).toMatchObject({ authMode: "bearer", tokenHeader: header, tokenScheme: "", bearerRef: ref });
+      expect(formToConfig({ ...stored, bearerToken: "next" })).toMatchObject({
+        config: { headers: { [header]: `\${${ref}}` } },
+        replace: [{ name: ref, value: "next" }],
+      });
+    }
+  });
+
+  it("asks for a scheme that is one word, which is what is kept beside the token", () => {
+    for (const tokenScheme of ["key=", "Two Words"]) {
+      expect(formToConfig({ ...form, authMode: "bearer", tokenScheme, bearerToken: "abc" }).ok).toBe(false);
+    }
+  });
+
   it("keeps a lone setting header as a custom header", () => {
     expect(configToForm("d", { url, headers: { "X-Project": "${P}" } }).authMode).toBe("headers");
   });

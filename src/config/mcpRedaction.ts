@@ -19,6 +19,8 @@ export const SECRET_KEY =
 const TOKEN_PREFIX =
   /^(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|AIza|glpat-|npm_|pk_live_|sk_live_|ya29\.)/;
 const AUTH_PREFIX = /^(?:Bearer|Basic|Token)\s+/i;
+/** Any scheme word before a token, in a header known to hold one. */
+const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9_-]*\s+(?=\S)/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -209,7 +211,7 @@ export function extractSecrets(
   entry: Record<string, unknown>,
   name: SecretNamer,
   taken: Record<string, string> = {},
-  /** A header whose literal value is a secret whatever it looks like; a leading scheme word stays in the entry. */
+  /** A header whose literal value is a secret whatever it looks like. There and in `Authorization`, a leading scheme word stays in the entry. */
   tokenHeader?: string,
 ): { entry: Record<string, unknown>; secrets: Record<string, string> } {
   const ex: Extractor = { taken, found: {}, name };
@@ -219,9 +221,10 @@ export function extractSecrets(
     if (!isPlainObject(bag)) continue;
     const copy: Record<string, unknown> = {};
     for (const [field, value] of Object.entries(bag)) {
-      if (typeof value === "string" && key === "headers" && field === tokenHeader && !value.includes("${")) {
-        const scheme = /^[A-Za-z][A-Za-z0-9_-]*[ ]+/.exec(value)?.[0] ?? "";
-        copy[field] = value.length > scheme.length ? `${scheme}${takeWhole(ex, field, value.slice(scheme.length))}` : value;
+      const holdsToken = key === "headers" && (field === tokenHeader || field.toLowerCase() === "authorization");
+      if (typeof value === "string" && holdsToken && value !== "" && !value.includes("${")) {
+        const scheme = SCHEME_PREFIX.exec(value)?.[0] ?? "";
+        copy[field] = `${scheme}${takeWhole(ex, field, value.slice(scheme.length))}`;
         continue;
       }
       copy[field] =

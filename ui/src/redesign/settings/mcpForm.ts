@@ -139,6 +139,7 @@ export function joinCommandLine(command: string, args: readonly string[]): strin
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const TOKEN_REF = /^(?:([A-Za-z][A-Za-z0-9_-]*) )?\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+const SCHEME = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const SECRET_REF = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 const MASK = "••••";
@@ -211,6 +212,7 @@ export function formToConfig(form: McpFormState): McpFormResult {
     const header = form.tokenHeader.trim() || "Authorization";
     if (!HEADER_NAME.test(header)) return { ok: false, error: "The header name has a character a header cannot have." };
     const scheme = form.tokenScheme.trim();
+    if (scheme && !SCHEME.test(scheme)) return { ok: false, error: "The scheme is one word of letters, digits, '-' or '_'." };
     let token = form.bearerToken.trim();
     if (token.toLowerCase().startsWith(`${header.toLowerCase()}:`)) token = token.slice(header.length + 1).trim();
     if (scheme && token.toLowerCase().startsWith(`${scheme.toLowerCase()} `)) token = token.slice(scheme.length).trim();
@@ -235,13 +237,24 @@ function toolRules({ includeTools, excludeTools, approveTools }: McpFormState["k
   };
 }
 
+/** Whether `ref` is what the Host calls a token it moved out of this header: `X_ACME`, or with the server's name. */
+function namedForHeader(ref: string, server: string, header: string): boolean {
+  const part = (value: string) => value.toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+  const base = part(header).replace(/^(\d)/, "_$1");
+  const prefixed = `${part(server.replace(/[^A-Za-z0-9]/g, "_"))}_${base}`;
+  return ref === base || ref === prefixed || (ref.startsWith(`${prefixed}_`) && /^\d+$/.test(ref.slice(prefixed.length + 1)));
+}
+
 export function configToForm(name: string, config: ProjectMcpServerConfig): McpFormState {
   const headers = config.headers ?? {};
   const keys = Object.keys(headers);
   const only = keys.length === 1 ? keys[0]! : undefined;
   const match = only !== undefined ? TOKEN_REF.exec(headers[only]!) : null;
   // A lone setting header such as `X-Project: ${NAME}` stays a custom header.
-  const token = match && only !== undefined && (match[1] !== undefined || looksSecretKey(only)) ? match : null;
+  const token =
+    match && only !== undefined && (match[1] !== undefined || looksSecretKey(only) || namedForHeader(match[2]!, name, only))
+      ? match
+      : null;
   const oauth = config.oauth || undefined;
   const secretRef = oauth?.clientSecret !== undefined ? SECRET_REF.exec(oauth.clientSecret)?.[1] : undefined;
   return {
