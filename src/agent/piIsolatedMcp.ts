@@ -29,7 +29,8 @@ import {
 import { underOwnNames } from "./mcpAdapterNames.js";
 import { guardMcpServerRequests, installMcpFetchGuard } from "./mcpWireStrip.js";
 import { mcpSignInPlaceholder, underSessionSignIns, type McpSessionSignIns } from "./mcpOAuthWire.js";
-import { splitToolRules, type McpToolRules } from "./mcpToolRules.js";
+import { splitToolRules } from "./mcpToolRules.js";
+import { openMcpToolGate } from "./mcpToolGate.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { TOOL_OUTPUT_HARD_CEILING_BYTES } from "./toolOutputBudget.js";
 
@@ -56,6 +57,7 @@ type IsolatedMcpSettings = {
   hostConfigDiscovery: "off";
   scriptMode: false;
   disableProxyTool: true;
+  sampling: false;
   outputGuard: {
     maxBytes: number;
     maxLines: number;
@@ -108,6 +110,8 @@ export type IsolatedMcpAttachOptions = {
   /** Whose servers these are. Default: the request's owner. */
   owner?: OwnerScope;
   timeoutMs?: number;
+  /** Whether an Ask tool can be put to a person (an agent session). Otherwise it is refused. */
+  canAsk?: boolean;
 };
 
 export type IsolatedMcpAttach = {
@@ -119,6 +123,8 @@ export type IsolatedMcpAttach = {
   sent?: ReadonlySet<string>;
   /** The url servers that have answered `401` so far, by declared name. Filled with a grant store only. */
   refused?: ReadonlySet<string>;
+  /** Whether the tool registered under this name has to be put to a person before it runs. */
+  asks?: (tool: string) => Promise<boolean>;
 };
 
 // Stages get only the declared servers' direct tools: no mcpScript sandbox and
@@ -130,6 +136,8 @@ const ISOLATED_MCP_SETTINGS: IsolatedMcpSettings = {
   hostConfigDiscovery: "off",
   scriptMode: false,
   disableProxyTool: true,
+  // A server may not ask the Host to call a model.
+  sampling: false,
   outputGuard: {
     maxBytes: TOOL_OUTPUT_HARD_CEILING_BYTES,
     maxLines: Number.MAX_SAFE_INTEGER,
@@ -447,16 +455,14 @@ export async function attachIsolatedMcp(
   const owner = options?.owner ?? requestOwnerOrLocal();
   const signsIn = ownerHasStoredSignIns(owner);
   const names = new Map(Object.keys(snapshot).map((name) => [name, mcpAdapterServerName(name, owner)]));
-  const rules = new Map<string, McpToolRules>();
   const servers: ResolvedMcpServers = {};
   const inStore = mcpSignInsInStore();
   const stored = new Map<string, McpSignInServer>();
   const urls = new Map<string, string>();
   for (const [name, declared] of Object.entries(snapshot)) {
     const own = names.get(name)!;
-    const split = own === name ? { entry: declared, rules: undefined } : splitToolRules(declared);
-    if (split.rules) rules.set(name, split.rules);
-    const entry = split.entry;
+    // The tool rules are applied by the gate, which can also ask.
+    const entry = splitToolRules(declared).entry;
     if (inStore && takesStoredSignIn(entry)) {
       const headers = entry.headers as Record<string, string> | undefined;
       const server: McpSignInServer = { name, url: entry.url, oauth: entry.oauth, ...(headers ? { headers } : {}) };
@@ -502,23 +508,28 @@ export async function attachIsolatedMcp(
       ? Object.entries(servers).flatMap(([name, entry]) => (typeof entry.url === "string" ? [{ name, url: entry.url }] : []))
       : [],
   };
+  const gate = await openMcpToolGate({ servers: snapshot, names, owner, canAsk: options?.canAsk === true });
   const adapter = createMcpAdapter({
     config: toIsolatedMcpConfig(servers, oauth),
   });
+  const entries = Object.fromEntries([...names].map(([name, own]) => [name, servers[own]!]));
+  const tools = underOwnNames(underSessionSignIns(adapter, session), names, gate, entries);
   const extensionFactories: InlineExtension[] = [
     {
       name: STAGEFLOW_PI_MCP_EXTENSION_NAME,
-      factory: underOwnNames(underSessionSignIns(adapter, session), names, rules),
+      factory: tools.factory,
     },
   ];
   const eventBus = createEventBus();
-  const { connecting, cancel } = waitForIsolatedMcpConnect(
+  const wait = waitForIsolatedMcpConnect(
     snapshot,
     mcpStatusSourceFromEvents(eventBus),
     { owner, refused },
     options,
   );
+  const connecting = wait.connecting.then(() => gate.save(), (error: unknown) => gate.save().then(() => { throw error; }));
+  const { cancel } = wait;
   // A caller may await it long after it failed; until then the rejection is not an unhandled one.
   void connecting.catch(() => undefined);
-  return { extensionFactories, eventBus, connecting, cancel, sent, ...(inStore ? { refused } : {}) };
+  return { extensionFactories, eventBus, connecting, cancel, sent, asks: tools.asks, ...(inStore ? { refused } : {}) };
 }

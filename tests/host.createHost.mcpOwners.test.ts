@@ -15,6 +15,8 @@ import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import { ALICE, BOB, caller, HOST_OWNER, mcpAs, onCleanup, poll, project, resolveOwner, runCleanups, startHost, stubModelAccess } from "./helpers/multiOwnerHost.js";
 import { mcpHttpServer } from "./helpers/mcpHttpServer.js";
 import { withEnv } from "./helpers/withEnv.js";
+import { runWithOwner } from "../src/owner/context.js";
+import { allowMcpTools } from "./helpers/allowMcpTools.js";
 
 afterEach(async () => {
   await runCleanups();
@@ -186,6 +188,7 @@ describe("another owner's URL server that needs no sign-in", () => {
     const modelAccess = stubModelAccess("api_ping");
     const host = await hostIn(await project("sf-mcp-host-"), { agent: createPiStagePort({ modelAccess }), modelAccess });
     expect((await save(host, BOB, "api", { url: remote.url, ...(Object.keys(headers).length > 0 ? { headers } : {}) })).status).toBe(200);
+    await runWithOwner(BOB, () => allowMcpTools("api"));
     const root = await pipelineProject(host, BOB, "api", undefined, Object.keys(headers).length > 0 ? ["X_API_KEY"] : []);
     const started = await startRun(host, BOB, root);
     expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);

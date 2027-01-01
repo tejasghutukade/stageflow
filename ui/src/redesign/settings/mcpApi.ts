@@ -10,12 +10,14 @@ import {
   importProjectMcp,
   postProjectMcpProbe,
   saveProjectMcpServer,
+  saveProjectMcpTools,
   setMcpSecretValue,
   signOutMcpOAuth,
   startMcpOAuthSignIn,
   type McpOAuthStatus,
   type McpSecretsList,
   type McpToolInfo,
+  type McpToolState,
   type ProjectMcpCatalogList,
   type ProjectMcpImportResult,
   type ProjectMcpProbeResult,
@@ -32,6 +34,7 @@ export type ProjectMcpApi = {
   importJson: (json: unknown) => Promise<ProjectMcpImportResult>;
   probe: (name: string, init?: { signal?: AbortSignal }) => Promise<ProjectMcpProbeResult>;
   tools: (name: string) => Promise<{ name: string; tools: McpToolInfo[] | null }>;
+  setTools: (name: string, tools: Record<string, McpToolState>) => Promise<{ name: string; tools: McpToolInfo[] }>;
   oauthStatus: (name: string) => Promise<{ name: string; status: McpOAuthStatus }>;
   oauthStart: (name: string) => Promise<{ name: string; authorizationUrl: string }>;
   oauthComplete: (name: string, input: string) => Promise<{ name: string; status: McpOAuthStatus }>;
@@ -49,6 +52,7 @@ export const projectMcpApi: ProjectMcpApi = {
   importJson: importProjectMcp,
   probe: postProjectMcpProbe,
   tools: fetchProjectMcpTools,
+  setTools: saveProjectMcpTools,
   oauthStatus: fetchMcpOAuthStatus,
   oauthStart: startMcpOAuthSignIn,
   oauthComplete: completeMcpOAuthSignIn,

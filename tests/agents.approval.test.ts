@@ -49,6 +49,29 @@ describe("agent approvals", () => {
     expect(again).toMatchObject({ id: first.id, status: "approved" });
   });
 
+  it("does not let one tool's approval stand for another with the same arguments", async () => {
+    const { service, project, session } = await poster({ ask_first: ["slack.post_message", "read"] });
+    const first = await service.requestApproval(project, session.id, { tool: "read", payload });
+    await service.decideApproval(project, session.id, "approve", { kind: "operator" });
+    const other = await service.requestApproval(project, session.id, { tool: "slack.post_message", payload });
+    expect(other).toMatchObject({ tool: "slack.post_message", status: "pending" });
+    expect(other.id).not.toBe(first.id);
+    await service.decideApproval(project, session.id, "approve", { kind: "operator" });
+    // The other tool's later approval does not make the first one ask again.
+    const repeat = await service.requestApproval(project, session.id, { tool: "read", payload });
+    expect(repeat).toMatchObject({ id: first.id, status: "approved" });
+  });
+
+  it("asks about every call of a tool its MCP server has on Ask", async () => {
+    const { service, project, session } = await poster();
+    const ask = { tool: "read", payload, askFirst: true };
+    const first = await service.requestApproval(project, session.id, ask);
+    await service.decideApproval(project, session.id, "approve", { kind: "operator" });
+    const again = await service.requestApproval(project, session.id, ask);
+    expect(again.status).toBe("pending");
+    expect(again.id).not.toBe(first.id);
+  });
+
   it("refuses tools that aren't granted or don't need approval", async () => {
     const { service, project, session } = await poster();
     await expect(

@@ -35,6 +35,7 @@ import {
   type StageMcpUpstream,
 } from "../src/runtime/stageMcpHost.js";
 import { callStageMcpTool, listStageMcpTools, type StageMcpCallRequest } from "../src/runtime/stageMcpWorker.js";
+import { allowMcpTools } from "./helpers/allowMcpTools.js";
 
 const piSdkMocks = vi.hoisted(() => ({
   createAgentSession: vi.fn(),
@@ -213,6 +214,7 @@ describe("stage MCP host", () => {
 
   it("returns the host stub for a listed tool and the worker message has no token", async () => {
     await saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
+    await allowMcpTools("wonder");
     const calls: string[] = [];
     setStageMcpUpstreamForTests(boardsUpstream(calls));
     const openStore = vi.spyOn(mcpOAuth, "prepareMcpOAuth");
@@ -420,6 +422,7 @@ describe("stage MCP host", () => {
 
   it("cancels the in-flight host call when the worker exits", async () => {
     await saveHostMcpServer("wonder", { url: "https://wonder.example/mcp" }, home);
+    await allowMcpTools("wonder");
     let started!: () => void;
     const startedPromise = new Promise<void>((resolve) => {
       started = resolve;

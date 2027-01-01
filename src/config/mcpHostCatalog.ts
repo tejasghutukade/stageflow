@@ -26,6 +26,7 @@ import {
 import { hostSecretSource, secretSourceInjected } from "../secrets/hostSecretSource.js";
 import { MAX_MCP_SECRET_BYTES, MCP_SECRET_NAME } from "../secrets/secretRules.js";
 import { SecretSourceError, type SecretSource } from "../secrets/secretSource.js";
+import { mcpToolPinKey, type McpServerPins, type McpToolPins } from "./mcpToolPins.js";
 import {
   assertSafeMcpUrl,
   extractSecrets,
@@ -173,6 +174,7 @@ type HostMcpCatalog = {
   text: string | undefined;
   servers: Record<string, Record<string, unknown>>;
   secretOrigins: McpSecretOrigins;
+  toolPins: McpToolPins;
 };
 
 const configOf = (home: string) => hostConfigStore({ cwd: home, home });
@@ -186,7 +188,7 @@ async function readCatalog(home: string, owner: OwnerScope): Promise<HostMcpCata
     if (hostConfigStoreInjected()) throw new McpConfigStoreError("config_store_unavailable");
     throw new McpHostStateError(file, `could not be read (${(err as NodeJS.ErrnoException).code ?? "error"})`);
   }
-  if (text === undefined) return { text, servers: {}, secretOrigins: {} };
+  if (text === undefined) return { text, servers: {}, secretOrigins: {}, toolPins: {} };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text) as unknown;
@@ -208,7 +210,16 @@ async function readCatalog(home: string, owner: OwnerScope): Promise<HostMcpCata
   if (!isPlainObject(records) || Object.values(records).some((v) => v !== null && typeof v !== "string")) {
     throw new McpHostStateError(file, "has a secretOrigins that is not a map of secret names to origins");
   }
-  return { text, servers: out, secretOrigins: { ...records } as McpSecretOrigins };
+  const toolPins = parsed.toolPins ?? {};
+  if (!isPlainObject(toolPins) || Object.values(toolPins).some((v) => !isPlainObject(v))) {
+    throw new McpHostStateError(file, "has a toolPins that is not a map of server names to objects");
+  }
+  return {
+    text,
+    servers: out,
+    secretOrigins: { ...records } as McpSecretOrigins,
+    toolPins: { ...toolPins } as McpToolPins,
+  };
 }
 
 /** Servers the console saved for `owner` (default: the request's). None = empty; a corrupt list throws McpHostStateError. */
@@ -226,12 +237,20 @@ export async function readHostMcpServers(
 async function changeHostMcpServers(
   home: string,
   owner: OwnerScope,
-  change: (servers: Record<string, Record<string, unknown>>, secretOrigins: McpSecretOrigins) => boolean,
+  change: (
+    servers: Record<string, Record<string, unknown>>,
+    secretOrigins: McpSecretOrigins,
+    toolPins: McpToolPins,
+  ) => boolean,
 ): Promise<boolean> {
   for (let attempt = 1; ; attempt += 1) {
-    const { text, servers, secretOrigins } = await readCatalog(home, owner);
-    if (!change(servers, secretOrigins)) return false;
-    const body = { mcpServers: servers, ...(Object.keys(secretOrigins).length > 0 ? { secretOrigins } : {}) };
+    const { text, servers, secretOrigins, toolPins } = await readCatalog(home, owner);
+    if (!change(servers, secretOrigins, toolPins)) return false;
+    const body = {
+      mcpServers: servers,
+      ...(Object.keys(secretOrigins).length > 0 ? { secretOrigins } : {}),
+      ...(Object.keys(toolPins).length > 0 ? { toolPins } : {}),
+    };
     try {
       await configOf(home).put(owner, "mcp", `${JSON.stringify(body, null, 2)}\n`, { expected: text });
       return true;
@@ -244,6 +263,43 @@ async function changeHostMcpServers(
       throw err;
     }
   }
+}
+
+/** `owner`'s console servers and the tool records kept beside them. */
+export async function readMcpToolState(
+  home: string = globalStageflowHome(),
+  owner: OwnerScope = getRequestOwner(),
+): Promise<{ servers: Record<string, Record<string, unknown>>; toolPins: McpToolPins }> {
+  const { servers, toolPins } = await readCatalog(home, owner);
+  return { servers, toolPins };
+}
+
+/** Saves `change`'s record for one server. It gets the record as saved now; returning it unchanged writes nothing. */
+export async function changeMcpToolPins(
+  key: string,
+  change: (current: McpServerPins | undefined) => McpServerPins,
+  home: string = globalStageflowHome(),
+): Promise<McpServerPins> {
+  return withCatalogLock(home, async (owner) => {
+    let saved: McpServerPins = {};
+    await changeHostMcpServers(home, owner, (_servers, _origins, toolPins) => {
+      const current = Object.hasOwn(toolPins, key) ? toolPins[key] : undefined;
+      saved = change(current);
+      if (JSON.stringify(current) === JSON.stringify(saved)) return false;
+      toolPins[key] = saved;
+      return true;
+    });
+    return saved;
+  });
+}
+
+/** The key the tool records of server `name` are kept under. `entry` is the server as it is connected. */
+export function mcpServerPinKey(
+  name: string,
+  entry: Record<string, unknown> | undefined,
+  consoleServers: Record<string, unknown>,
+): string {
+  return mcpToolPinKey(name, entry, Object.hasOwn(consoleServers, name));
 }
 
 /**
@@ -399,14 +455,23 @@ export function validateServerEntry(name: string, rawEntry: unknown): Record<str
   const cwd = text("cwd");
   if (cwd !== undefined) out.cwd = cwd;
   if (hasUrl && entry.oauth !== undefined) out.oauth = validateOAuth(name, entry.oauth);
-  for (const key of ["includeTools", "excludeTools", "approveTools"] as const) {
-    const rule = entry[key];
-    if (rule === undefined) continue;
-    const names = Array.isArray(rule) && rule.every((item) => typeof item === "string");
-    if (!names && !(key === "approveTools" && typeof rule === "boolean")) {
-      throw hostError("invalid_server", `"${key}" must be a list of tool names${key === "approveTools" ? " or true or false" : ""}`);
+  const names = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
+  for (const key of ["includeTools", "excludeTools"] as const) {
+    if (entry[key] === undefined) continue;
+    if (!names(entry[key])) throw hostError("invalid_server", `"${key}" must be an array of tool names`);
+    out[key] = entry[key];
+  }
+  if (entry.approveTools !== undefined) {
+    if (typeof entry.approveTools !== "boolean" && !names(entry.approveTools)) {
+      throw hostError("invalid_server", `"approveTools" must be true, false or an array of tool names`);
     }
-    out[key] = rule;
+    out.approveTools = entry.approveTools;
+  }
+  if (entry.exposeResources !== undefined) {
+    if (typeof entry.exposeResources !== "boolean") {
+      throw hostError("invalid_server", `"exposeResources" must be true or false`);
+    }
+    out.exposeResources = entry.exposeResources;
   }
   assertPlaceholderNamesAllowed(name, out);
   return out;
@@ -609,9 +674,20 @@ async function saveServerLocked(
   );
   for (const secretName of Object.keys(pending)) assertUsableSecret(secretName, pending[secretName]!);
   // Read again right before writing: a server removed while the secrets were stored stays removed.
-  const writeServer = () => changeHostMcpServers(home, owner, (servers, records) => {
+  const writeServer = () => changeHostMcpServers(home, owner, (servers, records, toolPins) => {
     rebind(servers, records, stored);
-    servers[name] = stored;
+    const previous = Object.hasOwn(servers, name) ? servers[name] : undefined;
+    if (previous === undefined) {
+      // A server added now: its tools are asked about until someone allows them, and it offers no resources.
+      toolPins[name] = { initial: "ask" };
+      servers[name] = { exposeResources: false, ...stored };
+    } else {
+      // A save that says nothing of the tool rules keeps them.
+      const kept = ["includeTools", "excludeTools", "approveTools", "exposeResources"]
+        .filter((key) => previous[key] !== undefined)
+        .map((key) => [key, previous[key]]);
+      servers[name] = { ...Object.fromEntries(kept), ...stored };
+    }
     // A literal value was entered for this server.
     const bound = mcpEntryOrigin(name, stored, { ...secrets, ...pending }, env);
     for (const secretName of Object.keys(pending)) {
@@ -669,8 +745,9 @@ export async function removeHostMcpServer(
   // Bound before the entry goes, so a server saved later cannot take its secrets over. An unreadable secret
   // source fails the removal: nothing could be bound.
   const secrets = await readMcpSecrets(home, undefined, owner);
-  return changeHostMcpServers(home, owner, (servers, records) => {
+  return changeHostMcpServers(home, owner, (servers, records, toolPins) => {
     if (!Object.hasOwn(servers, name)) return false;
+    delete toolPins[name];
     bindUnrecordedSecrets(servers, records, secrets, bindingEnv(owner));
     clearUnrecordedSecrets(mcpSecretReferences(servers[name]!), records, secrets);
     delete servers[name];

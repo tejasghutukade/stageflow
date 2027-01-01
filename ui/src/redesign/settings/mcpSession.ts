@@ -18,6 +18,8 @@ export type ProjectMcpRow = {
   status: ProjectMcpRowStatus;
   /** Copied from the list payload. Undefined when the server did not send it. */
   usableByStages?: boolean;
+  /** Tools waiting for approval, from the list payload. */
+  needsApproval?: number;
   error?: string;
 };
 
@@ -290,6 +292,7 @@ export function createProjectMcpSettingsSession(api: ProjectMcpApi = projectMcpA
           transport: server.transport,
           origin: server.origin,
           usableByStages: server.usableByStages,
+          needsApproval: server.needsApproval,
           status: "not-yet-probed",
         })),
         error: null,
@@ -332,6 +335,7 @@ export function createProjectMcpSettingsSession(api: ProjectMcpApi = projectMcpA
             transport: server.transport,
             origin: server.origin,
             usableByStages: server.usableByStages,
+            needsApproval: server.needsApproval,
             status: keep ? before.status : "not-yet-probed",
             ...(keep && before.error ? { error: before.error } : {}),
           };
@@ -470,7 +474,11 @@ export function createProjectMcpSettingsSession(api: ProjectMcpApi = projectMcpA
     };
   };
 
+  /** After a server's tool settings were saved: the counts may have changed. */
+  const toolsSaved = () => refresh();
+
   return {
+    toolsSaved,
     getState,
     load,
     refresh,

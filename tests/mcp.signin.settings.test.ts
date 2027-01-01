@@ -13,6 +13,7 @@ import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { callStageMcpTool } from "../src/runtime/stageMcpWorker.js";
 import { MemorySecretSource } from "../src/secrets/memorySecretSource.js";
+import { allowMcpTools } from "./helpers/allowMcpTools.js";
 import { fakeMcpServer, type FakeMcpServer } from "./helpers/fakeMcpServer.js";
 
 const HOME_ENV = [
@@ -119,6 +120,8 @@ describe.each(["files", "a grant store"] as const)("MCP sign-in settings, sign-i
       scope: { kind: "stage", secrets: [] },
     })));
     freezeHostLoginServers(hostLoginAttemptKey(attempt), split.hostLogin);
+    // A server just added asks for each tool, and a stage cannot ask.
+    await runWithOwner(LOCAL_OWNER, () => allowMcpTools("remote"));
     server.accessToken = "rotated-away-access-token";
     return runWithOwner(LOCAL_OWNER, () =>
       callStageMcpTool({ ...attempt, stage: { mcp: ["remote"] }, server: "remote", tool: "whoami", arguments: {} }));

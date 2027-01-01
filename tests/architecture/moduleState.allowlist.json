@@ -1,4 +1,7 @@
 {
+  "src/agent/mcpToolListing.ts": {
+    "wrapped": "static-registry"
+  },
   "src/agent/mcpWireStrip.ts": {
     "origins": "static-registry"
   },
@@ -89,6 +92,9 @@
   "src/config/mcpSignInSettings.ts": {
     "current": "host-constant",
     "holders": "host-constant"
+  },
+  "src/config/resolveStageMcpServers.ts": {
+    "authored": "run-keyed"
   },
   "src/diagnostics/checks.ts": {
     "homeIds": "host-constant",

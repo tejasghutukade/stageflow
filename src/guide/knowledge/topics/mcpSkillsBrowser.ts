@@ -28,6 +28,7 @@ A server is stdio (\`command\`, \`args\`, \`env\`, \`cwd\`) or http (\`url\`, \`
 **Using it.**
 - Stage: \`mcp: [linear]\` on the pipeline entry (or the stage file) plus \`secrets: [LINEAR_TOKEN]\` if needed. \`validate\` checks names and that stdio commands are on PATH; connect failures and unset variables fail at run time. Default connect timeout 30 s. Large tool results are written to an artifact file and the model sees a preview. MCP elicitation (a server asking the user a question) is not supported.
 - Agent: \`tools.mcp: { linear: ["*"] }\` or a list of tool names. Grant id \`<server>.<tool>\`, usable in \`approvals.ask_first\`. Servers start lazily per session. An unknown server only warns (\`agent.mcp_server_unknown\`).
+- Permissions: each server tool is Allow, Ask or Off (Settings → Project MCP → Tools). Stages run Allow only; agents ask before Ask. A server added from the console starts all Ask. A new or changed tool is Off until approved. Claude and cursor stages are not covered.
 - Tools: \`list_catalog\` with \`kind: mcp_servers\` (read), \`probe_project_mcp\` (connects to the server). There is no tool to add or remove a project MCP server or set an MCP secret; that is done in Settings → Project MCP.
 
 ## Working against a running Host

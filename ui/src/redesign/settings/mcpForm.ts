@@ -34,7 +34,7 @@ export type McpFormState = {
   /** Name of the secret an existing client secret points at. */
   clientSecretRef: string | null;
   /** What the form does not show, saved back as it was. */
-  kept: Pick<ProjectMcpServerConfig, "oauth" | "includeTools" | "excludeTools" | "approveTools">;
+  kept: Pick<ProjectMcpServerConfig, "oauth" | "includeTools" | "excludeTools" | "approveTools" | "exposeResources">;
 };
 
 export function emptyMcpForm(): McpFormState {
@@ -229,11 +229,12 @@ export function formToConfig(form: McpFormState): McpFormResult {
   return done({ ...base, ...(headers ? { headers } : {}) });
 }
 
-function toolRules({ includeTools, excludeTools, approveTools }: McpFormState["kept"]): McpFormState["kept"] {
+function toolRules({ includeTools, excludeTools, approveTools, exposeResources }: McpFormState["kept"]): McpFormState["kept"] {
   return {
     ...(includeTools !== undefined ? { includeTools } : {}),
     ...(excludeTools !== undefined ? { excludeTools } : {}),
     ...(approveTools !== undefined ? { approveTools } : {}),
+    ...(exposeResources !== undefined ? { exposeResources } : {}),
   };
 }
 
