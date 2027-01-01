@@ -15,6 +15,7 @@ import { useAgentDetail, useDefinitionValidation, useEditorOptions } from "../mo
 import { useMay } from "../../../access";
 import { Button, ChangedDot, PageFooter } from "../ui"
 import { PageHeader } from "../../shell/PageHeader";;
+import { useCapability } from "../../../hostInfo";
 
 type Compare = { revision: number; lines: DiffLine[] | null };
 
@@ -41,6 +42,7 @@ function EditView({ initial, onReload }: { initial: AgentDetail & { definition: 
   const options = useEditorOptions();
   const validation = useDefinitionValidation(draft);
   const spy = useSectionSpy(EDIT_SECTIONS);
+  const webChatOn = useCapability("public_inbound");
   const agent = detail.agent;
 
   const labels = useMemo(() => changedFields(saved, draft), [saved, draft]);
@@ -187,7 +189,7 @@ function EditView({ initial, onReload }: { initial: AgentDetail & { definition: 
       <div className="flex min-h-0 flex-1">
         <div className="hidden w-[220px] shrink-0 flex-col justify-between border-r border-r-[var(--sf-hairline)] px-3 py-4 md:flex">
           <nav className="flex flex-col gap-0.5" aria-label="Config sections">
-            {EDIT_SECTIONS.map((section) => (
+            {EDIT_SECTIONS.filter((section) => webChatOn || section.id !== "webchat").map((section) => (
               <button
                 key={section.id}
                 type="button"

@@ -64,6 +64,7 @@ import {
   LuZap,
 } from "react-icons/lu";
 import type { IconType } from "react-icons";
+import { capabilityAvailable, useHostInfo, type HostCapabilityId } from "../../hostInfo";
 
 export type NewTriggerModalProps = {
   open?: boolean;
@@ -101,6 +102,12 @@ const SOURCE_TILES: {
   { source: "webhook", title: "Signed webhook", meta: "POST /api/triggers/:id/webhook", metaMono: true, icon: LuWebhook },
   { source: "email", title: "Email", meta: "IMAP IDLE", metaMono: false, icon: LuMail },
 ];
+
+const SOURCE_CAPABILITY: Record<EventSourceKind, HostCapabilityId> = {
+  github: "github_polling",
+  webhook: "public_inbound",
+  email: "inbound_email",
+};
 
 const SOURCE_TITLES: Record<EventSourceKind, string> = {
   github: "GitHub pull request",
@@ -295,6 +302,12 @@ export function NewTriggerModal({
   const visible = open ?? isOpen ?? false;
   const isEdit = mode === "edit";
   const [form, setForm] = useState<NewTriggerForm>(() => formFromInitial(initial));
+  const hostInfo = useHostInfo();
+  // A saved trigger keeps showing its own source; saving it again is refused while that source is off.
+  const sources = SOURCE_TILES.filter(
+    ({ source }) => (isEdit && source === formFromInitial(initial).source) || capabilityAvailable(hostInfo, SOURCE_CAPABILITY[source]),
+  );
+  const firstSource = sources[0]?.source;
   const [pipelines, setPipelines] = useState<PipelineListing[] | null>(null);
   const [tasks, setTasks] = useState<TaskListing[] | null>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -332,6 +345,12 @@ export function NewTriggerModal({
       cancelled = true;
     };
   }, [visible, initialKey]);
+
+  // After the reset above, so a switched-off source is never left chosen.
+  useEffect(() => {
+    if (!visible || isEdit || firstSource === undefined) return;
+    setForm((prev) => (capabilityAvailable(hostInfo, SOURCE_CAPABILITY[prev.source]) ? prev : { ...prev, source: firstSource }));
+  }, [visible, initialKey, isEdit, firstSource, hostInfo]);
 
   useEffect(() => {
     if (visible && !isEdit) idInputRef.current?.focus();
@@ -621,7 +640,7 @@ export function NewTriggerModal({
               </span>
             </div>
             <div className="grid w-full grid-cols-3 gap-2" role="radiogroup" aria-label="When">
-              {KIND_CARDS.map(({ kind, title, hint, icon: Icon }) => {
+              {KIND_CARDS.filter(({ kind }) => kind !== "event" || sources.length > 0).map(({ kind, title, hint, icon: Icon }) => {
                 const selected = form.kind === kind;
                 return (
                   <button
@@ -657,7 +676,7 @@ export function NewTriggerModal({
             </div>
             {form.kind === "event" ? (
               <div className="grid w-full grid-cols-3 gap-2" role="radiogroup" aria-label="Event source">
-                {SOURCE_TILES.map(({ source, title, meta, metaMono, icon: Icon }) => {
+                {sources.map(({ source, title, meta, metaMono, icon: Icon }) => {
                   const selected = form.source === source;
                   return (
                     <button

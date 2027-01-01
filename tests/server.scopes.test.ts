@@ -35,6 +35,7 @@ const ROUTES: Record<ControlScope | "open", string[]> = {
     "POST /api/triggers/t/webhook",
     "POST /api/agent-inbound/c",
     "GET /api/public/chat/slug",
+    "POST /api/public/chat/slug/admission",
     "POST /api/evals/internal/run-case",
     "GET /api/auth-hint",
     "POST /api/console-login",

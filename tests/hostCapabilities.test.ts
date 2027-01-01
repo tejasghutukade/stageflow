@@ -57,6 +57,12 @@ describe("resolveHostCapabilities", () => {
       "host_maintenance",
       "usage_data",
       "skill_install",
+      "channel_connections",
+      "evals",
+      "consumer_identity",
+      "a2a",
+      "public_inbound",
+      "github_polling",
     ]);
   });
 

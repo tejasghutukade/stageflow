@@ -23,6 +23,7 @@ import {
   triggerReferenceError,
 } from "./createTrigger.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import { assertTriggerOffered } from "../server/hostCapabilities.js";
 
 export type PatchTriggerInput = {
   enabled: boolean;
@@ -200,6 +201,8 @@ export async function updateTriggerEnabled(
     return { ok: false, status: 500, error: "Trigger YAML must be an object" };
   }
   doc.set("enabled", enabled);
+  // Switching a saved trigger off is always allowed.
+  if (enabled) assertTriggerOffered(doc.toJS() as { kind?: string; event?: { source?: string } });
   const patched = doc.toString();
   const loadOutcome = loadTriggerFromYamlOutcome(patched, match.path);
   if (!loadOutcome.ok) {
@@ -249,6 +252,7 @@ export async function updateTriggerDefinition(
     return located;
   }
   const { match } = located;
+  assertTriggerOffered(input);
 
   const ctx = catalogContextFromStageflow(
     await resolveStageflowContext(match.rootPath),

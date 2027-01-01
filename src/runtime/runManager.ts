@@ -252,6 +252,8 @@ export type StartRunResult =
       freeBytes?: number;
       minFreeBytes?: number;
       stderr?: string;
+      /** With `capability_disabled`: the switched-off capability. */
+      capability?: string;
     };
 
 export const PROJECT_ROOT_UNAVAILABLE_REASON = "project_root_unavailable";

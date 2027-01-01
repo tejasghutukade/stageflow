@@ -3,13 +3,17 @@ import { LuFlaskConical } from "react-icons/lu";
 import { fetchEvalRuns } from "../../api";
 import { navigate } from "../../routes";
 import { stageRunBannerModel, type StageRunBannerModel } from "./stageRunBannerModel";
+import { useCapability } from "../../hostInfo";
 
 export function StageRunEvalBanner({ runId }: { runId: string }) {
   const [banner, setBanner] = useState<StageRunBannerModel | null>(null);
 
+  const evalsOn = useCapability("evals");
+
   useEffect(() => {
     let cancelled = false;
     setBanner(null);
+    if (!evalsOn) return;
     fetchEvalRuns({ stage_run_id: runId, limit: 1 }).then(
       (res) => {
         if (!cancelled) setBanner(stageRunBannerModel(res.items));
@@ -19,7 +23,7 @@ export function StageRunEvalBanner({ runId }: { runId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [runId]);
+  }, [runId, evalsOn]);
 
   if (!banner) return null;
   return (

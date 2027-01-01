@@ -70,6 +70,7 @@ import {
 import { StageEvalsSection, stageEvaluateTarget, useStageEvals } from "./StageEvalsSection";
 import { stagesFromPipelines,type StageRowFromPipelines } from "./stagesFromPipelines";
 import { useMay } from "../../access";
+import { useCapability } from "../../hostInfo";
 
 const MONO = "[font-family:'Geist_Mono',_monospace]";
 const COLUMN_LABEL =
@@ -667,7 +668,8 @@ function StageInspector({
   const fileChoice = useFileChoice();
   const mayDrive = useMay("drive");
   const now = useNow(60_000);
-  const evalsState = useStageEvals(row, pipelines);
+  const evalsOn = useCapability("evals");
+  const evalsState = useStageEvals(evalsOn ? row : null, pipelines);
   const recent = useMemo(
     () =>
       row ? recentStageStats(runs, row.id, row.used_by_pipeline_ids, now) : null,
@@ -874,7 +876,7 @@ function StageInspector({
             <span className="font-sans text-xs text-[#8b8f98]">No pipeline uses this stage.</span>
           )}
         </div>
-        <StageEvalsSection row={row} state={evalsState} />
+        {evalsOn ? <StageEvalsSection row={row} state={evalsState} /> : null}
         <div className="flex flex-col gap-1.5">
           <span className={COLUMN_LABEL}>Last 30 days</span>
           <div className="flex rounded-[10px] border border-[#ffffff12] bg-[#0c0d0f]">
@@ -920,16 +922,18 @@ function StageInspector({
               E
             </span>
           </button>
-          <button
-            type="button"
-            onClick={() => navigate(stageEvaluateTarget(row, evalsState))}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#ffffff1a] bg-[#1a1c21] px-2.5 py-0"
-          >
-            <LuFlaskConical className="size-3.5 text-[#a7aab2]" aria-hidden />
-            <span className="font-sans text-[13px] font-medium leading-normal text-[#ecedee]">
-              Evaluate
-            </span>
-          </button>
+          {evalsOn ? (
+            <button
+              type="button"
+              onClick={() => navigate(stageEvaluateTarget(row, evalsState))}
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#ffffff1a] bg-[#1a1c21] px-2.5 py-0"
+            >
+              <LuFlaskConical className="size-3.5 text-[#a7aab2]" aria-hidden />
+              <span className="font-sans text-[13px] font-medium leading-normal text-[#ecedee]">
+                Evaluate
+              </span>
+            </button>
+          ) : null}
           {mayDrive ? (
             <button
               type="button"

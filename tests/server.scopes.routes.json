@@ -138,6 +138,7 @@
     "POST x2"
   ],
   "createHttpHost.ts": [
+    "/api/",
     "/api/a2a/status",
     "/api/auth-hint",
     "/api/console-login",
@@ -256,10 +257,16 @@
     "/api/health"
   ],
   "hostCapabilities.ts": [
+    "/^\\/api\\/(agent-inbound|public\\/chat)(\\/|$)/",
+    "/^\\/api\\/(connections|agent-inbound)(\\/|$)/",
+    "/^\\/api\\/(evals|datasets|eval-runs|eval-compare|eval-engine)(\\/|$)/",
     "/^\\/api\\/(update|backup|archive|restore)(\\/|$)/",
+    "/^\\/api\\/identity(\\/|$)/",
+    "/^\\/api\\/public\\/chat\\/[^/]+\\/(admission|step-up|oidc\\/[^/]+)\\/*$/",
     "/^\\/api\\/settings$/",
     "/^\\/api\\/skills\\/(install|[^/]+\\/doctor)$/",
     "/^\\/api\\/telemetry(\\/|$)/",
+    "/^\\/api\\/triggers\\/[^/]+\\/webhook$/",
     "POST x2"
   ],
   "hostDataRoutes.ts": [
@@ -315,7 +322,7 @@
     "/api/workshop/",
     "/api/workshop/chat",
     "GET x9",
-    "POST x3"
+    "POST x4"
   ],
   "identityRoutes.ts": [
     "/^\\/api\\/identity\\/assignments$/",

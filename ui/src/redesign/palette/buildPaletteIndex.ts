@@ -165,8 +165,8 @@ function pipelineRows(
   return rows;
 }
 
-function navRows(query: string, onNavigate: (path: string) => void): PaletteItem[] {
-  return NAV_ITEMS.map((nav) => {
+function navRows(query: string, onNavigate: (path: string) => void, hidden: (id: string) => boolean): PaletteItem[] {
+  return NAV_ITEMS.filter((nav) => !hidden(nav.id)).map((nav) => {
     const score = matchScore(`${nav.label} ${nav.id}`, query);
     return {
       id: `nav-${nav.id}`,
@@ -230,6 +230,8 @@ export type BuildPaletteIndexInput = {
   query: string;
   ctx: PaletteActionContext;
   artifactHits?: readonly PaletteArtifactHit[];
+  /** True for a navigation entry the Host does not offer. */
+  hiddenNav?: (id: string) => boolean;
 };
 
 export function buildPaletteIndex(input: BuildPaletteIndexInput): PaletteItem[] {
@@ -243,7 +245,7 @@ export function buildPaletteIndex(input: BuildPaletteIndexInput): PaletteItem[] 
 
   const runs = runRows(input.snapshot.runs.slice(0, 80), query, input.ctx.onNavigate);
   const pipelines = pipelineRows(input.pipelines, query, input.ctx.onNavigate);
-  const navigation = navRows(query, input.ctx.onNavigate);
+  const navigation = navRows(query, input.ctx.onNavigate, input.hiddenNav ?? (() => false));
 
   const artifacts = artifactRows(input.artifactHits ?? [], query, input.ctx.onNavigate);
   const all = [...actions, ...runs, ...pipelines, ...navigation];

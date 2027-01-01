@@ -197,10 +197,20 @@ export type SessionFunctionPins = {
 /** Where an agent's definition lives: its YAML file, or the store's current revision. */
 export type AgentDefinitionSource = "files" | "store";
 
-/** With `browser_sessions` off an agent cannot be given the browser; one that already has it can still be edited. */
-function refuseBrowserGrant(next: AgentDefinition, previous?: AgentDefinition): void {
-  if (next.tools.browser && !previous?.tools.browser && isCapabilityDisabledByHost("browser_sessions")) {
-    throw new CapabilityDisabledError("browser_sessions");
+/**
+ * With a capability off an agent cannot be given what it covers (the browser, a channel, web chat); one that
+ * already has it can still be edited.
+ */
+function refuseSwitchedOffGrants(next: AgentDefinition, previous?: AgentDefinition): void {
+  const grants = [
+    ["browser_sessions", (d: AgentDefinition) => Boolean(d.tools.browser)],
+    ["channel_connections", (d: AgentDefinition) => d.channel !== undefined],
+    ["public_inbound", (d: AgentDefinition) => d.web_chat.enabled],
+  ] as const;
+  for (const [capability, has] of grants) {
+    if (has(next) && !(previous && has(previous)) && isCapabilityDisabledByHost(capability)) {
+      throw new CapabilityDisabledError(capability);
+    }
   }
 }
 
@@ -675,7 +685,7 @@ export class AgentService {
       scheduleCron: definition?.schedule?.cron ?? null,
       subAgents: definition?.sub_agents ?? [],
       capture: definition?.observability.capture ?? null,
-      webChatUrl: definition?.web_chat.enabled && definition.web_chat.slug ? `/chat/${definition.web_chat.slug}` : null,
+      webChatUrl: definition?.web_chat.enabled && definition.web_chat.slug && !isCapabilityDisabledByHost("public_inbound") ? `/chat/${definition.web_chat.slug}` : null,
       webChatNote: definition ? publicChatVisitorNote(definition) : null,
       stats: await this.store.sessionStats(this.owner(), projectKey, row.agentId, since),
       pendingApprovals: pending.get(row.agentId) ?? 0,
@@ -1162,7 +1172,7 @@ export class AgentService {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       await this.requireMayAuthor(projectRoot, definition);
-      refuseBrowserGrant(definition);
+      refuseSwitchedOffGrants(definition);
       const conflicts = await this.channelConflicts(projectRoot, definition);
       const missing = await this.memoryIssues(definition.memories);
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
@@ -1212,7 +1222,7 @@ export class AgentService {
       const { row, revision } = await this.currentRevision(projectRoot, agentId);
       if (row.currentRevision !== input.baseRevision) throw new AgentError("agent.conflict");
       await this.requireMayAuthor(projectRoot, definition);
-      refuseBrowserGrant(definition, revision.definition);
+      refuseSwitchedOffGrants(definition, revision.definition);
       const conflicts = await this.channelConflicts(projectRoot, definition);
       const missing = await this.memoryIssues(definition.memories);
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
@@ -1323,7 +1333,7 @@ export class AgentService {
       if (!restored.ok) throw new AgentError("agent.invalid", "That revision is invalid", restored.issues);
       const definition = { ...restored.value, enabled: current.definition.enabled };
       await this.requireMayAuthor(projectRoot, definition);
-      refuseBrowserGrant(definition, current.definition);
+      refuseSwitchedOffGrants(definition, current.definition);
       if (sameDefinition(definition, current.definition)) return;
       await this.writeRevision(
         projectRoot,

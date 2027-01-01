@@ -37,6 +37,7 @@ import { SqliteRevisionStore } from "../runstore/sqlite/revisionStore.js";
 import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 import type { AgentStorePort } from "./storePort.js";
 import { requestOwnerOr } from "../owner/context.js";
+import { isCapabilityDisabledByHost } from "../server/hostCapabilities.js";
 
 export type AgentHostContext = {
   service: AgentService;
@@ -319,8 +320,11 @@ export async function createAgentHostContext(options: {
     service,
     chat,
     store: agentStore,
+    // With `channel_connections` off no agent listens on, receives from or replies over a connection.
     channels: (owner) =>
-      options.channelHostFor ? options.channelHostFor(owner) : sameOwner(owner, options.hostOwner) ? options.channels?.lazyHost() : undefined,
+      isCapabilityDisabledByHost("channel_connections")
+        ? undefined
+        : options.channelHostFor ? options.channelHostFor(owner) : sameOwner(owner, options.hostOwner) ? options.channels?.lazyHost() : undefined,
     consumerAuthorization: consumerAuthorizationFor,
     listen: options.listenOnChannels === true,
     logError: (message) => console.error(message),

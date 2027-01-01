@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.92] - 2026-12-31
+
+### Added
+- Six ids for `STAGEFLOW_DISABLED_CAPABILITIES`: `channel_connections`, `evals`, `consumer_identity`, `a2a`, `public_inbound` and `github_polling`. Each hides its console items and refuses its routes and MCP tools with `403 capability_disabled`. What was saved is kept and runs nothing while the id is off; a saved trigger is listed with `adapter_status.state: "inactive"`. See [Host capabilities](docs/host-capabilities.md). ([#403](https://github.com/tejasghutukade/stageflow/issues/403))
+
+### Fixed
+- With `inbound_email` off, `/api/triggers` and `save_trigger` refuse to save or enable an email trigger, and firing a saved one is refused. ([#403](https://github.com/tejasghutukade/stageflow/issues/403))
+
+With nothing disabled, nothing changes.
+
 ## [0.73.90] - 2026-12-31
 
 ### Added

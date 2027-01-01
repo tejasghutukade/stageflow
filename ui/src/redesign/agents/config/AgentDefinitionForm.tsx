@@ -1,4 +1,4 @@
-import { disabledByHost, useHostInfo } from "../../../hostInfo";
+import { disabledByHost, useCapability, useHostInfo } from "../../../hostInfo";
 import { useEffect, useState, type ReactNode } from "react";
 import { showToast } from "../../../toast";
 import { ModelPicker } from "../../../components/ModelPicker";
@@ -73,6 +73,7 @@ const STREAMED_PROVIDERS = ["agentmail", "imessage"];
 
 /** Whether the Host is listening on this agent's connection, refreshed while the page is open. */
 function ChannelStatus({ agentId, provider, enabled }: { agentId: string; provider: string | undefined; enabled: boolean }) {
+  const webhooksOn = useCapability("public_inbound");
   const [state, setState] = useState<ChannelListenerState | undefined>();
   const [undelivered, setUndelivered] = useState<{ message: string | null; code: string | null } | undefined>();
   useEffect(() => {
@@ -86,8 +87,9 @@ function ChannelStatus({ agentId, provider, enabled }: { agentId: string; provid
       window.clearInterval(timer);
     };
   }, [agentId, provider]);
-  if (!provider) return null;
-  const streamed = STREAMED_PROVIDERS.includes(provider);
+  const streamed = provider !== undefined && STREAMED_PROVIDERS.includes(provider);
+  // With `public_inbound` off no provider can reach the Host, so a webhook channel gets no hint.
+  if (!provider || (!streamed && !webhooksOn)) return null;
   const { text, tone } = !streamed
     ? { text: "Receives messages by webhook", tone: "muted" }
     : !enabled
@@ -256,6 +258,8 @@ export function AgentDefinitionForm({
   webChatUrl = null,
 }: Props) {
   const browserSessions = !disabledByHost(useHostInfo(), "browser_sessions");
+  const webChatOn = useCapability("public_inbound");
+  const channelsOn = useCapability("channel_connections");
   const editable = mode !== "view" && onChange !== undefined;
   const full = mode !== "create";
   const markChanges = mode === "edit" && saved != null;
@@ -977,172 +981,174 @@ export function AgentDefinitionForm({
       </Section>
 
       {/* ---------- web chat ---------- */}
-      <Section id="webchat">
-        <SectionHeading>Web chat</SectionHeading>
-        <ListGroup>
-          <div className="flex items-center justify-between gap-4 px-3.5 py-3">
-            <div className="flex items-center gap-2.5">
-              <RowIcon muted={!webChat.enabled}>
-                <LuGlobe />
-              </RowIcon>
-              <div className="flex flex-col gap-0.5">
-                <span className="flex items-center gap-1.5 text-[13px] font-medium leading-normal text-[var(--sf-text-1)]">
-                  Public chat page
-                  {changed(webChat.enabled, saved?.web_chat?.enabled ?? false) ? <ChangedDot /> : null}
-                </span>
-                <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">
-                  Anyone with the link can chat and see conversation cards without signing in. By default visitors cannot use tools; turn that on below when you are ready. The link works only while this agent is enabled and reachable from outside (by default the Host listens on 127.0.0.1).
-                </span>
-              </div>
-            </div>
-            <Toggle on={webChat.enabled} label="Public chat page" onChange={update ? (enabled) => setWebChat({ enabled }) : undefined} />
-          </div>
-          {webChat.enabled ? (
-            <div className="flex flex-col gap-2 px-3.5 py-3">
-              <EntryRevisionNote pin={webChat} />
-              {webChatUrl && !rotating ? (
-                <div className="flex items-center justify-between gap-3">
-                  <span className={`${MONO} min-w-0 truncate text-xs text-[var(--sf-text-1)]`} title={webChatUrl}>
-                    {webChatUrl}
+      {webChatOn ? (
+        <Section id="webchat">
+          <SectionHeading>Web chat</SectionHeading>
+          <ListGroup>
+            <div className="flex items-center justify-between gap-4 px-3.5 py-3">
+              <div className="flex items-center gap-2.5">
+                <RowIcon muted={!webChat.enabled}>
+                  <LuGlobe />
+                </RowIcon>
+                <div className="flex flex-col gap-0.5">
+                  <span className="flex items-center gap-1.5 text-[13px] font-medium leading-normal text-[var(--sf-text-1)]">
+                    Public chat page
+                    {changed(webChat.enabled, saved?.web_chat?.enabled ?? false) ? <ChangedDot /> : null}
                   </span>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <LinkButton
-                      onClick={() =>
-                        void navigator.clipboard?.writeText(webChatUrl).then(
-                          () => showToast("Link copied"),
-                          () => showToast("Could not copy the link"),
-                        )
-                      }
-                    >
-                      <LuCopy aria-hidden className="size-3" />
-                      Copy link
-                    </LinkButton>
-                    {update ? (
-                      <LinkButton tone="text-3" onClick={() => setWebChat({ slug: undefined })}>
-                        <LuRotateCcw aria-hidden className="size-3" />
-                        Rotate link
+                  <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">
+                    Anyone with the link can chat and see conversation cards without signing in. By default visitors cannot use tools; turn that on below when you are ready. The link works only while this agent is enabled and reachable from outside (by default the Host listens on 127.0.0.1).
+                  </span>
+                </div>
+              </div>
+              <Toggle on={webChat.enabled} label="Public chat page" onChange={update ? (enabled) => setWebChat({ enabled }) : undefined} />
+            </div>
+            {webChat.enabled ? (
+              <div className="flex flex-col gap-2 px-3.5 py-3">
+                <EntryRevisionNote pin={webChat} />
+                {webChatUrl && !rotating ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className={`${MONO} min-w-0 truncate text-xs text-[var(--sf-text-1)]`} title={webChatUrl}>
+                      {webChatUrl}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <LinkButton
+                        onClick={() =>
+                          void navigator.clipboard?.writeText(webChatUrl).then(
+                            () => showToast("Link copied"),
+                            () => showToast("Could not copy the link"),
+                          )
+                        }
+                      >
+                        <LuCopy aria-hidden className="size-3" />
+                        Copy link
                       </LinkButton>
-                    ) : null}
+                      {update ? (
+                        <LinkButton tone="text-3" onClick={() => setWebChat({ slug: undefined })}>
+                          <LuRotateCcw aria-hidden className="size-3" />
+                          Rotate link
+                        </LinkButton>
+                      ) : null}
+                    </div>
                   </div>
+                ) : (
+                  <span className="text-xs leading-[1.33333] text-[var(--sf-text-2)]">
+                    {rotating ? "A new link is created when you save. The old link stops working." : "The link appears after you save."}
+                  </span>
+                )}
+                {webChatUrl && !rotating && update ? <Note>Rotating replaces the link when you save; the old one stops working.</Note> : null}
+                <Note>The page only opens while the agent is enabled.</Note>
+                {webChat.access === "public" ? (
+                  <div className="flex items-center justify-between gap-4 border-t border-[var(--sf-hairline)] pt-3" data-testid="web-chat-public-tools">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[13px] font-medium leading-normal text-[var(--sf-text-1)]">Visitors can use this agent&apos;s tools</span>
+                      <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">
+                        Off: chat and conversation cards only. On: visitors get the tools you granted, except file, shell and browser tools.
+                      </span>
+                    </div>
+                    <Toggle
+                      on={Boolean(webChat.public_tools)}
+                      label="Visitors can use this agent's tools"
+                      onChange={
+                        update
+                          ? (on) => {
+                              if (!on) setWebChat({ public_tools: false });
+                              else setConfirmPublicTools(true);
+                            }
+                          : undefined
+                      }
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </ListGroup>
+          {confirmPublicTools ? (
+            <ConfirmDialog
+              title="Let visitors use this agent's tools?"
+              confirmLabel="Turn on for visitors"
+              onClose={() => setConfirmPublicTools(false)}
+              onConfirm={() => enablePublicTools()}
+            >
+              {visitorLines.length > 0 ? (
+                <div>
+                  <p className="font-medium text-[var(--sf-text-1)]">Visitors will be able to use:</p>
+                  <ul className="mt-1 list-disc pl-4">
+                    {visitorLines.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
                 </div>
               ) : (
-                <span className="text-xs leading-[1.33333] text-[var(--sf-text-2)]">
-                  {rotating ? "A new link is created when you save. The old link stops working." : "The link appears after you save."}
-                </span>
+                <p>No extra tools are granted; visitors can still chat and use conversation cards.</p>
               )}
-              {webChatUrl && !rotating && update ? <Note>Rotating replaces the link when you save; the old one stops working.</Note> : null}
-              <Note>The page only opens while the agent is enabled.</Note>
-              {webChat.access === "public" ? (
-                <div className="flex items-center justify-between gap-4 border-t border-[var(--sf-hairline)] pt-3" data-testid="web-chat-public-tools">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-[13px] font-medium leading-normal text-[var(--sf-text-1)]">Visitors can use this agent&apos;s tools</span>
-                    <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">
-                      Off: chat and conversation cards only. On: visitors get the tools you granted, except file, shell and browser tools.
-                    </span>
-                  </div>
-                  <Toggle
-                    on={Boolean(webChat.public_tools)}
-                    label="Visitors can use this agent's tools"
-                    onChange={
-                      update
-                        ? (on) => {
-                            if (!on) setWebChat({ public_tools: false });
-                            else setConfirmPublicTools(true);
-                          }
-                        : undefined
-                    }
-                  />
+              {identityLines.length > 0 ? (
+                <p className="mt-2">
+                  Visitors won&apos;t get these, because they act on your computer or the Host, or reach other conversations:{" "}
+                  {identityLines.join(", ")}. They keep working in the console and on a signed-in link.
+                </p>
+              ) : null}
+              {willSetCostCap ? <p className="mt-2">A cost cap of $1 per conversation will be set. You can change or clear it under Limits.</p> : null}
+              <p className="mt-2">The link is only reachable from outside your network if the Host is (by default it listens on 127.0.0.1).</p>
+              {sideEffecting.length > 0 ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span>Tools that change or delete things:</span>
+                  <span className={MONO}>{sideEffecting.join(", ")}</span>
+                  <button
+                    type="button"
+                    className="text-[var(--sf-running)] underline"
+                    onClick={() => enablePublicTools(sideEffecting)}
+                  >
+                    Add to Ask first
+                  </button>
                 </div>
               ) : null}
+              {wildcardServers.length > 0 ? (
+                <p className="mt-2">
+                  {wildcardServers.join(", ")} {wildcardServers.length === 1 ? "is" : "are"} granted every tool. To ask first for one of them, list it by name under Approvals.
+                </p>
+              ) : null}
+            </ConfirmDialog>
+          ) : null}
+          {webChat.enabled ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <Field
+                label="Messages per minute"
+                changed={changed(webChat.rate_limit_per_minute, saved?.web_chat?.rate_limit_per_minute ?? DEFAULT_WEB_CHAT.rate_limit_per_minute)}
+                hint="Per visitor. Visitors over the limit are asked to wait."
+              >
+                <NumberField
+                  value={webChat.rate_limit_per_minute}
+                  min={1}
+                  max={120}
+                  ariaLabel="Messages per minute"
+                  invalid={at("web_chat.rate_limit_per_minute").issues.length > 0}
+                  changed={changed(webChat.rate_limit_per_minute, saved?.web_chat?.rate_limit_per_minute ?? DEFAULT_WEB_CHAT.rate_limit_per_minute)}
+                  onChange={update ? (value) => setWebChat({ rate_limit_per_minute: value ?? 0 }) : undefined}
+                />
+                <FieldMessages {...at("web_chat.rate_limit_per_minute")} />
+              </Field>
+              <Field
+                label="Longest message"
+                changed={changed(webChat.max_message_chars, saved?.web_chat?.max_message_chars ?? DEFAULT_WEB_CHAT.max_message_chars)}
+                hint="Characters a visitor can send in one message."
+              >
+                <NumberField
+                  value={webChat.max_message_chars}
+                  min={1}
+                  max={20000}
+                  suffix="chars"
+                  ariaLabel="Longest message"
+                  invalid={at("web_chat.max_message_chars").issues.length > 0}
+                  changed={changed(webChat.max_message_chars, saved?.web_chat?.max_message_chars ?? DEFAULT_WEB_CHAT.max_message_chars)}
+                  onChange={update ? (value) => setWebChat({ max_message_chars: value ?? 0 }) : undefined}
+                />
+                <FieldMessages {...at("web_chat.max_message_chars")} />
+              </Field>
             </div>
           ) : null}
-        </ListGroup>
-        {confirmPublicTools ? (
-          <ConfirmDialog
-            title="Let visitors use this agent's tools?"
-            confirmLabel="Turn on for visitors"
-            onClose={() => setConfirmPublicTools(false)}
-            onConfirm={() => enablePublicTools()}
-          >
-            {visitorLines.length > 0 ? (
-              <div>
-                <p className="font-medium text-[var(--sf-text-1)]">Visitors will be able to use:</p>
-                <ul className="mt-1 list-disc pl-4">
-                  {visitorLines.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : (
-              <p>No extra tools are granted; visitors can still chat and use conversation cards.</p>
-            )}
-            {identityLines.length > 0 ? (
-              <p className="mt-2">
-                Visitors won&apos;t get these, because they act on your computer or the Host, or reach other conversations:{" "}
-                {identityLines.join(", ")}. They keep working in the console and on a signed-in link.
-              </p>
-            ) : null}
-            {willSetCostCap ? <p className="mt-2">A cost cap of $1 per conversation will be set. You can change or clear it under Limits.</p> : null}
-            <p className="mt-2">The link is only reachable from outside your network if the Host is (by default it listens on 127.0.0.1).</p>
-            {sideEffecting.length > 0 ? (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span>Tools that change or delete things:</span>
-                <span className={MONO}>{sideEffecting.join(", ")}</span>
-                <button
-                  type="button"
-                  className="text-[var(--sf-running)] underline"
-                  onClick={() => enablePublicTools(sideEffecting)}
-                >
-                  Add to Ask first
-                </button>
-              </div>
-            ) : null}
-            {wildcardServers.length > 0 ? (
-              <p className="mt-2">
-                {wildcardServers.join(", ")} {wildcardServers.length === 1 ? "is" : "are"} granted every tool. To ask first for one of them, list it by name under Approvals.
-              </p>
-            ) : null}
-          </ConfirmDialog>
-        ) : null}
-        {webChat.enabled ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Field
-              label="Messages per minute"
-              changed={changed(webChat.rate_limit_per_minute, saved?.web_chat?.rate_limit_per_minute ?? DEFAULT_WEB_CHAT.rate_limit_per_minute)}
-              hint="Per visitor. Visitors over the limit are asked to wait."
-            >
-              <NumberField
-                value={webChat.rate_limit_per_minute}
-                min={1}
-                max={120}
-                ariaLabel="Messages per minute"
-                invalid={at("web_chat.rate_limit_per_minute").issues.length > 0}
-                changed={changed(webChat.rate_limit_per_minute, saved?.web_chat?.rate_limit_per_minute ?? DEFAULT_WEB_CHAT.rate_limit_per_minute)}
-                onChange={update ? (value) => setWebChat({ rate_limit_per_minute: value ?? 0 }) : undefined}
-              />
-              <FieldMessages {...at("web_chat.rate_limit_per_minute")} />
-            </Field>
-            <Field
-              label="Longest message"
-              changed={changed(webChat.max_message_chars, saved?.web_chat?.max_message_chars ?? DEFAULT_WEB_CHAT.max_message_chars)}
-              hint="Characters a visitor can send in one message."
-            >
-              <NumberField
-                value={webChat.max_message_chars}
-                min={1}
-                max={20000}
-                suffix="chars"
-                ariaLabel="Longest message"
-                invalid={at("web_chat.max_message_chars").issues.length > 0}
-                changed={changed(webChat.max_message_chars, saved?.web_chat?.max_message_chars ?? DEFAULT_WEB_CHAT.max_message_chars)}
-                onChange={update ? (value) => setWebChat({ max_message_chars: value ?? 0 }) : undefined}
-              />
-              <FieldMessages {...at("web_chat.max_message_chars")} />
-            </Field>
-          </div>
-        ) : null}
-        <FieldMessages {...at("web_chat")} />
-      </Section>
+          <FieldMessages {...at("web_chat")} />
+        </Section>
+      ) : null}
 
       {/* ---------- channels ---------- */}
       {full ? (
@@ -1159,57 +1165,59 @@ export function AgentDefinitionForm({
               </div>
               <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">Always on</span>
             </div>
-            <div className="flex flex-col gap-3 px-3.5 py-3" data-testid="agent-channel">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex flex-col gap-0.5">
-                  <div className="flex items-center gap-2.5">
-                    <RowIcon muted={!def.channel}>
-                      <LuPlug />
-                    </RowIcon>
-                    <span className={`text-[13px] leading-normal ${def.channel ? "text-[var(--sf-text-1)]" : "text-[var(--sf-text-2)]"}`}>Channel</span>
-                    <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">One connection this agent answers on, like an AgentMail inbox or an iMessage line</span>
+            {channelsOn ? (
+              <div className="flex flex-col gap-3 px-3.5 py-3" data-testid="agent-channel">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-2.5">
+                      <RowIcon muted={!def.channel}>
+                        <LuPlug />
+                      </RowIcon>
+                      <span className={`text-[13px] leading-normal ${def.channel ? "text-[var(--sf-text-1)]" : "text-[var(--sf-text-2)]"}`}>Channel</span>
+                      <span className="text-xs leading-[1.33333] text-[var(--sf-text-3)]">One connection this agent answers on, like an AgentMail inbox or an iMessage line</span>
+                    </div>
                   </div>
-                </div>
-                <SelectField
-                  value={def.channel?.connection_id ?? ""}
-                  ariaLabel="Channel connection"
-                  options={[
-                    { value: "", label: "None" },
-                    ...(options.connections ?? []).map((connection) => ({
-                      value: connection.id,
-                      label: `${connection.displayName} · ${connection.provider}${connection.enabled ? "" : " (disabled)"}${usedBy[connection.id] ? ` · used by ${usedBy[connection.id]}` : ""}`,
-                    })),
-                    ...(def.channel && !(options.connections ?? []).some((c) => c.id === def.channel!.connection_id)
-                      ? [{ value: def.channel.connection_id, label: `${def.channel.connection_id} (not in this project)` }]
-                      : []),
-                  ]}
-                  onChange={
-                    update
-                      ? (value) => update({ ...def, channel: value === "" ? undefined : { ...def.channel, connection_id: value, allow_from: def.channel?.allow_from ?? [] } })
-                      : undefined
-                  }
-                />
-              </div>
-              {def.channel ? (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-xs font-medium leading-[1.33333] text-[var(--sf-text-2)]">Who can message this agent</span>
-                  <ChipListField
-                    values={def.channel.allow_from}
-                    onChange={update ? (allow_from) => update({ ...def, channel: { ...def.channel!, allow_from } }) : undefined}
-                    placeholder="jane@example.com, +14155550123, @acme.com, or * for anyone"
-                    ariaLabel="Allowed senders"
+                  <SelectField
+                    value={def.channel?.connection_id ?? ""}
+                    ariaLabel="Channel connection"
+                    options={[
+                      { value: "", label: "None" },
+                      ...(options.connections ?? []).map((connection) => ({
+                        value: connection.id,
+                        label: `${connection.displayName} · ${connection.provider}${connection.enabled ? "" : " (disabled)"}${usedBy[connection.id] ? ` · used by ${usedBy[connection.id]}` : ""}`,
+                      })),
+                      ...(def.channel && !(options.connections ?? []).some((c) => c.id === def.channel!.connection_id)
+                        ? [{ value: def.channel.connection_id, label: `${def.channel.connection_id} (not in this project)` }]
+                        : []),
+                    ]}
+                    onChange={
+                      update
+                        ? (value) => update({ ...def, channel: value === "" ? undefined : { ...def.channel, connection_id: value, allow_from: def.channel?.allow_from ?? [] } })
+                        : undefined
+                    }
                   />
-                  <span className="text-[11px] leading-normal text-[var(--sf-text-3)]">
-                    Emails, phone numbers in +country format, <span className={MONO}>@domain</span> for everyone at a domain, or <span className={MONO}>*</span> for anyone. Messages from anyone else are ignored, so an empty list means nobody.
-                  </span>
-                  {(options.connections ?? []).find((c) => c.id === def.channel!.connection_id)?.provider === "imessage" ? <ChannelContactInfo agentId={def.id} allowFrom={def.channel.allow_from} /> : null}
-                  <ChannelStatus agentId={def.id} provider={(options.connections ?? []).find((c) => c.id === def.channel!.connection_id)?.provider} enabled={def.enabled} />
-                  <EntryRevisionNote pin={def.channel} />
-                  <FieldMessages {...at("channel.allow_from")} />
-                  <FieldMessages {...at("channel.connection_id")} />
                 </div>
-              ) : null}
-            </div>
+                {def.channel ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium leading-[1.33333] text-[var(--sf-text-2)]">Who can message this agent</span>
+                    <ChipListField
+                      values={def.channel.allow_from}
+                      onChange={update ? (allow_from) => update({ ...def, channel: { ...def.channel!, allow_from } }) : undefined}
+                      placeholder="jane@example.com, +14155550123, @acme.com, or * for anyone"
+                      ariaLabel="Allowed senders"
+                    />
+                    <span className="text-[11px] leading-normal text-[var(--sf-text-3)]">
+                      Emails, phone numbers in +country format, <span className={MONO}>@domain</span> for everyone at a domain, or <span className={MONO}>*</span> for anyone. Messages from anyone else are ignored, so an empty list means nobody.
+                    </span>
+                    {(options.connections ?? []).find((c) => c.id === def.channel!.connection_id)?.provider === "imessage" ? <ChannelContactInfo agentId={def.id} allowFrom={def.channel.allow_from} /> : null}
+                    <ChannelStatus agentId={def.id} provider={(options.connections ?? []).find((c) => c.id === def.channel!.connection_id)?.provider} enabled={def.enabled} />
+                    <EntryRevisionNote pin={def.channel} />
+                    <FieldMessages {...at("channel.allow_from")} />
+                    <FieldMessages {...at("channel.connection_id")} />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <div className="flex flex-col gap-3 px-3.5 py-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">

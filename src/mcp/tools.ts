@@ -23,6 +23,7 @@ import { registerMemoryHostTools } from "./memoryHostTools.js";
 import { withToolDefaults } from "./defineTool.js";
 import { withRunOwnerGuard } from "./runOwnerGuard.js";
 import { withToolScope } from "./toolScopes.js";
+import { withToolCapability } from "./toolCapabilities.js";
 import { runStartRun } from "./startRunMcpKinds.js";
 import { startRunFlatSchema } from "../toolkit/runToolModes.js";
 import { catalogReadErrorMessage, CatalogSourceError } from "../config/catalogSource.js";
@@ -59,7 +60,7 @@ export function registerMcpTools(
   const base =
     options?.selectedTools !== undefined ? serverWithToolSelection(rawServer, options.selectedTools) : rawServer;
   const { store } = deps;
-  const server = withToolScope(withRunOwnerGuard(withToolDefaults(base), store));
+  const server = withToolScope(withToolCapability(withRunOwnerGuard(withToolDefaults(base), store)));
 
   registerGetStartedTool(server, deps);
   registerCatalogTools(server, deps);

@@ -31,6 +31,7 @@ import {
   triggerSummary,
 } from "./overviewModel";
 import { useOverview } from "./useOverview";
+import { useCapability } from "../../hostInfo";
 
 const RANGE_KEY = "stageflow.overview.range";
 const RANGE_SUBTITLE: Record<OverviewRange, string> = { "24h": "last 24 hours · 3h buckets", "7d": "last 7 days · daily", "30d": "last 30 days · 3-day buckets" };
@@ -77,6 +78,7 @@ function RangeControl({ range, onChange }: { range: OverviewRange; onChange: (ra
 }
 
 export function OverviewRedesign() {
+  const channelsOn = useCapability("channel_connections");
   const oneProject = useOneProject();
   const [range, setRange] = useState<OverviewRange>(readRange);
   const now = useNow();
@@ -137,7 +139,7 @@ export function OverviewRedesign() {
   };
 
   const channelAttention = connections.filter((row) => row.status.tone === "needs");
-  const healthRows: HealthRow[] = [
+  const allHealthRows: HealthRow[] = [
     {
       key: "providers",
       label: "Providers",
@@ -165,6 +167,7 @@ export function OverviewRedesign() {
       href: "#/triggers",
     },
   ];
+  const healthRows = allHealthRows.filter((row) => channelsOn || row.key !== "connections");
   const store = runStoreLine(snapshot.health);
   if (store) healthRows.push({ key: "store", label: "Run store", value: store, tone: "idle" });
 
@@ -222,7 +225,7 @@ export function OverviewRedesign() {
 
         <div className="flex flex-col items-stretch gap-4 xl:flex-row">
           <TriggersCard rows={triggers} armed={triggerCounts.armed} total={triggerCounts.total} />
-          <ConnectionsCard rows={connections} now={now} />
+          {channelsOn ? <ConnectionsCard rows={connections} now={now} /> : null}
         </div>
       </div>
     </div>

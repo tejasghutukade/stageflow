@@ -1,3 +1,4 @@
+import { disabledTriggerCapability } from "../server/hostCapabilities.js";
 import type { TriggerFile } from "../types/trigger.js";
 import type { RunStore } from "../runstore/port.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
@@ -9,6 +10,8 @@ export type TriggerAdapterStatus = {
   last_poll_at?: string;
   last_seen_at?: string;
   last_error?: string;
+  /** The switched-off Host capability that keeps this saved trigger inactive. */
+  capability?: string;
 };
 
 function parseGithubCursor(raw: string | null): { updatedAt?: string } | null {
@@ -59,6 +62,11 @@ export async function readTriggerAdapterStatus(
   store: RunStore,
   owner: OwnerScope,
 ): Promise<TriggerAdapterStatus> {
+  const off = disabledTriggerCapability(trigger);
+  if (off !== undefined) {
+    return { adapter: trigger.kind, state: "inactive", detail: `This Host does not offer ${off}`, capability: off };
+  }
+
   if (!trigger.enabled) {
     return { adapter: trigger.kind, state: "disabled" };
   }

@@ -70,7 +70,7 @@ import { handleIdentitySetupRoutes } from "./identitySetupRoutes.js";
 import { handleA2aRoutes } from "./a2aRoutes.js";
 import { createArchiveSlot, type ArchiveSlot } from "./archiveRoutes.js";
 import { resolveHostInfo } from "./hostInfo.js";
-import { capabilityDisabledBody, disabledRouteCapability, isCapabilityDisabledByHost, isCapabilityEnabled } from "./hostCapabilities.js";
+import { CapabilityDisabledError, capabilityDisabledBody, disabledRouteCapability, isCapabilityDisabledByHost, isCapabilityEnabled } from "./hostCapabilities.js";
 import { CONSOLE_PORTS_ENV, consoleOriginsFor, htmlCardsReachable, readConsolePorts } from "./sandboxPolicy.js";
 import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.js";
 import { handleChannelRoutes } from "./channelRoutes.js";
@@ -392,7 +392,7 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
       ? await createAgentHostContext({
           hostOwner: deps.hostOwner,
           agentRoots,
-          ...(deps.consumerAuthorization ? { consumerAuthorization: deps.consumerAuthorization } : {}),
+          ...(deps.consumerAuthorization && !isCapabilityDisabledByHost("consumer_identity") ? { consumerAuthorization: deps.consumerAuthorization } : {}),
           cwd,
           agentDir,
           connection: agentConnection,
@@ -566,6 +566,12 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
           const access = { scope: granted, ...(actor ? { actor } : {}) };
           return runWithRequestAuth(auth, () => runWithAccess(access, () => runWithOwner(owner, () => handleOperatorRequest())));
         }
+      }
+
+      // The unauthenticated surfaces below are refused here; every other route is refused once authenticated.
+      if (PublicWebChat.owns(pathname) || (method === "POST" && matchAgentInboundPath(pathname))) {
+        const off = disabledRouteCapability(method, pathname);
+        if (off !== undefined) { json(res, 403, capabilityDisabledBody(off)); return true; }
       }
 
       // Agent webhooks authenticate by the provider's signature, and belong to the owner the URL names (the Host
@@ -955,6 +961,10 @@ async function buildOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRou
         json(res, 404, { error: "Not found" });
         return true;
       } catch (err) {
+        if (!res.headersSent && err instanceof CapabilityDisabledError) {
+          json(res, 403, capabilityDisabledBody(err.capability));
+          return true;
+        }
         if (!res.headersSent && err instanceof HttpBodyError) {
           json(res, err.status, { error: err.message, code: err.code });
           return true;

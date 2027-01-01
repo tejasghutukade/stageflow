@@ -73,6 +73,7 @@ import {
 } from "./useWaitingNotifications";
 import { ScopeGate } from "./ScopeGate";
 import { useMay } from "./access";
+import { pageOff, useHostInfo } from "./hostInfo";
 
 function ConsoleRoot() {
   const redesignOn = useRedesign();
@@ -118,6 +119,7 @@ function ConsoleRoot() {
 
   // Connecting a provider changes the Host, so a caller below manage is not sent to do it.
   const mayManage = useMay("manage");
+  const hostInfo = useHostInfo();
   const needsConnect = authBoot === "needs_connect" && mayManage;
 
   const { approvals: agentApprovals, refresh: refreshAgentApprovals } = useAgentApprovals();
@@ -162,8 +164,15 @@ function ConsoleRoot() {
     go("/connect");
   }, [needsConnect, route.name, go]);
 
+  const off = pageOff(hostInfo, route.name);
   let content;
-  if (route.name === "overview") {
+  if (off !== undefined) {
+    content = (
+      <p className="px-7 py-6 text-[13px] text-[var(--sf-text-2)]" data-testid="capability-off">
+        This Host does not offer this page ({off}).
+      </p>
+    );
+  } else if (route.name === "overview") {
     content = <OverviewRedesign />;
   } else if (route.name === "inbox") {
     content = (

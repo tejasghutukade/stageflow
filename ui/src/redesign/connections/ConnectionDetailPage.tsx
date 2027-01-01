@@ -8,7 +8,8 @@ import {
 import { ageLabel, channelStatus } from "../../pages/channelStatus";
 import { navigate } from "../../routes";
 import { errorReason, providerLabel, providerOf, useChannelMeta } from "./channelMeta";
-import { apiErrorMessage, detailFacts, fixHint, usageSnippet } from "./connectionsModel";
+import { offeredFields, apiErrorMessage, detailFacts, fixHint, usageSnippet } from "./connectionsModel";
+import { useCapability } from "../../hostInfo";
 
 const MONO = "[font-family:'Geist_Mono',_monospace]";
 const NOWRAP = "[white-space-collapse:collapse] [text-wrap-mode:nowrap]";
@@ -33,6 +34,7 @@ function StatusPill({ connection, meta }: { connection: ChannelConnectionListing
 
 export function ConnectionDetailPage({ connectionId }: { connectionId: string }) {
   const { meta } = useChannelMeta();
+  const inboundOffered = useCapability("public_inbound");
   const [connection, setConnection] = useState<ChannelConnectionListing | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +108,7 @@ export function ConnectionDetailPage({ connectionId }: { connectionId: string })
   });
 
   const secretFields = connection
-    ? providerOf(meta, connection.provider)?.fields.filter((field) => field.target === "secret") ?? []
+    ? offeredFields(providerOf(meta, connection.provider)?.fields ?? [], inboundOffered).filter((field) => field.target === "secret")
     : [];
   const label = connection ? providerLabel(meta, connection.provider) : undefined;
   const status = connection ? channelStatus(connection, meta) : null;
