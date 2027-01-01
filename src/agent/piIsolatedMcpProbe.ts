@@ -12,6 +12,7 @@ import { readMcpSecrets } from "../config/mcpHostCatalog.js";
 import { listCachedMcpTools, type McpToolInfo } from "../config/mcpToolCache.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
+import { hasStoredMcpGrant, isMcpReconnectNeeded, reconnectNeededMessage } from "../config/mcpOAuth.js";
 import * as piIsolatedMcp from "./piIsolatedMcp.js";
 import type { IsolatedMcpAttach } from "./piIsolatedMcp.js";
 
@@ -371,6 +372,9 @@ export async function probeProjectMcpServer(
 
     if (waited.kind === "cancelled") {
       return { name, status: "cancelled" };
+    }
+    if (waited.status !== "connected" && hasStoredMcpGrant(name) && isMcpReconnectNeeded(name)) {
+      return { name, status: "needs_auth", error: reconnectNeededMessage(name) };
     }
     if (waited.status === "connect_failed") {
       return {

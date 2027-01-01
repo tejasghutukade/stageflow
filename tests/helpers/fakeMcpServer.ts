@@ -1,7 +1,23 @@
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 
-export type FakeMcpRequest = { method: string; path: string; headers: IncomingHttpHeaders; rpc?: string };
+export type FakeMcpRequest = { method: string; path: string; headers: IncomingHttpHeaders; rpc?: string; body?: string };
+
+/** How the authorization server of an `oauth` server behaves. Change it between calls. */
+export type FakeAuthBehaviour = {
+  /**
+   * Where the metadata is. `path`: resource metadata beside the MCP path. `root-prm`: resource metadata at the root
+   * only. `issuer-path`: an issuer with a path. `no-prm`: no resource metadata.
+   */
+  layout: "path" | "root-prm" | "issuer-path" | "no-prm";
+  /** What a refresh answers. */
+  refresh: "ok" | "invalid_grant" | "invalid_client";
+  refreshDelayMs: number;
+  /** Whether the metadata names a revocation endpoint. */
+  revocation: boolean;
+  /** A `tools/call` is refused for lack of this scope. */
+  needsScope?: string;
+};
 
 export type FakeMcpServer = {
   url: string;
@@ -9,6 +25,9 @@ export type FakeMcpServer = {
   requests: FakeMcpRequest[];
   /** The bearer token an `oauth` server accepts. Change it to stand in for a rotation. */
   accessToken: string;
+  auth: FakeAuthBehaviour;
+  /** When set, every MCP request is answered with a 307 to this address. */
+  redirectTo?: string;
   close(): Promise<void>;
 };
 
@@ -29,7 +48,9 @@ export type FakeMcpServerOptions = {
  */
 export async function fakeMcpServer(options: FakeMcpServerOptions): Promise<FakeMcpServer> {
   const requests: FakeMcpRequest[] = [];
-  const state = { accessToken: options.auth === "oauth" ? options.accessToken : "" };
+  const state = { accessToken: options.auth === "oauth" ? options.accessToken : "", refreshes: 0 };
+  const behaviour: FakeAuthBehaviour = { layout: "path", refresh: "ok", refreshDelayMs: 0, revocation: true };
+  const control: { redirectTo?: string } = {};
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk) => chunks.push(chunk as Buffer));
@@ -42,24 +63,53 @@ export async function fakeMcpServer(options: FakeMcpServerOptions): Promise<Fake
         res.writeHead(status, { "content-type": "application/json", ...headers });
         res.end(JSON.stringify(body));
       };
+      const body = Buffer.concat(chunks).toString("utf8");
+      record.body = body;
       if (options.auth === "oauth") {
+        const issuer = behaviour.layout === "issuer-path" ? `${origin}/tenant` : origin;
         if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {
-          return json(200, { resource: `${origin}/mcp`, authorization_servers: [origin] });
+          const atRoot = url.pathname === "/.well-known/oauth-protected-resource";
+          if (behaviour.layout === "no-prm" || (behaviour.layout === "root-prm" && !atRoot)) return json(404, {});
+          return json(200, { resource: `${origin}/mcp`, authorization_servers: [issuer] });
         }
         if (url.pathname.startsWith("/.well-known/")) {
+          if (behaviour.layout === "issuer-path" && url.pathname !== "/.well-known/oauth-authorization-server/tenant") {
+            return json(404, {});
+          }
           return json(200, {
-            issuer: origin,
+            issuer,
             authorization_endpoint: `${origin}/authorize`,
             token_endpoint: `${origin}/token`,
+            registration_endpoint: `${origin}/register`,
+            ...(behaviour.revocation ? { revocation_endpoint: `${origin}/revoke` } : {}),
             response_types_supported: ["code"],
             grant_types_supported: ["authorization_code", "refresh_token"],
             code_challenge_methods_supported: ["S256"],
+            token_endpoint_auth_methods_supported: ["none"],
           });
         }
-        if (url.pathname === "/token") {
-          state.accessToken = "refreshed-access-token-value";
-          return json(200, { access_token: state.accessToken, refresh_token: "refreshed-refresh-token-value", token_type: "Bearer", expires_in: 3600 });
+        if (url.pathname === "/register") {
+          return json(201, { ...JSON.parse(body), client_id: "fake-client" });
         }
+        if (url.pathname === "/revoke") return json(200, {});
+        if (url.pathname === "/token") {
+          const form = new URLSearchParams(body);
+          if (form.get("grant_type") !== "refresh_token") {
+            return json(200, { access_token: state.accessToken, refresh_token: "first-refresh-token-value", token_type: "Bearer", expires_in: 3600, scope: "read" });
+          }
+          const answer = () => {
+            if (behaviour.refresh !== "ok") return json(400, { error: behaviour.refresh });
+            state.refreshes += 1;
+            state.accessToken = "refreshed-access-token-value";
+            json(200, { access_token: state.accessToken, refresh_token: "refreshed-refresh-token-value", token_type: "Bearer", expires_in: 3600 });
+          };
+          if (behaviour.refreshDelayMs > 0) return void setTimeout(answer, behaviour.refreshDelayMs);
+          return answer();
+        }
+      }
+      if (control.redirectTo !== undefined && url.pathname === "/mcp") {
+        res.writeHead(307, { location: control.redirectTo }).end();
+        return;
       }
       if (url.pathname !== "/mcp") return json(404, {});
       const allowed = options.auth === "open"
@@ -70,8 +120,13 @@ export async function fakeMcpServer(options: FakeMcpServerOptions): Promise<Fake
         res.writeHead(405).end();
         return;
       }
-      const message = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: number; method: string; params?: { protocolVersion?: string } };
+      const message = JSON.parse(body) as { id?: number; method: string; params?: { protocolVersion?: string } };
       record.rpc = message.method;
+      if (message.method === "tools/call" && behaviour.needsScope !== undefined) {
+        return json(403, { error: "insufficient_scope" }, {
+          "www-authenticate": `Bearer error="insufficient_scope", scope="${behaviour.needsScope}"`,
+        });
+      }
       if (message.id === undefined) {
         res.writeHead(202).end();
         return;
@@ -98,6 +153,13 @@ export async function fakeMcpServer(options: FakeMcpServerOptions): Promise<Fake
     url: `${origin}/mcp`,
     origin,
     requests,
+    auth: behaviour,
+    get redirectTo() {
+      return control.redirectTo;
+    },
+    set redirectTo(value: string | undefined) {
+      control.redirectTo = value;
+    },
     get accessToken() {
       return state.accessToken;
     },

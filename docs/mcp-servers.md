@@ -91,7 +91,30 @@ A secret that belongs to no console server (none names it, and none has since it
 
 ## OAuth sign-in
 
-For remote (`url`) servers that use OAuth, choose **Sign in** on the server. Stageflow starts the server's own flow and shows the authorize address; approve it in a browser. The redirect lands on `localhost`, which a remote or containerised Host cannot receive, so **copy the full address from the browser's address bar and paste it back** into the dialog. Status is `authenticated`, `expired` or `not_authenticated`; **Sign out** removes the tokens.
+For remote (`url`) servers that use OAuth, choose **Sign in** on the server. Stageflow starts the server's own flow and shows the authorize address; approve it in a browser. The redirect lands on `localhost`, which a remote or containerised Host cannot receive, so **copy the full address from the browser's address bar and paste it back** into the dialog. Status is `authenticated`, `expired`, `reconnect_needed` (**Reconnect needed**) or `not_authenticated`.
+
+### Where the sign-in is looked up
+
+In the order of the MCP authorization specification: the `resource_metadata` address the server's `401` names, then `/.well-known/oauth-protected-resource` with the server's path, then at the root; from the issuer, its OAuth and OpenID documents, with and without the issuer's path. With no resource metadata, the server's own origin is the issuer.
+
+Stageflow registers itself under the name `Stageflow`, and only in a sign-in a person started: an agent, stage or Check never registers a client.
+
+### Reconnect needed
+
+When the authorization server refuses a refresh (`invalid_grant`, `invalid_client`, `unauthorized_client`), the status becomes `reconnect_needed`, and stages, agents, preflight and Check say so. Choose **Reconnect**. One grant is refreshed by one call at a time.
+
+### Wider access
+
+When a server answers `403 insufficient_scope`, the call fails without a retry and asks for a new sign-in. **Sign out**, then **Sign in**: the new sign-in asks for the scope the server named, beside what the old one had.
+
+### Shared client id or return address
+
+A server whose entry sets `oauth.clientMetadataUrl`, or an `oauth.redirectUri` that is not a loopback address, shares its identity with others. Its return address must then carry `iss`, which is matched with the issuer. A server that sends no `iss` can be used with a token in a header instead. Other servers keep the adapter's rule: `iss` is matched when sent, and required when the server says it sends it.
+
+### Sign out
+
+**Sign out** (and removing a console server) deletes the stored sign-in, then revokes it at the server's `revocation_endpoint`. When there is none, or it does not confirm, the console says to remove Stageflow's access in your account at the provider.
+
 
 - Tokens are stored encrypted (AES-256-GCM) in `agent/mcp-oauth-encrypted`, keyed by `secrets/mcp-oauth.key` (generated on first use). `PI_MCP_ADAPTER_OAUTH_FILE_KEY` overrides the key. Back up the store and the key **together**.
 - A stage may use a signed-in console server. The Host calls that server with the stored grant. Three limits remain. A workspace catalog (a repository binding, or a checkout whose `.mcp.json` is workspace-sourced) does not receive the console sign-in. A Claude stage fails before the model with `oauth_backend_unsupported` when a signed-in server remains, or when a console server without an `Authorization` header carries another credential ([Credentials in tool results](#credentials-in-tool-results)). An eval calls a signed-in server only when that run records `allow_host_login` (`--allow-host-login` on `sf eval run`, or `allow_host_login: true` on `run_eval`, `try_eval_case`, and `POST /api/evals/:id/runs`). Stdio servers and HTTP servers with a resolved `Authorization` header still run when the flag is omitted. `allow_real_tools` is the separate consent for an agent eval to act on the project.
@@ -182,14 +205,14 @@ All routes take the same control token as the rest of `/api`. Names in paths are
 | `POST /api/project-mcp/import` | Paste JSON: body `{ json }` (or the map itself). Returns `{ added, secretsStored, errors: [{ name, error }] }` | 200; 400 `invalid_body`, `invalid_server`, `reserved_name` |
 | `GET /api/project-mcp/:name` | Read one console server, secrets masked (`••••`) | 200; 404 `not_found` (project-defined servers cannot be read back) |
 | `PUT /api/project-mcp/:name` | Create or replace: body `{ config }`. Returns `{ name, secretsStored }` | 200; 400 `invalid_body`, `invalid_server`, `reserved_name`, `invalid_secret` |
-| `DELETE /api/project-mcp/:name` | Remove a console server | 200; 404 `not_found`; 409 `project_defined` |
+| `DELETE /api/project-mcp/:name` | Remove a console server: `{ name, message? }`; `message` says what to remove at the provider | 200; 404 `not_found`; 409 `project_defined` |
 | `GET /api/project-mcp/:name/tools` | Tools cached from the last successful connect: `{ name, tools, cachedAt }`, or `tools: null` | 200 |
 | `POST /api/project-mcp/:name/probe` | Check: `{ name, status, error?, tools? }` where status is `connected`, `needs_auth`, `connect_failed`, `unresolved_var`, `invalid_config`, `missing_catalog` or `cancelled`. Times out after 30 s; aborts if the request is dropped | 200 |
 | `GET /api/mcp-secrets` | `{ secrets: [{ name, usedBy }], needed: [{ name, usedBy, set }] }`; `set` is true for a stored secret (not one waiting to be entered again) or a present allow-listed Host variable. Never values | 200 |
 | `PUT /api/mcp-secrets/:name` | Body `{ value }` (string) | 200; 400 `invalid_secret`, `invalid_body` |
 | `DELETE /api/mcp-secrets/:name` | Remove a secret | 200; 404 `not_found` |
 | `GET /api/project-mcp/:name/oauth` | `{ name, status }` | 200; 400 `not_http`, `invalid_server`; 404 `not_found` |
-| `DELETE /api/project-mcp/:name/oauth` | Sign out | 200; as above |
+| `DELETE /api/project-mcp/:name/oauth` | Sign out: `{ name, status, revocation, message? }`, where `revocation` is `revoked`, `unsupported`, `failed` or `none` | 200; as above |
 | `POST /api/project-mcp/:name/oauth/start` | `{ name, … }` with the address to open | 200; 400 `not_http`, `blocked_url`, `flow_failed`; 404; 409; 500 `store_unavailable` |
 | `POST /api/project-mcp/:name/oauth/complete` | Body `{ input }`: the full redirected address | 200; 400 `invalid_body`, `invalid_input`, `flow_failed`; 404; 409; 500 |
 
@@ -202,6 +225,7 @@ OAuth error codes map to HTTP as: `not_found` 404, `not_http` / `flow_failed` / 
 | Check says `unresolved_var` | A `${NAME}` has no value for an agent/probe. Set the secret in the panel, or list a Host variable in `STAGEFLOW_MCP_ENV_ALLOW` |
 | `unresolved_var` says the console secret "is not filled into this entry" | It [belongs to another server](#which-server-a-secret-belongs-to), or its server's URL moved. Enter it again for this server, or use another secret name |
 | Check says `needs_auth` | The server wants OAuth. Use **Sign in** |
+| **Reconnect needed** | The authorization server no longer honours the stored sign-in. Use **Reconnect** |
 | A stage says `needs_auth` for a server with a token | The server refused it (`401`), or gave no answer and its entry has no header: check the token and that the Host can reach the server |
 | Check says `connect_failed` | Server unreachable or command failed. For stdio the `command` must exist **inside the container** |
 | Save fails: "provider or cloud credential name" | Rename the variable, or allow-list it |

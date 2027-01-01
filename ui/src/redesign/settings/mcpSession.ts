@@ -241,6 +241,10 @@ export function createProjectMcpSettingsSession(api: ProjectMcpApi = projectMcpA
         const result = await api.probe(name, { signal: controller.signal });
         if (disposed || controller.signal.aborted) return;
         setRow(name, { status: result.status, error: result.error });
+        // A connection attempt can find that the stored sign-in no longer works.
+        if (result.status !== "connected" && state.servers.some((row) => row.name === name && row.transport === "http")) {
+          void refreshOauth([name]);
+        }
       } catch (err) {
         if (disposed || controller.signal.aborted) return;
         setRow(name, { status: "connect_failed", error: messageOf(err) });
@@ -381,15 +385,16 @@ export function createProjectMcpSettingsSession(api: ProjectMcpApi = projectMcpA
 
   const remove = async (name: string): Promise<ProjectMcpOutcome> => {
     cancel(name);
+    let left: string | undefined;
     try {
-      await api.remove(name);
+      left = (await api.remove(name)).message;
     } catch (err) {
       return { ok: false, error: messageOf(err) };
     }
     forget(name);
     await refresh();
     void refreshSecrets();
-    return { ok: true, notice: deleteNotice(name) };
+    return { ok: true, notice: [deleteNotice(name), left].filter(Boolean).join(" ") };
   };
 
   const startSignIn = (name: string) => set({ signingIn: name });
@@ -404,13 +409,14 @@ export function createProjectMcpSettingsSession(api: ProjectMcpApi = projectMcpA
   };
 
   const signOut = async (name: string): Promise<ProjectMcpOutcome> => {
+    let left: string | undefined;
     try {
-      await api.oauthRemove(name);
+      left = (await api.oauthRemove(name)).message;
     } catch (err) {
       return { ok: false, error: messageOf(err) };
     }
     await refresh([name]);
-    return { ok: true, notice: null };
+    return { ok: true, notice: left ?? null };
   };
 
   const setDraft = (name: string, value: string) => set({ secretDrafts: { ...state.secretDrafts, [name]: value } });

@@ -5,6 +5,8 @@ export type FrozenHostLoginServer = {
   readonly url: string;
   /** The entry's own headers, filled. Sent to the server's origin only; memory only. */
   readonly headers?: Readonly<Record<string, string>>;
+  /** The entry's own `oauth` block, filled: a refresh needs a pre-registered client's id and secret. Memory only. */
+  readonly oauth?: Readonly<Record<string, unknown>>;
 };
 
 const EMPTY: readonly FrozenHostLoginServer[] = Object.freeze([]);
@@ -31,8 +33,13 @@ export function freezeHostLoginServers(
   claudeRefused: readonly string[] = [],
 ): readonly FrozenHostLoginServer[] {
   const frozen = Object.freeze(
-    servers.map(({ name, url, headers }) =>
-      Object.freeze({ name, url, ...(headers ? { headers: Object.freeze({ ...headers }) } : {}) })),
+    servers.map(({ name, url, headers, oauth }) =>
+      Object.freeze({
+        name,
+        url,
+        ...(headers ? { headers: Object.freeze({ ...headers }) } : {}),
+        ...(oauth ? { oauth: Object.freeze({ ...oauth }) } : {}),
+      })),
   );
   byAttempt.set(attemptKey, { hostLogin: frozen, claudeRefused: Object.freeze([...claudeRefused]) });
   return frozen;

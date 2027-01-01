@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.94] - 2027-01-01
+
+### Security
+- Signing out of an MCP server, or removing a console server, revokes the sign-in at the server's revocation endpoint after deleting it here. Without one, or without a confirmation, the console and the route (`revocation`, `message`) say to remove access at the provider. ([#396](https://github.com/tejasghutukade/stageflow/issues/396))
+- An MCP server whose entry sets `oauth.clientMetadataUrl`, or a non-loopback `oauth.redirectUri`, must return `iss` in the sign-in callback. **Upgrade note:** such a server that sends no `iss` can no longer be signed in to; use a token in a header. Servers with neither setting are unchanged. ([#396](https://github.com/tejasghutukade/stageflow/issues/396))
+
+### Added
+- Status `reconnect_needed` (**Reconnect needed**, with a **Reconnect** button) when the authorization server refuses a refresh. `GET /api/project-mcp`, the OAuth status route, preflight, Check, and stage and agent calls report it. See [MCP servers](docs/mcp-servers.md#reconnect-needed). ([#396](https://github.com/tejasghutukade/stageflow/issues/396))
+
+### Fixed
+- MCP sign-in no longer ends `not_authenticated` for a server with resource metadata only at the root, an issuer with a path, or no resource metadata. A refresh now also asks the server once, without a token, where its resource metadata is. ([#396](https://github.com/tejasghutukade/stageflow/issues/396))
+- A stage refreshes a pre-registered client (`oauth.clientId`) with that id and secret; it used to register a new client. ([#396](https://github.com/tejasghutukade/stageflow/issues/396))
+- Only a sign-in a person started registers an OAuth client. Agents, stages and Check used to register one after a failed refresh, or for a server nobody had signed in to. **Behaviour change:** a configured `client_credentials` server with no `clientId` is no longer registered by a run; sign in to it in Settings. ([#396](https://github.com/tejasghutukade/stageflow/issues/396))
+- Agents and stages refresh one grant one call at a time. ([#396](https://github.com/tejasghutukade/stageflow/issues/396))
+- Dynamic registration names the client `Stageflow`, with the project's address, instead of the MCP adapter's `Pi Coding Agent`. A configured `oauth.clientName` or `clientUri` still wins; an existing registration keeps its name until you sign in again. ([#396](https://github.com/tejasghutukade/stageflow/issues/396))
+- A `403 insufficient_scope` fails the call without a retry and asks a person to sign out and in again; that sign-in asks for the wider scope. ([#396](https://github.com/tejasghutukade/stageflow/issues/396))
+
+The registration and refresh faults are in the MCP adapter; Stageflow guards them in its own code until the adapter changes.
+
 ## [0.73.92] - 2026-12-31
 
 ### Added

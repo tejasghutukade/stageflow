@@ -1,0 +1,329 @@
+import { afterEach, beforeEach, describe, expect } from "vitest";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { attachIsolatedMcp } from "../src/agent/piIsolatedMcp.js";
+import { probeProjectMcpServer } from "../src/agent/piIsolatedMcpProbe.js";
+import { freezeHostLoginServers, hostLoginAttemptKey, resetFrozenHostLoginServersForTests } from "../src/config/hostLoginMcp.js";
+import {
+  completeMcpOAuth,
+  mcpOAuthStatus,
+  OAUTH_FILE_KEY_ENV,
+  readMcpGrantTokens,
+  removeMcpOAuth,
+  resetMcpGrantLocksForTests,
+  resetMcpOAuthFlowCacheForTests,
+  startMcpOAuth,
+} from "../src/config/mcpOAuth.js";
+import { listProjectMcpCatalog, resolveStageMcpServers } from "../src/config/resolveStageMcpServers.js";
+import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
+import { callStageMcpTool, listStageMcpTools } from "../src/runtime/stageMcpWorker.js";
+import { fakeMcpServer, type FakeMcpServer } from "./helpers/fakeMcpServer.js";
+import { it } from "./helpers/localOwnerIt.js";
+
+let root: string;
+let server: FakeMcpServer;
+const closing: FakeMcpServer[] = [];
+const saved: Record<string, string | undefined> = {};
+
+beforeEach(async () => {
+  for (const key of ["STAGEFLOW_HOME", "PI_CODING_AGENT_DIR", OAUTH_FILE_KEY_ENV]) saved[key] = process.env[key];
+  process.env.STAGEFLOW_HOME = await mkdtemp(path.join(tmpdir(), "sf-signin-home-"));
+  root = await mkdtemp(path.join(tmpdir(), "sf-signin-root-"));
+  process.env.PI_CODING_AGENT_DIR = path.join(await mkdtemp(path.join(tmpdir(), "sf-signin-agent-")), "agent");
+  delete process.env[OAUTH_FILE_KEY_ENV];
+  resetGlobalStageflowHomeForTests();
+  resetMcpOAuthFlowCacheForTests();
+  resetMcpGrantLocksForTests();
+  resetFrozenHostLoginServersForTests();
+  server = await fake({ auth: "oauth", accessToken: "first-access-token-value" });
+});
+
+afterEach(async () => {
+  await Promise.all(closing.splice(0).map((item) => item.close()));
+  for (const [key, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  resetGlobalStageflowHomeForTests();
+  resetMcpGrantLocksForTests();
+  resetFrozenHostLoginServersForTests();
+});
+
+async function fake(options: Parameters<typeof fakeMcpServer>[0]): Promise<FakeMcpServer> {
+  const item = await fakeMcpServer(options);
+  closing.push(item);
+  return item;
+}
+
+async function configure(entry: Record<string, unknown> = {}): Promise<void> {
+  await writeFile(path.join(root, ".mcp.json"), JSON.stringify({ mcpServers: { remote: { url: server.url, ...entry } } }));
+}
+
+async function beginSignIn(extra: Record<string, string> = {}): Promise<{ authorization: URL; redirect: string }> {
+  const { authorizationUrl } = await startMcpOAuth(root, "remote");
+  const authorization = new URL(authorizationUrl);
+  const redirect = new URL(authorization.searchParams.get("redirect_uri")!);
+  redirect.searchParams.set("code", "auth-code");
+  redirect.searchParams.set("state", authorization.searchParams.get("state")!);
+  for (const [key, value] of Object.entries(extra)) redirect.searchParams.set(key, value);
+  return { authorization, redirect: redirect.toString() };
+}
+
+async function signIn(entry: Record<string, unknown> = {}) {
+  await configure(entry);
+  const { redirect } = await beginSignIn();
+  return completeMcpOAuth("remote", redirect, root);
+}
+
+const stage = { mcp: ["remote"] };
+const attempt = { runId: "run-signin", stageId: "inventory", attempt: 1 };
+
+function freeze(oauth?: Record<string, unknown>): void {
+  freezeHostLoginServers(hostLoginAttemptKey(attempt), [{ name: "remote", url: server.url, ...(oauth ? { oauth } : {}) }]);
+}
+
+const list = () => listStageMcpTools({ ...attempt, stage });
+const call = () => callStageMcpTool({ ...attempt, stage, server: "remote", tool: "whoami", arguments: {} });
+const check = () => probeProjectMcpServer({ projectRoot: root, name: "remote", timeoutMs: 8000 });
+const hits = (at: string) => server.requests.filter((request) => request.path === at);
+const refreshes = () => hits("/token").filter((request) => request.body?.includes("grant_type=refresh_token"));
+const catalogStatus = async () => (await listProjectMcpCatalog(root)).servers[0]?.authStatus;
+
+describe("1: discovery layouts", () => {
+  for (const layout of ["path", "root-prm", "issuer-path", "no-prm"] as const) {
+    it(`signs in and refreshes with layout ${layout}`, async () => {
+      server.auth.layout = layout;
+      expect(await signIn()).toBe("authenticated");
+      expect(await mcpOAuthStatus("remote")).toBe("authenticated");
+      server.accessToken = "rotated-elsewhere-value";
+      freeze();
+      expect(await list()).toMatchObject({ ok: true });
+      expect(refreshes()).toHaveLength(1);
+    }, 30_000);
+  }
+});
+
+describe("2: a dead refresh token", () => {
+  async function die(): Promise<void> {
+    await signIn();
+    server.auth.refresh = "invalid_grant";
+    server.accessToken = "rotated-elsewhere-value";
+  }
+
+  it("is Reconnect needed after a stage call, which says so", async () => {
+    await die();
+    freeze();
+    expect(await list()).toMatchObject({ ok: false, code: "needs_auth", message: expect.stringContaining("Reconnect needed") });
+    expect(await mcpOAuthStatus("remote")).toBe("reconnect_needed");
+    expect(await catalogStatus()).toBe("reconnect_needed");
+    const before = refreshes().length;
+    expect(await list()).toMatchObject({ ok: false, message: expect.stringContaining("Reconnect needed") });
+    expect(refreshes()).toHaveLength(before);
+  }, 30_000);
+
+  it("is Reconnect needed after an agent connection, which says so", async () => {
+    await die();
+    expect(await check()).toMatchObject({ status: "needs_auth", error: expect.stringContaining("Reconnect needed") });
+    expect(await catalogStatus()).toBe("reconnect_needed");
+  }, 30_000);
+
+  it("is cleared by a new sign-in", async () => {
+    await die();
+    freeze();
+    await list();
+    server.auth.refresh = "ok";
+    const { redirect } = await beginSignIn();
+    expect(await completeMcpOAuth("remote", redirect, root)).toBe("authenticated");
+    expect(await mcpOAuthStatus("remote")).toBe("authenticated");
+  }, 30_000);
+});
+
+describe("3: no registration outside a sign-in a person started", () => {
+  it("does not register when a server that was never signed in to is checked", async () => {
+    await configure();
+    expect((await check()).status).toBe("needs_auth");
+    expect(hits("/register")).toHaveLength(0);
+  }, 30_000);
+
+  for (const path_ of ["agent", "stage"] as const) {
+    it(`does not register when a ${path_} refresh is refused as an unknown client`, async () => {
+      await signIn();
+      server.auth.refresh = "invalid_client";
+      server.accessToken = "rotated-elsewhere-value";
+      const before = hits("/register").length;
+      if (path_ === "agent") await check();
+      else {
+        freeze();
+        await list();
+      }
+      expect(hits("/register")).toHaveLength(before);
+      expect(await mcpOAuthStatus("remote")).toBe("reconnect_needed");
+    }, 30_000);
+  }
+
+  it("refreshes a pre-registered client with its configured id", async () => {
+    await signIn({ oauth: { clientId: "preset-client" } });
+    server.accessToken = "rotated-elsewhere-value";
+    freeze({ clientId: "preset-client" });
+    expect(await list()).toMatchObject({ ok: true });
+    expect(refreshes()[0]?.body).toContain("client_id=preset-client");
+    expect(hits("/register")).toHaveLength(0);
+  }, 30_000);
+});
+
+describe("4: one refresh at a time", () => {
+  it("sends one token request when two agent connections and a stage refresh together", async () => {
+    await signIn();
+    server.auth.refreshDelayMs = 300;
+    server.accessToken = "rotated-elsewhere-value";
+    freeze();
+    const [first, second, third] = await Promise.all([check(), check(), list()]);
+    expect([first.status, second.status, third.ok]).toEqual(["connected", "connected", true]);
+    expect(refreshes()).toHaveLength(1);
+    expect((await readMcpGrantTokens("remote", server.url))?.refreshToken).toBe("refreshed-refresh-token-value");
+  }, 30_000);
+});
+
+describe("5: sign out", () => {
+  it("revokes at the server and deletes the grant", async () => {
+    await signIn();
+    expect(await removeMcpOAuth("remote", root)).toMatchObject({ revocation: "revoked" });
+    const sent = hits("/revoke").map((request) => new URLSearchParams(request.body).get("token"));
+    expect(sent).toEqual(["first-refresh-token-value", "first-access-token-value"]);
+    expect(await mcpOAuthStatus("remote")).toBe("not_authenticated");
+  }, 30_000);
+
+  it("says to remove access at the provider when there is no revocation endpoint", async () => {
+    server.auth.revocation = false;
+    await signIn();
+    expect(await removeMcpOAuth("remote", root)).toMatchObject({
+      revocation: "unsupported",
+      message: expect.stringContaining("at the provider"),
+    });
+    expect(await mcpOAuthStatus("remote")).toBe("not_authenticated");
+  }, 30_000);
+});
+
+describe("6: redirects", () => {
+  for (const [kind, entry] of [
+    ["a token header", { headers: { "X-Api-Key": "header-secret-value" } }],
+    ["a header a command makes", { requestHeadersCommand: { command: "printf", args: [JSON.stringify({ "X-Api-Key": "header-secret-value" })] } }],
+  ] as const) {
+    it(`sends ${kind} to no other origin on Check or a sign-in`, async () => {
+      const other = await fake({ auth: "open" });
+      server.redirectTo = other.url;
+      await configure(entry);
+      await check();
+      await startMcpOAuth(root, "remote").catch(() => undefined);
+      expect(server.requests.some((request) => request.headers["x-api-key"] === "header-secret-value")).toBe(true);
+      expect(other.requests.filter((request) => request.headers["x-api-key"] !== undefined)).toEqual([]);
+    }, 30_000);
+  }
+});
+
+describe("7: the client name", () => {
+  it("registers as Stageflow", async () => {
+    await signIn();
+    expect(JSON.parse(hits("/register")[0]!.body!).client_name).toBe("Stageflow");
+  }, 30_000);
+});
+
+describe("8: iss in the callback", () => {
+  const shared = { oauth: { redirectUri: "https://host.example.test/return" } };
+
+  it("is required when the entry has a return address shared with other servers", async () => {
+    await configure(shared);
+    const { redirect } = await beginSignIn();
+    await expect(completeMcpOAuth("remote", redirect, root)).rejects.toThrow(/"iss".*token/s);
+    expect(await mcpOAuthStatus("remote")).toBe("not_authenticated");
+  }, 30_000);
+
+  it("is matched", async () => {
+    await configure(shared);
+    const wrong = await beginSignIn({ iss: "https://other.example.test" });
+    await expect(completeMcpOAuth("remote", wrong.redirect, root)).rejects.toThrow(/issuer/);
+    const right = await beginSignIn({ iss: server.origin });
+    expect(await completeMcpOAuth("remote", right.redirect, root)).toBe("authenticated");
+  }, 30_000);
+
+  it("is not required for a server with its own registration", async () => {
+    expect(await signIn()).toBe("authenticated");
+  }, 30_000);
+});
+
+describe("9: insufficient scope", () => {
+  it("asks a person to reconnect, without a retry, and the next sign-in asks for the scope", async () => {
+    await signIn();
+    server.auth.needsScope = "write";
+    freeze();
+    expect(await call()).toMatchObject({ ok: false, code: "insufficient_scope", message: expect.stringContaining("sign in again") });
+    expect(server.requests.filter((request) => request.rpc === "tools/call")).toHaveLength(1);
+    expect(refreshes()).toHaveLength(0);
+    await removeMcpOAuth("remote", root);
+    const { authorization } = await beginSignIn();
+    expect(authorization.searchParams.get("scope")?.split(" ").sort()).toEqual(["read", "write"]);
+  }, 30_000);
+});
+
+/** The adapter as a session holds it, with the tools it registered. */
+async function agentSession() {
+  const snapshot = await resolveStageMcpServers({ projectRoot: root, allowlist: ["remote"], env: {}, scope: { kind: "agent" } });
+  const attached = await attachIsolatedMcp(snapshot, { timeoutMs: 8000 });
+  const handlers: Array<[string, (...args: unknown[]) => unknown]> = [];
+  const tools: Array<{ name: string; execute: (...args: unknown[]) => Promise<unknown> }> = [];
+  const pi = new Proxy(
+    {
+      events: attached.eventBus,
+      on: (event: string, handler: (...args: unknown[]) => unknown) => handlers.push([event, handler]),
+      registerTool: (tool: (typeof tools)[number]) => tools.push(tool),
+      getActiveTools: () => [],
+      getAllTools: () => [],
+    },
+    { get: (target, property) => (property in target ? Reflect.get(target, property) : () => undefined) },
+  );
+  for (const item of attached.extensionFactories!) {
+    (typeof item === "function" ? item : item.factory)(pi as never);
+  }
+  const emit = async (name: string) => {
+    for (const [event, handler] of handlers) if (event === name) await handler({}, { mode: "print", hasUI: false, cwd: root });
+  };
+  await emit("session_start");
+  await attached.connecting;
+  return {
+    call: async () => JSON.stringify(
+      await tools.find((tool) => tool.name.endsWith("whoami"))!.execute("call-1", {}, undefined, undefined, { cwd: root })
+        .catch((error: unknown) => String(error)),
+    ),
+    close: () => emit("session_shutdown"),
+  };
+}
+
+describe("an agent session's calls", () => {
+  it("say Reconnect needed when the grant dies under the session", async () => {
+    await signIn();
+    const session = await agentSession();
+    try {
+      server.auth.refresh = "invalid_grant";
+      server.accessToken = "rotated-elsewhere-value";
+      expect(await session.call()).toContain("Reconnect needed");
+      expect(await mcpOAuthStatus("remote")).toBe("reconnect_needed");
+      expect(hits("/register")).toHaveLength(1);
+    } finally {
+      await session.close();
+    }
+  }, 30_000);
+
+  it("ask for a wider sign-in on insufficient scope, without a retry", async () => {
+    await signIn();
+    const session = await agentSession();
+    try {
+      server.auth.needsScope = "write";
+      expect(await session.call()).toContain("sign in again");
+      expect(server.requests.filter((request) => request.rpc === "tools/call")).toHaveLength(1);
+      expect(refreshes()).toHaveLength(0);
+    } finally {
+      await session.close();
+    }
+  }, 30_000);
+});

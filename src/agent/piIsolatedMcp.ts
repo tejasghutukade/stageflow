@@ -10,6 +10,8 @@ import {
 import { requestOwnerOrLocal } from "../config/fileHostConfigStore.js";
 import {
   hasStoredMcpGrant,
+  isMcpReconnectNeeded,
+  reconnectNeededMessage,
   ownerHasStoredSignIns,
   readMcpGrantTokens,
   useHostMcpGrantEnv,
@@ -22,7 +24,8 @@ import {
   type ResolvedMcpServers,
 } from "../config/resolveStageMcpServers.js";
 import { underOwnNames } from "./mcpAdapterNames.js";
-import { guardMcpServerRequests } from "./mcpWireStrip.js";
+import { guardMcpServerRequests, installMcpFetchGuard } from "./mcpWireStrip.js";
+import { underSessionSignIns, type McpSessionSignIns } from "./mcpOAuthWire.js";
 import { splitToolRules, type McpToolRules } from "./mcpToolRules.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { TOOL_OUTPUT_HARD_CEILING_BYTES } from "./toolOutputBudget.js";
@@ -265,8 +268,9 @@ function mcpStatusSourceFromEvents(
 }
 
 function connectFailed(name: string, status: string): StageMcpError {
+  const why = hasStoredMcpGrant(name) && isMcpReconnectNeeded(name) ? ` ${reconnectNeededMessage(name)}` : "";
   return new StageMcpError(
-    `MCP server "${name}" failed to connect (status: ${status})`,
+    `MCP server "${name}" failed to connect (status: ${status})${why}`,
     "connect_failed",
   );
 }
@@ -439,13 +443,20 @@ export async function attachIsolatedMcp(
   }
   const sent = new Set<string>();
   for (const entry of Object.values(servers)) guardMcpServerRequests(entry, sent);
+  installMcpFetchGuard();
+  const session: McpSessionSignIns = {
+    owner,
+    servers: signsIn
+      ? Object.entries(servers).flatMap(([name, entry]) => (typeof entry.url === "string" ? [{ name, url: entry.url }] : []))
+      : [],
+  };
   const adapter = createMcpAdapter({
     config: toIsolatedMcpConfig(servers, oauth),
   });
   const extensionFactories: InlineExtension[] = [
     {
       name: STAGEFLOW_PI_MCP_EXTENSION_NAME,
-      factory: underOwnNames(adapter, names, rules),
+      factory: underOwnNames(underSessionSignIns(adapter, session), names, rules),
     },
   ];
   const eventBus = createEventBus();

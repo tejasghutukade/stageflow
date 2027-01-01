@@ -35,7 +35,7 @@ import {
   mcpOAuthStatus,
   McpOAuthError,
   removeMcpOAuth,
-  revokeMcpOAuthGrant,
+  signOutMcpGrant,
   startMcpOAuth,
 } from "../config/mcpOAuth.js";
 import {
@@ -303,8 +303,8 @@ async function handleRoutes(
         return true;
       }
       if (method === "DELETE" && !action) {
-        await removeMcpOAuth(name, projectRoot);
-        json(res, 200, { name, status: "not_authenticated" });
+        const outcome = await removeMcpOAuth(name, projectRoot);
+        json(res, 200, { name, status: "not_authenticated", ...outcome });
         return true;
       }
       if (method === "POST" && action === "/start") {
@@ -365,9 +365,9 @@ async function handleRoutes(
     const name = nameParam(serverMatch[1]);
     if (name === undefined) return true;
     if (Object.hasOwn(await readHostMcpServers(), name)) {
-      await revokeMcpOAuthGrant(name);
+      const { message } = await signOutMcpGrant(name, projectRoot);
       await removeHostMcpServer(name);
-      json(res, 200, { name });
+      json(res, 200, { name, ...(message ? { message } : {}) });
       return true;
     }
     const inProject = (await listProjectMcpCatalog(projectRoot)).servers.some((e) => e.name === name);

@@ -6,6 +6,7 @@
  * hand it on. Protocol data is never changed; tool results are stripped by `mcpResultStripExtension`.
  */
 import { followSameOrigin } from "../config/mcpHttp.js";
+import { mcpOAuthFetch } from "./mcpOAuthWire.js";
 import { mcpOwnHeaderNames, mcpResultSecretValues, mcpSecretHeaderNames, scrubText } from "../config/mcpRedaction.js";
 
 type Fetch = typeof globalThis.fetch;
@@ -39,13 +40,14 @@ export function guardMcpServerRequests(entry: Record<string, unknown>, sent?: Se
   for (const name of mcpOwnHeaderNames(entry.headers)) {
     if (name !== "authorization") guarded.custom.add(name);
   }
-  install();
+  installMcpFetchGuard();
 }
 
-function install(): void {
+export function installMcpFetchGuard(): void {
   const base = globalThis.fetch as Fetch & { [MARK]?: true };
   if (base[MARK]) return;
-  globalThis.fetch = Object.assign(((input, init) => guardedFetch(base, input, init)) as Fetch, { [MARK]: true });
+  globalThis.fetch = Object.assign(((input, init) =>
+    mcpOAuthFetch(((i, o) => guardedFetch(base, i, o)) as Fetch, input, init)) as Fetch, { [MARK]: true });
 }
 
 async function guardedFetch(base: Fetch, input: Parameters<Fetch>[0], init?: RequestInit): Promise<Response> {

@@ -247,7 +247,7 @@ export async function loadMcpCatalog(
 
 export type ProjectMcpCatalogTransport = "stdio" | "http";
 
-export type ProjectMcpAuthStatus = "authenticated" | "expired" | "not_authenticated";
+export type ProjectMcpAuthStatus = "authenticated" | "expired" | "not_authenticated" | "reconnect_needed";
 
 export type ProjectMcpCatalogEntry = {
   name: string;
@@ -901,7 +901,12 @@ export async function partitionHostLogin(
       !hasResolvedAuthorization(entry);
     if (hostLoginServer && url !== undefined && (await signsIn(name, url, entry))) {
       const headers = stringHeaders(entry);
-      hostLogin.push(Object.freeze({ name, url, ...(Object.keys(headers).length > 0 ? { headers } : {}) }));
+      hostLogin.push(Object.freeze({
+        name,
+        url,
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        ...(isPlainObject(entry.oauth) ? { oauth: entry.oauth } : {}),
+      }));
     } else {
       worker[name] = entry;
       if (hostLoginServer && mcpUrlServerCarriesCredential(entry, Object.values(await hostSecretsOrThrow()))) {
