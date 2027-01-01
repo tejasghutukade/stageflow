@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect } from "vitest";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { attachIsolatedMcp } from "../src/agent/piIsolatedMcp.js";
@@ -451,5 +452,60 @@ describe("what a sign-out sends", () => {
     expect(sent.map((form) => form.get("client_id"))).toEqual(["old-id", "old-id"]);
     expect(sent.map((form) => form.get("client_secret"))).toEqual([null, null]);
     expect(next.requests.filter((request) => request.path === "/revoke")).toEqual([]);
+  }, 30_000);
+});
+
+describe("a sign-in record and the server it was made for", () => {
+  const recordPath = () => path.join(process.env.STAGEFLOW_HOME!, "mcp-oauth-locks", `sha256-${createHash("sha256").update("remote").digest("hex")}`, "signin.json");
+  const record = async () => JSON.parse(await readFile(recordPath(), "utf8")) as Record<string, unknown>;
+  const machine = { oauth: { grantType: "client_credentials", clientId: "machine-client", clientSecret: "machine-client-secret" } };
+
+  /** Sign in to one server, then give its name to another that takes client credentials. */
+  async function repoint(): Promise<FakeMcpServer> {
+    await signIn();
+    const first = server;
+    server = await fake({ auth: "oauth", accessToken: "second-access-token-value" });
+    await configure(machine);
+    return first;
+  }
+
+  async function signOutSendsTheFirstNothing(first: FakeMcpServer): Promise<void> {
+    expect((await readMcpGrantTokens("remote", server.url))?.accessToken).toBe("second-access-token-value");
+    await signOutMcpGrant("remote", root);
+    expect(first.requests.filter((request) => request.path === "/revoke")).toHaveLength(0);
+  }
+
+  it("is dropped by a client credentials grant made by Sign in", async () => {
+    const first = await repoint();
+    await startMcpOAuth(root, "remote");
+    await expect(record()).rejects.toThrow();
+    await signOutSendsTheFirstNothing(first);
+  }, 30_000);
+
+  it("is not used after a client credentials grant made by a connection", async () => {
+    const first = await repoint();
+    expect(await check()).toMatchObject({ status: "connected" });
+    await signOutSendsTheFirstNothing(first);
+  }, 30_000);
+
+  it("is not used to refresh a grant of another server, and is dropped by that refresh", async () => {
+    await signIn();
+    await writeFile(recordPath(), JSON.stringify({ ...(await record()), serverUrl: "https://other.example/mcp" }));
+    server.accessToken = "rotated-elsewhere-value";
+    freeze();
+    expect(await list()).toMatchObject({ ok: false, code: "needs_auth" });
+    expect(refreshes()).toHaveLength(0);
+    await startMcpOAuth(root, "remote");
+    await expect(record()).rejects.toThrow();
+  }, 30_000);
+
+  it("still refreshes when it was written without a server address", async () => {
+    await signIn();
+    const { issuer, tokenEndpoint } = await record();
+    await writeFile(recordPath(), JSON.stringify({ issuer, tokenEndpoint }));
+    server.accessToken = "rotated-elsewhere-value";
+    freeze();
+    expect(await list()).toMatchObject({ ok: true });
+    expect(refreshes()).toHaveLength(1);
   }, 30_000);
 });

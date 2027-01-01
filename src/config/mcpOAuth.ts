@@ -388,6 +388,8 @@ function priorTokenDigests(name: string): string[] {
 export async function rememberMcpRefreshToken(name: string, url: string): Promise<void> {
   const token = (await readMcpGrantTokens(name, url))?.refreshToken;
   if (token === undefined) return;
+  // The grant being refreshed is this server's; a record left from another one goes.
+  if (readSignInBinding(name, url) === undefined) removeIfPresent(signInBindingPath(name));
   const digest = tokenDigest(token);
   const prior = priorTokenDigests(name).filter((item) => item !== digest);
   writeGrantNote(priorTokensPath(name), [...prior, digest].slice(-5).join("\n"));
@@ -540,17 +542,24 @@ export async function mcpStoredGrantStatus(name: string): Promise<McpOAuthStatus
 }
 
 type SignInBinding = McpAuthorization & {
+  /** The server the sign-in was made for. A record from an earlier release has none. */
+  serverUrl?: string;
   /** The configured metadata address the sign-in used. */
   metadataUrl?: string;
   /** The configured `oauth.clientId` the sign-in used. */
   clientId?: string;
 };
 
-function readSignInBinding(name: string): SignInBinding | undefined {
+/**
+ * The record of the sign-in to the server at `url`. One made for another server is not used. One with no server address
+ * only restricts a refresh: nothing is sent to an address it names.
+ */
+function readSignInBinding(name: string, url: string): SignInBinding | undefined {
   try {
     const parsed = JSON.parse(readFileSync(signInBindingPath(name), "utf8")) as Partial<SignInBinding>;
     if (typeof parsed.issuer !== "string" || typeof parsed.tokenEndpoint !== "string") return undefined;
-    return parsed as SignInBinding;
+    if (parsed.serverUrl === undefined) return { issuer: parsed.issuer, tokenEndpoint: parsed.tokenEndpoint };
+    return endpointsMatch(parsed.serverUrl, url) ? (parsed as SignInBinding) : undefined;
   } catch {
     return undefined;
   }
@@ -599,7 +608,7 @@ export async function mcpGrantRefreshAllowed(
   url: string,
   headers?: Readonly<Record<string, string>>,
 ): Promise<"ok" | "needs_auth" | "connect_failed"> {
-  const binding = readSignInBinding(name);
+  const binding = readSignInBinding(name, url);
   if (!binding) return "needs_auth";
   let discovered: McpAuthorization | undefined;
   try {
@@ -638,6 +647,7 @@ async function rememberMcpGrantSignIn(
       signInBindingPath(name),
       JSON.stringify({
         ...bound,
+        serverUrl: url,
         ...(options.metadataUrl ? { metadataUrl: options.metadataUrl } : {}),
         ...(clientId !== undefined ? { clientId } : {}),
       }),
@@ -747,7 +757,7 @@ export async function findMcpGrantForRefresh(
     const current = (await readMcpGrantTokens(server.name, server.url))?.refreshToken;
     if (current === undefined) continue;
     if (current !== posted && !priorTokenDigests(server.name).includes(tokenDigest(posted))) continue;
-    const binding = readSignInBinding(server.name);
+    const binding = readSignInBinding(server.name, server.url);
     if (binding === undefined || endpointsMatch(binding.tokenEndpoint, endpoint)) return server;
   }
   return undefined;
@@ -919,7 +929,10 @@ export async function startMcpOAuth(
     // The adapter refreshes a stored grant before it offers the browser.
     return await withMcpGrantLock(name, async () => {
       await rememberMcpRefreshToken(name, url);
-      return flow.startAuth(name, url, definition, STORAGE);
+      const started = await flow.startAuth(name, url, definition, STORAGE);
+      // No address to open: client credentials made a new grant with no sign-in, so any record is of an older one.
+      if (started.authorizationUrl === "") removeIfPresent(signInBindingPath(name));
+      return started;
     });
   } catch (err) {
     return await wrapFlowError(err, secrets);
@@ -1071,13 +1084,14 @@ async function revokeAtServer(
 export async function signOutMcpGrant(name: string, projectRoot?: string): Promise<McpRevocation> {
   if (!ownsSignIns()) return { revocation: "none" };
   useHostMcpGrantEnv();
-  const binding = readSignInBinding(name);
   let entry: ReturnType<AdapterBundle["getAuthEntry"]>;
   try {
     entry = (await loadBundle()).getAuthEntry(name, STORAGE.authStorageOptions);
   } catch {
     entry = undefined;
   }
+  // Matched with the server the tokens are stored for, which is not always the one the name has now.
+  const binding = entry?.serverUrl === undefined ? undefined : readSignInBinding(name, entry.serverUrl);
   await revokeMcpOAuthGrant(name);
   if (entry?.tokens === undefined) return { revocation: "none" };
 
