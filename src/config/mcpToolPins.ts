@@ -215,7 +215,7 @@ function unversioned(arg: string, header: boolean): string {
   if (arg.startsWith("--header=")) return `--header=${unversioned(arg.slice("--header=".length), true)}`;
   // Only a header splits at a bare colon: elsewhere that is a host and its port.
   const named = (header ? /^([\w.-]+)(=|:)/ : /^([\w.-]+)(=|:\s)/).exec(arg);
-  if (named && SECRET_NAME.test(named[1]!)) return `${named[1]}${named[2]!.trim()}`;
+  if (named && (SECRET_NAME.test(named[1]!) || AUTH_FLAG.test(named[1]!))) return `${named[1]}${named[2]!.trim()}`;
   if (/^https?:\/\//i.test(arg)) return stableUrl(arg);
   const packaged =
     /^(@?[^@\s=]+)@(?:[~^]?v?\d[\w.+-]*|latest|next|beta)$/.exec(arg) ??

@@ -265,6 +265,7 @@ describe("the record a project server's tools are kept under", () => {
     expect(npx("pkg", "--header", "X-Team:a")).not.toBe(npx("pkg", "--header", "X-Team:b"));
     expect(npx("pkg", "--db", "auth-host:5432")).not.toBe(npx("pkg", "--db", "auth-host:5433"));
     for (const flag of ["--pat", "--auth", "--github-pat"]) {
+      expect(npx("pkg", `${flag}=one`)).toBe(npx("pkg", `${flag}=two`));
       expect(npx("pkg", flag, "aaaa")).toBe(npx("pkg", flag, "bbbb"));
     }
     expect(npx("pkg", "--auth", "https://a.test")).not.toBe(npx("pkg", "--auth", "https://b.test"));
