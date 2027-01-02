@@ -144,7 +144,7 @@ Work around these. They are not flags you can turn on.
 - No CLI for create, save, or archive. Write, edit, or delete the file, or use MCP.
 - No CLI for one revision, a revision diff, or stopping a turn. MCP and REST have them. Diff the file with git when that is enough.
 - No CLI for memories, connections, delivery resend, OTLP export, the all-agent session list, the pending-approvals list, or `GET /api/agents/stageflow-tools`.
-- `save_agent` with `mode: create` and the console turn public web chat on. Public chat then refuses any agent that has tools, and validate does not warn.
+- `save_agent` with `mode: create` and the console turn public web chat on, except on a Host that turns `public_inbound` off. Public chat then refuses any agent that has tools, and validate does not warn.
 - `tools.browser`, `execution: sandbox`, and `model.backend: claude` are stored and do not run.
 - `approvals.approvers.channel_ids` is ignored. Channels cannot approve.
 - `bash` is not path-confined. The path guard covers path arguments on other tools.

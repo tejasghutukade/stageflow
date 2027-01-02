@@ -918,14 +918,14 @@ export class AgentService {
   }
 
   /**
-   * Web chat defaults and links: a new agent starts with web chat on, an enabled block without a link
+   * Web chat defaults and links: a new agent starts with web chat on (off when the Host turns `public_inbound` off), an enabled block without a link
    * gets one, and `slug: ""` asks for a new link (rotate). Previews never mint links.
    */
   private prepareWebChat(raw: unknown, mode: "create" | "save" | "preview"): unknown {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
     const input = { ...(raw as Record<string, unknown>) };
     let block = input.web_chat;
-    if (block === undefined && mode === "create") block = { enabled: true };
+    if (block === undefined && mode === "create") block = { enabled: !isCapabilityDisabledByHost("public_inbound") };
     if (typeof block !== "object" || block === null || Array.isArray(block)) return mode === "create" ? { ...input, web_chat: block } : raw;
     const webChat = { ...(block as Record<string, unknown>) };
     const wantsLink = webChat.enabled === true && (webChat.slug === undefined || webChat.slug === "");
