@@ -127,7 +127,7 @@ List of memory ids (`^[a-z][a-z0-9_-]{0,63}$`, no duplicates). Each must already
 
 | Field | Type, default | Notes |
 |---|---|---|
-| `enabled` | boolean, `false` in a file | A create through MCP, REST or the console that leaves out `web_chat` gets `{ enabled: true }` and a public link. Always write the block |
+| `enabled` | boolean, `false` in a file | A create through MCP, REST or the console that leaves out `web_chat` gets `{ enabled: true }` and a public link (`{ enabled: false }` and no link on a Host that turns `public_inbound` off, where turning it on is refused). Always write the block |
 | `access` | `public` (default) or `authenticated` | `public`: anyone with the link chats; tools only with `public_tools: true`, never identity-only ones. `authenticated` requires consumer identity. See [channels-and-identity.md](channels-and-identity.md) |
 | `slug` | 16 to 32 `[a-z0-9]` | The link `/chat/<slug>`; it is the credential. Minted by the Host on a save through MCP, REST or the console when web chat is on and no slug is set. A hand-written file without one warns `agent.web_chat_slug_missing` and has no link. `slug: ""` in a save rotates the link. A save that leaves `web_chat` out keeps the current block |
 | `rate_limit_per_minute` | 1 to 120, `10` | Per visitor; new conversations get twice that; per IP address three times |
