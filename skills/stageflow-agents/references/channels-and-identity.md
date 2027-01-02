@@ -15,7 +15,7 @@ How people reach an agent outside the console: a connection, `allow_from`, webho
 
 ## Web chat on a new agent
 
-A new agent created through MCP `save_agent` with `mode: create`, REST `POST /api/agents`, or the console, with `web_chat` left out, is saved as `{ enabled: true }` and given a public link. The link is `/chat/<slug>`.
+A new agent created through MCP `save_agent` with `mode: create`, REST `POST /api/agents`, or the console, with `web_chat` left out, is saved as `{ enabled: true }` and given a public link. The link is `/chat/<slug>`. A Host that turns `public_inbound` off saves it as `{ enabled: false }` with no link instead, and refuses a request to turn web chat on.
 
 A public link always opens. Visitors get the agent without its tools unless `web_chat.public_tools: true`; then they get the tools the agent has, except identity-only ones: builtin `read`, `grep`, `find`, `ls`, `write`, `edit`, `bash` and `browser` (they act on your machine and saved logins), and Stageflow tools that run code (writing pipelines, stages and tasks, `import_task`, functions, evals, `probe_project_mcp`), change the Host's setup (agents, connections, triggers, eval writes, deleting or cancelling runs) or reach other agents and conversations (`agent_chat`, `stop_agent_session`, `get_agent_session`, and the memory tools of an agent with `memories`). Those, and any sub-agent that has one, are withheld from visitors; the agent warns `agent.public_tools_identity_only` with the names. MCP servers use the owner's credentials. Turning it on in the console fills `limits.cost_usd: 1` when no cap is set.
 

@@ -114,9 +114,9 @@ What holds this in place:
 
 ## Web chat (public page)
 
-Every new agent gets a shareable chat page: `/chat/<slug>` on the Host. It is a standalone page (assistant-ui, Stageflow theme tokens only, none of the console shell) where a visitor chats, starts new conversations and switches between earlier ones. Nothing else: no settings, tool details or feedback. Console, MCP and CLI stay as internal access.
+Every new agent gets a shareable chat page, `/chat/<slug>` on the Host, unless the Host turns `public_inbound` off. It is a standalone page (assistant-ui, Stageflow theme tokens only, none of the console shell) where a visitor chats, starts new conversations and switches between earlier ones. Nothing else: no settings, tool details or feedback. Console, MCP and CLI stay as internal access.
 
-Definition block (YAML `web_chat`; absent = off for hand-written files, on for agents created through the console, API, CLI or MCP):
+Definition block (YAML `web_chat`; absent = off for hand-written files, on for agents created through the console, API, CLI or MCP, except on a Host that turns `public_inbound` off, where they start with it off and turning it on is refused):
 
 ```yaml
 web_chat:

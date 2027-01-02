@@ -54,7 +54,7 @@ Agent error bodies are `{ "code", "message"?, "issues"? }`. `agent.invalid` is H
 | Get (definition, yaml, warnings) | `sf agents get <id> --json` | `get_agent { id }` | `GET /api/agents/<id>` |
 | Validate a file | `sf agents validate <file.agent.yaml> --json` | | `POST /api/agents/validate` with `{ "definition": { … } }` |
 | Validate a definition | | `validate` with `kind: agent` and `{ definition }` | same POST |
-| Create | write the file | `save_agent` with `mode: create` and `{ definition }` (starts disabled; omitted `web_chat` turns public chat on) | `POST /api/agents` with `{ "definition" }` → 201 |
+| Create | write the file | `save_agent` with `mode: create` and `{ definition }` (starts disabled; omitted `web_chat` turns public chat on, except on a Host that turns `public_inbound` off) | `POST /api/agents` with `{ "definition" }` → 201 |
 | Save | edit the file | `save_agent { id, baseRevision, definition, summary? }` | `POST /api/agents/<id>/save` with `{ baseRevision, definition, summary? }` |
 | Enable | `sf agents enable <id> --json` | `set_agent_enabled { id, enabled: true }` | `POST /api/agents/<id>/enable` |
 | Disable | `sf agents disable <id> --json` | `set_agent_enabled` with `{ id, enabled: false }` | `POST /api/agents/<id>/disable` |

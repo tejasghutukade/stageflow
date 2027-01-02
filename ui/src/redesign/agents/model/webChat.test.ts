@@ -6,6 +6,7 @@ import {
   defaultDefinition,
   DEFAULT_WEB_CHAT,
   newAgentDefinition,
+  offeredDefinition,
   webChatLink,
   webChatState,
 } from "./definition";
@@ -15,6 +16,13 @@ describe("web chat model", () => {
     expect(newAgentDefinition().web_chat).toEqual({ enabled: true, access: "public", public_tools: false, rate_limit_per_minute: 10, max_message_chars: 4000 });
     expect(newAgentDefinition().web_chat.slug).toBeUndefined();
     expect(defaultDefinition().web_chat).toEqual({ enabled: false, access: "public", public_tools: false, rate_limit_per_minute: 10, max_message_chars: 4000 });
+  });
+
+  it("is off in a new agent on a Host that does not offer web chat", () => {
+    expect(offeredDefinition(newAgentDefinition(), false).web_chat).toEqual(DEFAULT_WEB_CHAT);
+    expect(offeredDefinition(completeDefinition({ name: "A" }), false).web_chat.enabled).toBe(false);
+    const offered = newAgentDefinition();
+    expect(offeredDefinition(offered, true)).toBe(offered);
   });
 
   it("keeps web chat on when an author draft is completed", () => {

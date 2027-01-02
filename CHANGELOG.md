@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.99] - 2027-01-01
+
+### Fixed
+- On a Host that turns `public_inbound` off, a new agent can be saved from the console, the API and MCP again. Since new agents start with web chat on, the Host refused each one with `capability_disabled`; there they now start with web chat off. Asking to turn web chat on is still refused, and saved agents that have it on stay editable.
+
 ## [0.73.98] - 2027-01-01
 
 ### Changed

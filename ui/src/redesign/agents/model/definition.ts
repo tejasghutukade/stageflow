@@ -44,6 +44,15 @@ export function newAgentDefinition(): AgentDefinition {
   return { ...defaultDefinition(), web_chat: { ...DEFAULT_WEB_CHAT, enabled: true } };
 }
 
+/**
+ * The definition the create flow validates and saves. On a Host that does not offer web chat it is off: the form
+ * has no switch for it there, and the Host refuses a new agent that has it on.
+ */
+export function offeredDefinition(definition: AgentDefinition, webChatOffered: boolean): AgentDefinition {
+  if (webChatOffered || !definition.web_chat.enabled) return definition;
+  return { ...definition, web_chat: { ...definition.web_chat, enabled: false } };
+}
+
 /** Fill a partial (e.g. author-drafted) definition with the create-flow defaults, section by section. */
 export function completeDefinition(partial: Record<string, unknown>): AgentDefinition {
   const base = newAgentDefinition() as unknown as Record<string, unknown>;

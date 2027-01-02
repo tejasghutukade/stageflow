@@ -282,6 +282,24 @@ describe("surface capabilities", () => {
     expect(await url()).toBe(saved);
   });
 
+  it("public_inbound off: a new agent that does not name web chat saves with it off over the API and MCP", async () => {
+    vi.stubEnv(DISABLED, "public_inbound");
+    const agents = new MemoryAgentStore();
+    const { host, root, call } = await running({ agents });
+    const query = `?project_root=${encodeURIComponent(root)}`;
+    const definition = (id: string) => ({ ...agentDefinition(HOST_OWNER, { id }), web_chat: undefined });
+
+    const api = await call("POST", `/api/agents${query}`, { definition: definition("over_api") });
+    expect(api.status, JSON.stringify(api.body)).toBe(201);
+    expect(api.body.definition.web_chat).toMatchObject({ enabled: false });
+    expect(api.body.definition.web_chat.slug).toBeUndefined();
+
+    const mcp = await mcpAs(host, HOST_OWNER, "save_agent", { mode: "create", definition: definition("over_mcp") });
+    expect(mcp.isError, JSON.stringify(mcp.payload)).toBeFalsy();
+    const saved = await call("GET", `/api/agents/over_mcp${query}`);
+    expect(saved.body.definition.web_chat).toMatchObject({ enabled: false });
+  });
+
   it("public_inbound refuses newly supplying a connection's webhook secret over the API and MCP", async () => {
     vi.stubEnv(DISABLED, "public_inbound");
     vi.stubEnv("SLACK_BOT", "xoxb-test");

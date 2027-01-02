@@ -1,5 +1,5 @@
 import { useFileChoice } from "../../../hostPlaces";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LuCheck, LuCircle, LuCode, LuTriangleAlert } from "react-icons/lu";
 import { AgentApiError, agentsApi, createAuthorSession, deleteAuthorSession, getAuthorSession, saveAuthorDraft, type AgentDefinition, type AgentIssue } from "../../../api/agents";
 import { agentCreatePath, agentPath, agentsPath, navigate } from "../../../routes";
@@ -7,7 +7,7 @@ import { NOWRAP, PAGE_BG } from "../agentsTokens";
 import { AgentDefinitionForm, CREATE_SECTIONS } from "../config/AgentDefinitionForm";
 import { YamlDialog } from "../editor/Dialogs";
 import { useSectionSpy } from "../editor/useSectionSpy";
-import { completeDefinition, newAgentDefinition } from "../model/definition";
+import { completeDefinition, newAgentDefinition, offeredDefinition } from "../model/definition";
 import { useDefinitionValidation, useEditorOptions } from "../model/hooks";
 import { markAgentCreated } from "../useAgent";
 import { Button, PageFooter } from "../ui"
@@ -27,7 +27,9 @@ export function AgentCreatePage({ authorSessionId }: { authorSessionId?: string 
     save: (id, draft) => saveAuthorDraft(id, draft),
   }));
   const [sessionId, setSessionId] = useState<string | undefined>(authorSessionId);
-  const [definition, setDefinition] = useState<AgentDefinition>(newAgentDefinition);
+  const [draft, setDefinition] = useState<AgentDefinition>(newAgentDefinition);
+  const webChatOn = useCapability("public_inbound");
+  const definition = useMemo(() => offeredDefinition(draft, webChatOn), [draft, webChatOn]);
   const definitionRef = useRef(definition);
   definitionRef.current = definition;
   claimRef.current.note(definition);
@@ -46,7 +48,6 @@ export function AgentCreatePage({ authorSessionId }: { authorSessionId?: string 
   const options = useEditorOptions();
   const validation = useDefinitionValidation(definition);
   const spy = useSectionSpy(CREATE_SECTIONS);
-  const webChatOn = useCapability("public_inbound");
 
   useEffect(() => {
     const id = openedWith.current;
